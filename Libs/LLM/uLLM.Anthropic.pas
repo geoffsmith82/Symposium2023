@@ -10,9 +10,12 @@ uses
   System.Rtti,
   System.TypInfo,
   System.Generics.Collections,
+  System.Net.HttpClient,
+  System.Net.URLClient,
   REST.Client,
   REST.Types,
   uLLM,
+  uLLM.OpenAICompatible,
   uLLM.Functions
   ;
 
@@ -60,8 +63,8 @@ type
   protected
     function GetModelInfo: TObjectList<TBaseModelInfo>; override;
   private
-    FOnLog: TOnLog;
     procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse);
+    function BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
     procedure BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
     procedure ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; out FunctionReturnValue: string; AMessages : TObjectList<TChatMessage>);
     procedure HandleErrorResponse(AResponse: TRESTResponse);
@@ -69,11 +72,12 @@ type
     constructor Create(const APIKey: string);
     destructor Destroy; override;
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
+    // Server-side SSE streaming. Falls back to the non-streaming path when
+    // functions are registered (the tool-use loop needs whole responses).
+    function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
     function Completion(const AQuestion: string; const AModel: string): string; override;
 
     class function CreateChatVisionMessage: TChatVisionMessage; override;
-
-    property OnLog: TOnLog read FOnLog write FOnLog;
   end;
 
 implementation
@@ -105,7 +109,14 @@ begin
       LJSONResponse := LRESTResponse.JSONValue as TJSONObject;
       ProcessResponse(LJSONResponse, Result, FunctionReturnValue, AMessages);
       if Result.Finish_Reason = 'tool_use' then
-        Result := ChatCompletion(ChatConfig, AMessages);
+      begin
+        EnterToolCall;
+        try
+          Result := ChatCompletion(ChatConfig, AMessages);
+        finally
+          LeaveToolCall;
+        end;
+      end;
     end
     else
     begin
@@ -140,64 +151,191 @@ begin
   NotifyRESTClientCreated(AClient, ARequest);
 end;
 
-procedure TAnthropic.BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
+function TAnthropic.BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
 var
-  LJSONBody: TJSONObject;
   LJSONMessages: TJSONArray;
-  LJSONMessage: TJSONObject;
   LMessage: TChatMessage;
-  LJSONFunctions: TJSONArray;
   LMsgNo: Integer;
 begin
-  LJSONBody := nil;
-  LJSONMessages := nil;
-  LJSONMessage := nil;
-  LMessage := nil;
-  LJSONFunctions := nil;
-
+  Result := TJSONObject.Create;
   try
-    LJSONBody := TJSONObject.Create;
     LJSONMessages := TJSONArray.Create;
+    Result.AddPair('messages', LJSONMessages);
     LMsgNo := 0;
     for LMessage in AMessages do
     begin
       if (LMsgNo = 0) and (LMessage.Role.ToLower = 'system') then
-      begin
-        LJSONBody.AddPair('system', LMessage.Content);
-      end
+        Result.AddPair('system', LMessage.Content)
       else
         LJSONMessages.AddElement(LMessage.AsJSON);
       Inc(LMsgNo);
     end;
 
-    LJSONBody.AddPair('model', ChatConfig.model);
-    LJSONBody.AddPair('messages', LJSONMessages);
+    if ChatConfig.model.IsEmpty then
+      ChatConfig.model := DEFAULT_MODEL_ANTHROPIC;
+    Result.AddPair('model', ChatConfig.model);
     if ChatConfig.max_tokens > 0 then
-      LJSONBody.AddPair('max_tokens', ChatConfig.max_tokens)
+      Result.AddPair('max_tokens', ChatConfig.max_tokens)
     else
-      LJSONBody.AddPair('max_tokens', 20000);
+      Result.AddPair('max_tokens', 20000);
     if ChatConfig.user.Length > 0 then
-      LJSONBody.AddPair('user', ChatConfig.user);
+      Result.AddPair('user', ChatConfig.user);
 
     if ChatConfig.seed > 0 then
-      LJSONBody.AddPair('seed', ChatConfig.seed);
-    if ChatConfig.json_mode then
-    begin
-      LJSONMessage := TJSONObject.Create;
-      LJSONMessage.AddPair('type', 'json_object');
-      LJSONBody.AddPair('response_format', LJSONMessage);
-    end;
+      Result.AddPair('seed', ChatConfig.seed);
+    // The Anthropic messages API has no response_format/json_mode parameter;
+    // steer JSON output through the prompt (e.g. SchemaFallbackPrompt) instead.
 
     // Include available functions in the request
     if Functions.Count > 0 then
-    begin
-      LJSONFunctions := Functions.GetAvailableFunctionsJSON(False);
-      LJSONBody.AddPair('tools', LJSONFunctions as TJSONArray);
-    end;
+      Result.AddPair('tools', Functions.GetAvailableFunctionsJSON(False));
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TAnthropic.BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
+var
+  LJSONBody: TJSONObject;
+begin
+  LJSONBody := BuildRequestBodyJSON(ChatConfig, AMessages);
+  try
     Log(LJSONBody.ToJSON);
     ARequest.AddBody(LJSONBody.ToJSON, TRESTContentType.ctAPPLICATION_JSON);
   finally
     FreeAndNil(LJSONBody);
+  end;
+end;
+
+function TAnthropic.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
+var
+  LHttp: THTTPClient;
+  LReq: IHTTPRequest;
+  LResp: IHTTPResponse;
+  LBody: TJSONObject;
+  LReqStream: TStringStream;
+  LSink: TSSEParserStream;
+  LContent: string;
+  LModel: string;
+  LId: string;
+  LStopReason: string;
+  LInputTokens: Cardinal;
+  LOutputTokens: Cardinal;
+begin
+  // The tool-use loop needs whole responses; fall back when functions are
+  // registered (single final chunk via the base implementation).
+  if Functions.Count > 0 then
+    Exit(inherited ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
+
+  Result := Default(TChatResponse);
+  LContent := '';
+  LModel := '';
+  LId := '';
+  LStopReason := '';
+  LInputTokens := 0;
+  LOutputTokens := 0;
+
+  LBody := BuildRequestBodyJSON(ChatConfig, AMessages);
+  LBody.AddPair('stream', TJSONBool.Create(True));
+  Log(LBody.ToJSON);
+
+  LSink := nil;
+  LReqStream := nil;
+  LHttp := THTTPClient.Create;
+  try
+    LHttp.ConnectionTimeout := 60000;
+    LHttp.ResponseTimeout := 300000;
+
+    LReq := LHttp.GetRequest('POST', 'https://api.anthropic.com/v1/messages');
+    LReq.AddHeader('x-api-key', FAPIKey);
+    LReq.AddHeader('anthropic-version', '2023-06-01');
+    LReq.AddHeader('Content-Type', 'application/json');
+    LReq.AddHeader('Accept', 'text/event-stream');
+
+    LReqStream := TStringStream.Create(LBody.ToJSON, TEncoding.UTF8);
+    LReq.SourceStream := LReqStream;
+
+    LSink := TSSEParserStream.Create(
+      procedure(const AEventName, AData: string)
+      var
+        LJSON: TJSONObject;
+        LMsg: TJSONObject;
+        LDelta: TJSONObject;
+        LUsage: TJSONObject;
+        LChunk: string;
+        LStr: string;
+      begin
+        LJSON := TJSONObject.ParseJSONValue(AData) as TJSONObject;
+        if not Assigned(LJSON) then
+          Exit;
+        try
+          if AEventName = 'message_start' then
+          begin
+            if LJSON.TryGetValue<TJSONObject>('message', LMsg) then
+            begin
+              LMsg.TryGetValue<string>('model', LModel);
+              LMsg.TryGetValue<string>('id', LId);
+              if LMsg.TryGetValue<TJSONObject>('usage', LUsage) then
+                LUsage.TryGetValue('input_tokens', LInputTokens);
+            end;
+          end
+          else if AEventName = 'content_block_delta' then
+          begin
+            if LJSON.TryGetValue<TJSONObject>('delta', LDelta) then
+            begin
+              LChunk := '';
+              LDelta.TryGetValue<string>('text', LChunk);
+              if LChunk <> '' then
+              begin
+                LContent := LContent + LChunk;
+                if Assigned(AOnChunk) then
+                  AOnChunk(LChunk, False);
+              end;
+            end;
+          end
+          else if AEventName = 'message_delta' then
+          begin
+            if LJSON.TryGetValue<TJSONObject>('delta', LDelta) then
+            begin
+              LStr := '';
+              if LDelta.TryGetValue<string>('stop_reason', LStr) and (LStr <> '') then
+                LStopReason := LStr;
+            end;
+            if LJSON.TryGetValue<TJSONObject>('usage', LUsage) then
+              LUsage.TryGetValue('output_tokens', LOutputTokens);
+          end
+          else if AEventName = 'error' then
+          begin
+            LStr := 'Anthropic stream error';
+            LJSON.TryGetValue<string>('error.message', LStr);
+            raise EAnthropicError.Create(LStr);
+          end;
+        finally
+          LJSON.Free;
+        end;
+      end);
+
+    LResp := LHttp.Execute(LReq, LSink);
+    if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
+      raise EAnthropicError.CreateFmt('', LResp.StatusCode, LResp.StatusText);
+    LSink.Flush;
+
+    Result.Content := LContent;
+    Result.Model := LModel;
+    Result.Log_Id := LId;
+    Result.Finish_Reason := LStopReason;
+    Result.Prompt_Tokens := LInputTokens;
+    Result.Completion_Tokens := LOutputTokens;
+    Result.Total_Tokens := LInputTokens + LOutputTokens;
+
+    if Assigned(AOnChunk) then
+      AOnChunk('', True);
+  finally
+    FreeAndNil(LSink);
+    FreeAndNil(LReqStream);
+    FreeAndNil(LBody);
+    FreeAndNil(LHttp);
   end;
 end;
 
@@ -579,7 +717,7 @@ function TClaudeFunctionRegistry.GetAvailableFunctionsJSON(UseStrict: Boolean): 
 var
   ToolsArray: TJSONArray;
   FuncDesc: TFunctionDescription;
-  FunctionJSON, ToolObject: TJSONObject;
+  ToolObject: TJSONObject;
   functionArray: TArray<string>;
   functionName: string;
 begin
@@ -598,16 +736,7 @@ begin
           ToolObject.AddPair('strict', TJSONBool.Create(True));
         ToolObject.AddPair('input_schema', FuncDesc.Parameters.Clone as TJSONObject);
 
-        FunctionJSON := TJSONObject.Create;
-        try
-         // FunctionJSON.AddPair('type', 'function'); // Ensure 'type' is included
-          FunctionJSON.AddPair('function', ToolObject);
-
-          ToolsArray.AddElement(ToolObject);
-        except
-          FreeAndNil(FunctionJSON);
-          raise;
-        end;
+        ToolsArray.AddElement(ToolObject);
       except
         FreeAndNil(ToolObject);
         raise;

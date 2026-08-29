@@ -41,11 +41,10 @@ type
 
   TMistral = class(TBaseLLM)
   private
-    FOnLog: TOnLog;
-    procedure DoOnLog(const Msg: string);
     procedure CreateRESTClient(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse);
     procedure BuildJSONBody(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; out JSONBody: TJSONObject);
     procedure ProcessResponse(const AResponseJSON: TJSONObject; var AChatResponse: TChatResponse; AMessages: TObjectList<TChatMessage>; out FunctionReturnValue: string);
+    procedure HandleErrorResponse(AResponse: TRESTResponse);
   protected
     function GetModelInfo: TObjectList<TBaseModelInfo>; override;
   public
@@ -54,8 +53,6 @@ type
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
     class function SupportsStructuredOutput: Boolean; override;
-
-    property OnLog: TOnLog read FOnLog write FOnLog;
   end;
 
 implementation
@@ -186,7 +183,7 @@ begin
       Request.Execute;
 
       if Response.StatusCode <> 200 then
-        raise EMistralError.CreateFmt('Mistral Error: %s', [Response.StatusText]);
+        HandleErrorResponse(Response);
 
       JSONResult := TJSONObject.ParseJSONValue(Response.Content) as TJSONObject;
       if not Assigned(JSONResult) then
@@ -217,6 +214,8 @@ begin
   for Msg in AMessages do
     JSONMessages.AddElement(Msg.AsJSON);
 
+  if ChatConfig.model.IsEmpty then
+    ChatConfig.model := DEFAULT_MODEL_MISTRAL;
   JSONBody.AddPair('model', ChatConfig.model);
   JSONBody.AddPair('messages', JSONMessages);
   JSONBody.AddPair('temperature', TJSONNumber.Create(ChatConfig.temperature));
@@ -236,6 +235,25 @@ begin
     JSONBody.AddPair('tools', FFunctions.GetAvailableFunctionsJSON(False));
 end;
 
+procedure TMistral.HandleErrorResponse(AResponse: TRESTResponse);
+var
+  LJSONResponse: TJSONObject;
+  LMessage: string;
+  LType: string;
+begin
+  LMessage := AResponse.StatusText;
+  LType := '';
+  LJSONResponse := TJSONObject.ParseJSONValue(AResponse.Content) as TJSONObject;
+  if Assigned(LJSONResponse) then
+  try
+    LJSONResponse.TryGetValue<string>('message', LMessage);
+    LJSONResponse.TryGetValue<string>('type', LType);
+  finally
+    FreeAndNil(LJSONResponse);
+  end;
+  raise EMistralError.CreateFmt(LType, AResponse.StatusCode, LMessage);
+end;
+
 procedure TMistral.ProcessResponse(const AResponseJSON: TJSONObject; var AChatResponse: TChatResponse; AMessages: TObjectList<TChatMessage>; out FunctionReturnValue: string);
 var
   Choices: TJSONArray;
@@ -244,12 +262,14 @@ var
   ToolCall: TJSONObject;
   FuncId: string;
   usage: TJSONObject;
+  txt: string;
 begin
   if AResponseJSON.TryGetValue<TJSONArray>('choices', Choices) and (Choices.Count > 0) then
   begin
     Choice := Choices.Items[0] as TJSONObject;
-    AChatResponse.Model := AResponseJSON.GetValue<string>('model');
-    AChatResponse.Finish_Reason := Choice.GetValue<string>('finish_reason');
+    if AResponseJSON.TryGetValue<string>('model', txt) then
+      AChatResponse.Model := txt;
+    Choice.TryGetValue<string>('finish_reason', AChatResponse.Finish_Reason);
 
     if AChatResponse.Finish_Reason = 'stop' then
     begin
@@ -272,7 +292,12 @@ begin
         FFunctions.InvokeFunction(ToolCall.GetValue<TJSONObject>('function'), FunctionReturnValue);
         AMessages.Add(TMistralFunctionResponseMessage.Create(FuncId, FunctionReturnValue));
       end;
-      AChatResponse := ChatCompletion(AChatResponse.ChatConfig, AMessages);
+      EnterToolCall;
+      try
+        AChatResponse := ChatCompletion(AChatResponse.ChatConfig, AMessages);
+      finally
+        LeaveToolCall;
+      end;
     end;
 
     if AResponseJSON.TryGetValue<TJSONObject>('usage', usage) then
@@ -310,12 +335,6 @@ begin
   Result := True;
 end;
 
-procedure TMistral.DoOnLog(const Msg: string);
-begin
-  if Assigned(FOnLog) then
-    FOnLog(Msg);
-end;
-
 function TMistral.GetModelInfo: TObjectList<TBaseModelInfo>;
 var
   Client: TRESTClient;
@@ -327,8 +346,9 @@ var
   Info: TBaseModelInfo;
   Root: TJSONObject;
 begin
+  Result := FModelInfo;
   if FModelInfo.Count > 0 then
-    Exit(FModelInfo);
+    Exit;
 
   Client := TRESTClient.Create(BASE_URL);
   Request := TRESTRequest.Create(nil);
@@ -364,7 +384,7 @@ begin
       end;
     end
     else
-      raise EMistralError.CreateFmt('Failed to fetch models: %s', [Response.StatusText]);
+      HandleErrorResponse(Response);
   finally
     FreeAndNil(Client);
     FreeAndNil(Request);

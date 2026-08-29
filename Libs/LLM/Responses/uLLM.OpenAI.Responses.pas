@@ -1,0 +1,708 @@
+﻿unit uLLM.OpenAI.Responses;
+
+interface
+
+uses
+  System.Classes,
+  System.SysUtils,
+  System.JSON,
+  System.Math,
+  System.Generics.Collections,
+  REST.Client,
+  REST.Types,
+  uLLM,
+  uLLM.Functions,
+  uLLM.OpenAI.Responses.Types
+  ;
+
+type
+  EOpenAIResponsesError = class(ELLMException);
+
+  TOpenAIResponses = class(TBaseLLM)
+  protected
+    function GetModelInfo: TObjectList<TBaseModelInfo>; override;
+  private
+    FBaseURL: string;
+    procedure CreateRESTClientAndRequest(const AMethod: TRESTRequestMethod;
+      const AResource: string; out AClient: TRESTClient;
+      out ARequest: TRESTRequest; out AResponse: TRESTResponse);
+    procedure HandleErrorResponse(AResponse: TRESTResponse);
+    function ExecuteAndParse(ARequest: TRESTRequest; AResponse: TRESTResponse): TResponseObject;
+    function InvokeFunctionCall(AItem: TResponseOutputItem): string;
+  public
+    procedure PopulateToolsFromRegistry(AParams: TResponseCreateParams);
+    constructor Create(const APIKey: string);
+    destructor Destroy; override;
+    class function BuildCreateBody(AParams: TResponseCreateParams; AStream: Boolean = False): TJSONObject;
+
+    function CreateResponse(AParams: TResponseCreateParams): TResponseObject;
+    // Runs CreateResponse, invokes any function_call output items via
+    // FFunctions, feeds the outputs back using previous_response_id, and
+    // repeats until the model produces a response with no function_call
+    // items. Caller owns the returned TResponseObject.
+    function RunWithTools(AParams: TResponseCreateParams; const AMaxIterations: Integer = 8): TResponseObject;
+    function RetrieveResponse(const AResponseID: string): TResponseObject;
+    procedure DeleteResponse(const AResponseID: string);
+    function CancelResponse(const AResponseID: string): TResponseObject;
+    function ListInputItems(const AResponseID: string;
+      const ALimit: Integer = 20;
+      const AAfter: string = '';
+      const ABefore: string = ''): TResponseInputItemList;
+
+    function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
+    function Completion(const AQuestion, AModel: string): string; override;
+    class function SupportsStructuredOutput: Boolean; override;
+
+    property BaseURL: string read FBaseURL write FBaseURL;
+  end;
+
+implementation
+
+{ TOpenAIResponses }
+
+constructor TOpenAIResponses.Create(const APIKey: string);
+begin
+  inherited Create(APIKey);
+  FBaseURL := 'https://api.openai.com';
+  FFunctions := TFunctionRegistry.Create;
+end;
+
+destructor TOpenAIResponses.Destroy;
+begin
+  FreeAndNil(FFunctions);
+  inherited;
+end;
+
+function TOpenAIResponses.GetModelInfo: TObjectList<TBaseModelInfo>;
+const
+  // Minimal static list of Responses-API-capable models. The real /v1/models
+  // endpoint returns everything including embeddings/audio models, so this
+  // keeps the list focused on models you'd actually pass to CreateResponse.
+  SeedModels: array[0..6] of string = (
+    'gpt-4o',
+    'gpt-4o-mini',
+    'gpt-4.1',
+    'gpt-4.1-mini',
+    'o4-mini',
+    'o3',
+    'gpt-5.3-codex'
+  );
+var
+  i: Integer;
+  LModel: TBaseModelInfo;
+begin
+  if (FModelInfo <> nil) and (FModelInfo.Count = 0) then
+  begin
+    for i := Low(SeedModels) to High(SeedModels) do
+    begin
+      LModel := TBaseModelInfo.Create;
+      LModel.modelName := SeedModels[i];
+      FModelInfo.Add(LModel);
+    end;
+  end;
+  Result := FModelInfo;
+end;
+
+class function TOpenAIResponses.SupportsStructuredOutput: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TOpenAIResponses.CreateRESTClientAndRequest(
+  const AMethod: TRESTRequestMethod; const AResource: string;
+  out AClient: TRESTClient; out ARequest: TRESTRequest;
+  out AResponse: TRESTResponse);
+begin
+  AClient := TRESTClient.Create(nil);
+  ARequest := TRESTRequest.Create(nil);
+  AResponse := TRESTResponse.Create(nil);
+
+  AClient.BaseURL := FBaseURL;
+  AClient.Accept := 'application/json';
+  AClient.AcceptCharset := 'UTF-8';
+
+  ARequest.Client := AClient;
+  ARequest.Response := AResponse;
+  ARequest.Method := AMethod;
+  ARequest.Timeout := 120000;
+  ARequest.Resource := AResource;
+  ARequest.Params.AddItem('Authorization', 'Bearer ' + FAPIKey,
+    TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
+  ARequest.Params.AddItem('Content-Type', 'application/json',
+    TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
+  NotifyRESTClientCreated(AClient, ARequest);
+end;
+
+procedure TOpenAIResponses.HandleErrorResponse(AResponse: TRESTResponse);
+var
+  LJSON: TJSONObject;
+  LErrorVal: TJSONValue;
+  LError: TJSONObject;
+  LMessage, LErrType: string;
+  LVal: TJSONValue;
+begin
+  LMessage := AResponse.StatusText;
+  LErrType := '';
+  if Assigned(AResponse.JSONValue) and (AResponse.JSONValue is TJSONObject) then
+  begin
+    LJSON := TJSONObject(AResponse.JSONValue);
+    LErrorVal := LJSON.GetValue('error');
+    if (LErrorVal <> nil) and (LErrorVal is TJSONObject) then
+    begin
+      LError := TJSONObject(LErrorVal);
+      LVal := LError.GetValue('message');
+      if (LVal <> nil) and not (LVal is TJSONNull) then LMessage := LVal.Value;
+      LVal := LError.GetValue('type');
+      if (LVal <> nil) and not (LVal is TJSONNull) then LErrType := LVal.Value;
+    end;
+  end;
+  raise EOpenAIResponsesError.CreateFmt(LErrType, AResponse.StatusCode, LMessage);
+end;
+
+function TOpenAIResponses.ExecuteAndParse(ARequest: TRESTRequest; AResponse: TRESTResponse): TResponseObject;
+begin
+  ARequest.Execute;
+  if (AResponse.StatusCode >= 200) and (AResponse.StatusCode < 300) then
+  begin
+    if not (AResponse.JSONValue is TJSONObject) then
+      raise EOpenAIResponsesError.Create('Unexpected response body from Responses API');
+    Result := TResponseObject.FromJSON(TJSONObject(AResponse.JSONValue));
+  end
+  else
+  begin
+    HandleErrorResponse(AResponse);
+    Result := nil;
+  end;
+end;
+
+class function TOpenAIResponses.BuildCreateBody(AParams: TResponseCreateParams; AStream: Boolean): TJSONObject;
+var
+  LInputArr: TJSONArray;
+  LToolsArr: TJSONArray;
+  LMeta: TJSONObject;
+  LItem: TResponseInputItem;
+  LTool: TResponseTool;
+  i: Integer;
+begin
+  Result := TJSONObject.Create;
+  try
+    Result.AddPair('model', AParams.Model);
+
+    if AParams.Instructions <> '' then
+      Result.AddPair('instructions', AParams.Instructions);
+
+    if (AParams.Input.Count = 0) and (AParams.InputText <> '') then
+    begin
+      Result.AddPair('input', AParams.InputText);
+    end
+    else
+    begin
+      LInputArr := TJSONArray.Create;
+      for i := 0 to AParams.Input.Count - 1 do
+      begin
+        LItem := AParams.Input[i];
+        LInputArr.AddElement(LItem.AsJSON);
+      end;
+      Result.AddPair('input', LInputArr);
+    end;
+
+    if AParams.PreviousResponseID <> '' then
+      Result.AddPair('previous_response_id', AParams.PreviousResponseID);
+
+    if AParams.HasStore then
+      Result.AddPair('store', TJSONBool.Create(AParams.Store));
+
+    if AParams.HasTemperature then
+      Result.AddPair('temperature', TJSONNumber.Create(AParams.Temperature));
+
+    if AParams.HasTopP then
+      Result.AddPair('top_p', TJSONNumber.Create(AParams.TopP));
+
+    if AParams.MaxOutputTokens > 0 then
+      Result.AddPair('max_output_tokens', TJSONNumber.Create(AParams.MaxOutputTokens));
+
+    if AParams.Tools.Count > 0 then
+    begin
+      LToolsArr := TJSONArray.Create;
+      for i := 0 to AParams.Tools.Count - 1 do
+      begin
+        LTool := AParams.Tools[i];
+        LToolsArr.AddElement(LTool.AsJSON);
+      end;
+      Result.AddPair('tools', LToolsArr);
+    end;
+
+    if AParams.ToolChoice <> '' then
+    begin
+      if (AParams.ToolChoice = 'auto') or (AParams.ToolChoice = 'none') or
+         (AParams.ToolChoice = 'required') then
+        Result.AddPair('tool_choice', AParams.ToolChoice)
+      else
+        Result.AddPair('tool_choice',
+          TJSONObject.Create
+            .AddPair('type', 'function')
+            .AddPair('name', AParams.ToolChoice));
+    end;
+
+    if AParams.TextFormat.Kind <> rtfText then
+      Result.AddPair('text', AParams.TextFormat.AsJSON);
+
+    if AParams.Reasoning.IsSet then
+      Result.AddPair('reasoning', AParams.Reasoning.AsJSON);
+
+    if AParams.HasParallelToolCalls then
+      Result.AddPair('parallel_tool_calls', TJSONBool.Create(AParams.ParallelToolCalls));
+
+    if AStream then
+    begin
+      Result.AddPair('stream', TJSONBool.Create(True));
+      if AParams.HasStreamIncludeUsage then
+      begin
+        var LStreamOpts := TJSONObject.Create;
+        LStreamOpts.AddPair('include_usage',
+          TJSONBool.Create(AParams.StreamIncludeUsage));
+        Result.AddPair('stream_options', LStreamOpts);
+      end;
+    end;
+
+    if AParams.Include.Count > 0 then
+    begin
+      var LIncludeArr := TJSONArray.Create;
+      for i := 0 to AParams.Include.Count - 1 do
+        LIncludeArr.Add(AParams.Include[i]);
+      Result.AddPair('include', LIncludeArr);
+    end;
+
+    if AParams.HasBackground then
+      Result.AddPair('background', TJSONBool.Create(AParams.Background));
+
+    if AParams.Truncation <> '' then
+      Result.AddPair('truncation', AParams.Truncation);
+
+    if AParams.ServiceTier <> '' then
+      Result.AddPair('service_tier', AParams.ServiceTier);
+
+    if AParams.User <> '' then
+      Result.AddPair('user', AParams.User);
+
+    if AParams.SafetyIdentifier <> '' then
+      Result.AddPair('safety_identifier', AParams.SafetyIdentifier);
+
+    if AParams.PromptCacheKey <> '' then
+      Result.AddPair('prompt_cache_key', AParams.PromptCacheKey);
+
+    if AParams.MaxToolCalls > 0 then
+      Result.AddPair('max_tool_calls', TJSONNumber.Create(AParams.MaxToolCalls));
+
+    if AParams.HasTopLogprobs then
+      Result.AddPair('top_logprobs', TJSONNumber.Create(AParams.TopLogprobs));
+
+    if AParams.PromptID <> '' then
+    begin
+      var LPromptObj := TJSONObject.Create;
+      LPromptObj.AddPair('id', AParams.PromptID);
+      if AParams.PromptVersion <> '' then
+        LPromptObj.AddPair('version', AParams.PromptVersion);
+      if AParams.PromptVariables.Count > 0 then
+      begin
+        var LVars := TJSONObject.Create;
+        for i := 0 to AParams.PromptVariables.Count - 1 do
+          LVars.AddPair(AParams.PromptVariables.Names[i],
+            AParams.PromptVariables.ValueFromIndex[i]);
+        LPromptObj.AddPair('variables', LVars);
+      end;
+      Result.AddPair('prompt', LPromptObj);
+    end;
+
+    if AParams.Metadata.Count > 0 then
+    begin
+      LMeta := TJSONObject.Create;
+      for i := 0 to AParams.Metadata.Count - 1 do
+        LMeta.AddPair(AParams.Metadata.Names[i], AParams.Metadata.ValueFromIndex[i]);
+      Result.AddPair('metadata', LMeta);
+    end;
+  except
+    FreeAndNil(Result);
+    raise;
+  end;
+end;
+
+procedure TOpenAIResponses.PopulateToolsFromRegistry(AParams: TResponseCreateParams);
+var
+  LRegistryJSON: TJSONArray;
+  LToolValue: TJSONValue;
+  LWrapper: TJSONObject;
+  LInner: TJSONObject;
+  LName, LDescription: string;
+  LParamsSchema: TJSONObject;
+  LTool: TResponseTool;
+  LStrict: Boolean;
+  LVal: TJSONValue;
+  i: Integer;
+begin
+  if (FFunctions = nil) or (FFunctions.Count = 0) then Exit;
+  if AParams.Tools.Count > 0 then Exit; // caller has already configured tools
+
+  LRegistryJSON := FFunctions.GetAvailableFunctionsJSON(True);
+  try
+    // TFunctionRegistry emits the chat-completions shape:
+    //   { type: "function", function: { name, description, parameters, strict } }
+    // Responses API wants the flat shape:
+    //   { type: "function", name, description, parameters, strict }
+    for i := 0 to LRegistryJSON.Count - 1 do
+    begin
+      LToolValue := LRegistryJSON.Items[i];
+      if not (LToolValue is TJSONObject) then Continue;
+      LWrapper := TJSONObject(LToolValue);
+      LInner := LWrapper.GetValue('function') as TJSONObject;
+      if LInner = nil then Continue;
+
+      LName := '';
+      LDescription := '';
+      LStrict := True;
+      LParamsSchema := nil;
+
+      LVal := LInner.GetValue('name');
+      if (LVal <> nil) and not (LVal is TJSONNull) then LName := LVal.Value;
+      LVal := LInner.GetValue('description');
+      if (LVal <> nil) and not (LVal is TJSONNull) then LDescription := LVal.Value;
+      LVal := LInner.GetValue('strict');
+      if LVal is TJSONBool then LStrict := TJSONBool(LVal).AsBoolean;
+      LVal := LInner.GetValue('parameters');
+      if LVal is TJSONObject then
+        LParamsSchema := TJSONObject(LVal).Clone as TJSONObject;
+
+      LTool := AParams.AddFunctionTool(LName, LDescription, LParamsSchema, LStrict);
+      LTool.Kind := rtkFunction;
+    end;
+  finally
+    LRegistryJSON.Free;
+  end;
+end;
+
+function TOpenAIResponses.InvokeFunctionCall(AItem: TResponseOutputItem): string;
+var
+  LCallObj: TJSONObject;
+begin
+  // TFunctionRegistry.InvokeFunction expects {name, arguments} JSON.
+  LCallObj := TJSONObject.Create;
+  try
+    LCallObj.AddPair('name', AItem.Name);
+    LCallObj.AddPair('arguments', AItem.Arguments);
+    FFunctions.InvokeFunction(LCallObj, Result);
+  finally
+    LCallObj.Free;
+  end;
+end;
+
+function TOpenAIResponses.RunWithTools(AParams: TResponseCreateParams; const AMaxIterations: Integer): TResponseObject;
+var
+  LCurrent: TResponseObject;
+  LIter: Integer;
+  LHasFnCall: Boolean;
+  LItem: TResponseOutputItem;
+  LResultText: string;
+  i: Integer;
+  LCallOutputs: TList<TPair<string, string>>;
+  LPair: TPair<string, string>;
+begin
+  // First pass — honour whatever the caller set up and add tools if needed.
+  PopulateToolsFromRegistry(AParams);
+
+  LCurrent := CreateResponse(AParams);
+  LCallOutputs := TList<TPair<string, string>>.Create;
+  try
+    for LIter := 1 to AMaxIterations do
+    begin
+      LHasFnCall := False;
+      LCallOutputs.Clear;
+      for i := 0 to LCurrent.Output.Count - 1 do
+      begin
+        LItem := LCurrent.Output[i];
+        if SameText(LItem.ItemType, 'function_call') then
+        begin
+          LHasFnCall := True;
+          LResultText := InvokeFunctionCall(LItem);
+          LCallOutputs.Add(TPair<string, string>.Create(LItem.CallID, LResultText));
+        end;
+      end;
+
+      if not LHasFnCall then
+      begin
+        Result := LCurrent;
+        LCallOutputs.Free;
+        Exit;
+      end;
+
+      // Build a follow-up request using the previous response as context.
+      AParams.ClearInput;
+      AParams.Instructions := '';
+      AParams.PreviousResponseID := LCurrent.ID;
+      for LPair in LCallOutputs do
+        AParams.AddFunctionCallOutput(LPair.Key, LPair.Value);
+
+      LCurrent.Free;
+      LCurrent := CreateResponse(AParams);
+    end;
+    // Hit the iteration cap — return whatever we have.
+    Result := LCurrent;
+  except
+    LCurrent.Free;
+    LCallOutputs.Free;
+    raise;
+  end;
+  LCallOutputs.Free;
+end;
+
+function TOpenAIResponses.CreateResponse(AParams: TResponseCreateParams): TResponseObject;
+var
+  LClient: TRESTClient;
+  LRequest: TRESTRequest;
+  LResponse: TRESTResponse;
+  LBody: TJSONObject;
+begin
+  CreateRESTClientAndRequest(rmPOST, '/v1/responses', LClient, LRequest, LResponse);
+  try
+    LBody := BuildCreateBody(AParams);
+    try
+      LRequest.AddBody(LBody.ToJSON, ctAPPLICATION_JSON);
+    finally
+      LBody.Free;
+    end;
+    Result := ExecuteAndParse(LRequest, LResponse);
+  finally
+    FreeAndNil(LRequest);
+    FreeAndNil(LResponse);
+    FreeAndNil(LClient);
+  end;
+end;
+
+function TOpenAIResponses.RetrieveResponse(const AResponseID: string): TResponseObject;
+var
+  LClient: TRESTClient;
+  LRequest: TRESTRequest;
+  LResponse: TRESTResponse;
+begin
+  CreateRESTClientAndRequest(rmGET, '/v1/responses/' + AResponseID,
+    LClient, LRequest, LResponse);
+  try
+    Result := ExecuteAndParse(LRequest, LResponse);
+  finally
+    FreeAndNil(LRequest);
+    FreeAndNil(LResponse);
+    FreeAndNil(LClient);
+  end;
+end;
+
+procedure TOpenAIResponses.DeleteResponse(const AResponseID: string);
+var
+  LClient: TRESTClient;
+  LRequest: TRESTRequest;
+  LResponse: TRESTResponse;
+begin
+  CreateRESTClientAndRequest(rmDELETE, '/v1/responses/' + AResponseID,
+    LClient, LRequest, LResponse);
+  try
+    LRequest.Execute;
+    if (LResponse.StatusCode < 200) or (LResponse.StatusCode >= 300) then
+      HandleErrorResponse(LResponse);
+  finally
+    FreeAndNil(LRequest);
+    FreeAndNil(LResponse);
+    FreeAndNil(LClient);
+  end;
+end;
+
+function TOpenAIResponses.CancelResponse(const AResponseID: string): TResponseObject;
+var
+  LClient: TRESTClient;
+  LRequest: TRESTRequest;
+  LResponse: TRESTResponse;
+begin
+  CreateRESTClientAndRequest(rmPOST, '/v1/responses/' + AResponseID + '/cancel',
+    LClient, LRequest, LResponse);
+  try
+    Result := ExecuteAndParse(LRequest, LResponse);
+  finally
+    FreeAndNil(LRequest);
+    FreeAndNil(LResponse);
+    FreeAndNil(LClient);
+  end;
+end;
+
+function TOpenAIResponses.ListInputItems(const AResponseID: string;
+  const ALimit: Integer; const AAfter, ABefore: string): TResponseInputItemList;
+var
+  LClient: TRESTClient;
+  LRequest: TRESTRequest;
+  LResponse: TRESTResponse;
+begin
+  CreateRESTClientAndRequest(rmGET,
+    '/v1/responses/' + AResponseID + '/input_items',
+    LClient, LRequest, LResponse);
+  try
+    if ALimit > 0 then
+      LRequest.Params.AddItem('limit', IntToStr(ALimit), pkQUERY);
+    if AAfter <> '' then
+      LRequest.Params.AddItem('after', AAfter, pkQUERY);
+    if ABefore <> '' then
+      LRequest.Params.AddItem('before', ABefore, pkQUERY);
+
+    LRequest.Execute;
+    if (LResponse.StatusCode >= 200) and (LResponse.StatusCode < 300) then
+    begin
+      if not (LResponse.JSONValue is TJSONObject) then
+        raise EOpenAIResponsesError.Create('Unexpected list response body');
+      Result := TResponseInputItemList.FromJSON(TJSONObject(LResponse.JSONValue));
+    end
+    else
+    begin
+      HandleErrorResponse(LResponse);
+      Result := nil;
+    end;
+  finally
+    FreeAndNil(LRequest);
+    FreeAndNil(LResponse);
+    FreeAndNil(LClient);
+  end;
+end;
+
+function TOpenAIResponses.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse;
+var
+  LParams: TResponseCreateParams;
+  LResponseObj: TResponseObject;
+  LMsg: TChatMessage;
+  LItem: TResponseInputItem;
+  LVision: TChatVisionMessage;
+  i: Integer;
+  LSchemaJSON: TJSONObject;
+  LInner: TJSONObject;
+  LInnerSchema: TJSONObject;
+begin
+  Result := Default(TChatResponse);
+  LParams := TResponseCreateParams.Create;
+  try
+    LParams.Model := ChatConfig.model;
+
+    if not IsNan(ChatConfig.temperature) and (ChatConfig.temperature <> 0) then
+    begin
+      LParams.Temperature := ChatConfig.temperature;
+      LParams.HasTemperature := True;
+    end;
+    if not IsNan(ChatConfig.top_p) and (ChatConfig.top_p <> 0) then
+    begin
+      LParams.TopP := ChatConfig.top_p;
+      LParams.HasTopP := True;
+    end;
+    if ChatConfig.max_tokens > 0 then
+      LParams.MaxOutputTokens := ChatConfig.max_tokens;
+    if ChatConfig.store then
+    begin
+      LParams.Store := True;
+      LParams.HasStore := True;
+    end;
+
+    for i := 0 to AMessages.Count - 1 do
+    begin
+      LMsg := AMessages[i];
+      if SameText(LMsg.Role, 'system') or SameText(LMsg.Role, 'developer') then
+      begin
+        if LParams.Instructions = '' then
+          LParams.Instructions := LMsg.Content
+        else
+          LParams.Instructions := LParams.Instructions + sLineBreak + LMsg.Content;
+        Continue;
+      end;
+
+      LItem := TResponseInputItem.Create;
+      LItem.Role := LMsg.Role.ToLower;
+      if LMsg is TChatVisionMessage then
+      begin
+        LVision := TChatVisionMessage(LMsg);
+        LItem.AddText(LVision.Content);
+        for var j := 0 to LVision.Attachments.Count - 1 do
+        begin
+          var LAtt := LVision.Attachments[j];
+          if LAtt.url <> '' then
+            LItem.AddImageURL(LAtt.url)
+          else if LAtt.data <> '' then
+            LItem.AddImageURL('data:' + LAtt.mimeType + ';base64,' + LAtt.data);
+        end;
+      end
+      else
+      begin
+        LItem.AddText(LMsg.Content);
+      end;
+      LParams.Input.Add(LItem);
+    end;
+
+    if Assigned(ChatConfig.ResponseSchema) then
+    begin
+      LSchemaJSON := BuildResponseFormatJSON(ChatConfig.ResponseSchema,
+        ChatConfig.ResponseSchemaName);
+      try
+        // BuildResponseFormatJSON returns the chat-completions shape
+        // { type: json_schema, json_schema: { name, strict, schema } }
+        // Extract the inner schema for the Responses API text.format shape.
+        LParams.TextFormat.Kind := rtfJSONSchema;
+        LParams.TextFormat.SchemaName := ChatConfig.ResponseSchemaName;
+        LParams.TextFormat.StrictMode := True;
+        LInner := LSchemaJSON.GetValue<TJSONObject>('json_schema');
+        if Assigned(LInner) then
+        begin
+          LInnerSchema := LInner.GetValue<TJSONObject>('schema');
+          if Assigned(LInnerSchema) then
+            LParams.TextFormat.Schema := LInnerSchema.Clone as TJSONObject;
+        end;
+      finally
+        LSchemaJSON.Free;
+      end;
+    end
+    else if ChatConfig.json_mode then
+    begin
+      LParams.TextFormat.Kind := rtfJSONObject;
+    end;
+
+    if (FFunctions <> nil) and (FFunctions.Count > 0) then
+      LResponseObj := RunWithTools(LParams)
+    else
+      LResponseObj := CreateResponse(LParams);
+    try
+      Result.Content := LResponseObj.OutputText;
+      Result.Role := 'assistant';
+      Result.Model := LResponseObj.Model;
+      Result.Log_Id := LResponseObj.ID;
+      Result.Finish_Reason := LResponseObj.Status;
+      Result.Prompt_Tokens := LResponseObj.Usage.InputTokens;
+      Result.Completion_Tokens := LResponseObj.Usage.OutputTokens;
+      Result.Total_Tokens := LResponseObj.Usage.TotalTokens;
+      Result.ChatConfig := ChatConfig;
+    finally
+      LResponseObj.Free;
+    end;
+  finally
+    LParams.Free;
+  end;
+end;
+
+function TOpenAIResponses.Completion(const AQuestion, AModel: string): string;
+var
+  LParams: TResponseCreateParams;
+  LResponseObj: TResponseObject;
+begin
+  LParams := TResponseCreateParams.Create;
+  try
+    LParams.Model := AModel;
+    LParams.InputText := AQuestion;
+    LResponseObj := CreateResponse(LParams);
+    try
+      Result := LResponseObj.OutputText;
+    finally
+      LResponseObj.Free;
+    end;
+  finally
+    LParams.Free;
+  end;
+end;
+
+end.

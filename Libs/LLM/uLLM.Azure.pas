@@ -95,7 +95,14 @@ begin
       LJSONResponse := LRESTResponse.JSONValue as TJSONObject;
       ProcessResponse(LJSONResponse, Result, FunctionReturnValue, AMessages);
       if Result.Finish_Reason = 'tool_calls' then
-        Result := ChatCompletion(ChatConfig, AMessages);
+      begin
+        EnterToolCall;
+        try
+          Result := ChatCompletion(ChatConfig, AMessages);
+        finally
+          LeaveToolCall;
+        end;
+      end;
     end
     else
     begin
@@ -156,7 +163,7 @@ begin
     end;
 
     if ChatConfig.model.IsEmpty then
-      ChatConfig.model := 'gpt-4o';
+      ChatConfig.model := DEFAULT_MODEL_AZURE;
 
     LJSONBody.AddPair('model', ChatConfig.model);
     LJSONBody.AddPair('messages', LJSONMessages);

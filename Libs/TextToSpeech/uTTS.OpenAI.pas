@@ -16,12 +16,19 @@ uses
 
 type
   TOpenAITextToSpeech = class(TBaseTextToSpeech)
+  strict private
+    FModel: string;
   strict protected
     function GetVoices: TObjectList<TVoiceInfo>; override;
   public
     function TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream; override;
     constructor Create(const AResourceKey: string);
+    // TTS model to use; e.g. 'gpt-4o-mini-tts', 'tts-1-hd', 'tts-1'
+    property Model: string read FModel write FModel;
   end;
+
+const
+  DEFAULT_TTS_MODEL_OPENAI = 'gpt-4o-mini-tts';
 
 implementation
 
@@ -31,6 +38,7 @@ constructor TOpenAITextToSpeech.Create(const AResourceKey: string);
 begin
   inherited Create(AResourceKey, '');
   FDefaultVoice := 'nova';
+  FModel := DEFAULT_TTS_MODEL_OPENAI;
 end;
 
 function TOpenAITextToSpeech.GetVoices: TObjectList<TVoiceInfo>;
@@ -106,7 +114,7 @@ begin
     // Create JSON payload
     JSONPayload := TJSONObject.Create;
     try
-      JSONPayload.AddPair('model', 'tts-1');
+      JSONPayload.AddPair('model', FModel);
       JSONPayload.AddPair('input', text);
       if VoiceName <> '' then
         JSONPayload.AddPair('voice', VoiceName);

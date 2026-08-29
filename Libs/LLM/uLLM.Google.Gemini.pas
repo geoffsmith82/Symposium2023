@@ -35,9 +35,10 @@ type
   // --- Gemini Function Call Message (Model calls function) ---
   TGeminiFunctionCallMessage = class(TChatMessage)
   private
-    FFunctionCall: TGeminiFunctionCall;
+    FFunctionCall: TGeminiFunctionCall; // owns its own clone of Args
   public
     constructor Create(const ACall: TGeminiFunctionCall);
+    destructor Destroy; override;
     function AsJSON: TJSONObject; override;
     property FunctionCall: TGeminiFunctionCall read FFunctionCall;
   end;
@@ -95,8 +96,6 @@ type
   private
     FBaseURL: string;
     FAPIVersion: string;
-    FAPIKey: string;
-    FModelInfo: TObjectList<TBaseModelInfo>;
     procedure FetchModelInfo;
     function ConvertMessagesToGeminiContent(const AMessages: TObjectList<TChatMessage>): TJSONArray;
     procedure ParseGeminiResponse(const AJsonResponse: TJSONObject; out AChatResponse: TChatResponse; out APendingCall: TGeminiFunctionCall; out ATextContent: string);
@@ -311,14 +310,11 @@ begin
   inherited Create(AAPIKey);
   FBaseURL := 'https://generativelanguage.googleapis.com';
   FAPIVersion := 'v1beta';
-  FAPIKey := AAPIKey;
-  FModelInfo := nil; // Lazy loaded
   FFunctions := TGeminiFunctionRegistry.Create; // Create specific registry
 end;
 
 destructor TGemini.Destroy;
 begin
-  FreeAndNil(FModelInfo);
   FreeAndNil(FFunctions);
   inherited;
 end;
@@ -335,8 +331,6 @@ var
   i: Integer;
   LResource : string;
 begin
-  if FModelInfo = nil then
-     FModelInfo := TObjectList<TBaseModelInfo>.Create(True);
   FModelInfo.Clear;
 
   LRESTClient := nil;
@@ -386,7 +380,7 @@ end;
 
 function TGemini.GetModelInfo: TObjectList<TBaseModelInfo>;
 begin
-  if FModelInfo = nil then
+  if FModelInfo.Count = 0 then
     FetchModelInfo;
   Result := FModelInfo;
 end;
@@ -426,7 +420,7 @@ begin
     // Ignore JSON parsing errors, use raw content
   end;
   Log('Error: ' + LErrorType + ' - ' + LErrorMessage);
-  raise EGeminiError.Create(LErrorType + ': ' + LErrorMessage);
+  raise EGeminiError.CreateFmt(LErrorType, AResponse.StatusCode, LErrorMessage);
 end;
 
 function TGemini.ConvertMessagesToGeminiContent(const AMessages: TObjectList<TChatMessage>): TJSONArray;
@@ -714,14 +708,20 @@ var
   LTextContent: string;
   LLoopIteration: Integer;
   LCurrentMessages: TObjectList<TChatMessage>;
+  LOwnedMessages: TObjectList<TChatMessage>;
   LInvokeArgsWrapper: TJSONObject;
   FuncCallMsg: TGeminiFunctionCallMessage;
   ResultMsg: TGeminiFunctionResultMessage;
 begin
   Result := Default(TChatResponse);
+  if ChatConfig.model.IsEmpty then
+    ChatConfig.model := DEFAULT_MODEL_GEMINI;
   LLoopIteration := 0;
   LPendingCall := Default(TGeminiFunctionCall);
   LCurrentMessages := TObjectList<TChatMessage>.Create(False);
+  // Messages created for the tool loop are owned here; the caller's messages
+  // in LCurrentMessages stay owned by the caller.
+  LOwnedMessages := TObjectList<TChatMessage>.Create(True);
 
   try
     for var msg in AMessages do
@@ -729,7 +729,7 @@ begin
 
     repeat
       Inc(LLoopIteration);
-      if LLoopIteration > 5 then
+      if LLoopIteration > MaxToolCallDepth then
       begin
         Result.Finish_Reason := 'FUNCTION_LOOP_LIMIT';
         Result.Content := 'Exceeded function call limit.';
@@ -754,14 +754,16 @@ begin
 
             // Insert model functionCall message BEFORE the tool response
             FuncCallMsg := TGeminiFunctionCallMessage.Create(LPendingCall);
+            LOwnedMessages.Add(FuncCallMsg);
             LCurrentMessages.Add(FuncCallMsg);
 
             ResultMsg := TGeminiFunctionResultMessage.Create(LPendingCall.Name, LFunctionResultString);
+            LOwnedMessages.Add(ResultMsg);
             LCurrentMessages.Add(ResultMsg);
 
           finally
             FreeAndNil(LInvokeArgsWrapper);
-           // FreeAndNil(LPendingCall.Args);
+            FreeAndNil(LPendingCall.Args); // FuncCallMsg holds its own clone
             LPendingCall := Default(TGeminiFunctionCall);
           end;
         except
@@ -831,7 +833,9 @@ begin
     until LPendingCall.Name.IsEmpty;
 
   finally
+    FreeAndNil(LPendingCall.Args);
     FreeAndNil(LCurrentMessages);
+    FreeAndNil(LOwnedMessages);
   end;
 end;
 
@@ -859,6 +863,15 @@ begin
   Role := 'model';
   Content := ''; // Not used
   FFunctionCall := ACall;
+  // Own a private clone of the args so the caller can free its copy
+  if Assigned(ACall.Args) then
+    FFunctionCall.Args := ACall.Args.Clone as TJSONObject;
+end;
+
+destructor TGeminiFunctionCallMessage.Destroy;
+begin
+  FreeAndNil(FFunctionCall.Args);
+  inherited;
 end;
 
 end.

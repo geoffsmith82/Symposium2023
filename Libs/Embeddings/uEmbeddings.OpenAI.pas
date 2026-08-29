@@ -20,6 +20,9 @@ type
     function Embeddings(const Texts: TArray<string>): TEmbeddings; override;
   end;
 
+const
+  DEFAULT_EMBEDDING_MODEL_OPENAI = 'text-embedding-3-small';
+
 implementation
 
 function TEmbeddingsOpenAI.Embeddings(const Texts: TArray<string>): TEmbeddings;
@@ -56,7 +59,10 @@ begin
     LJson := TJSONObject.Create;
     LJson.AddPair('input', LJsonRequest);
 
-    LJson.AddPair('model', 'text-embedding-ada-002');
+    if FModel.IsEmpty then
+      LJson.AddPair('model', DEFAULT_EMBEDDING_MODEL_OPENAI)
+    else
+      LJson.AddPair('model', FModel);
 
     LRestRequest.AddBody(LJson.ToString, TRESTContentType.ctAPPLICATION_JSON);
     LRestRequest.AddAuthParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
@@ -83,6 +89,7 @@ begin
 
   finally
     FreeAndNil(LJson);
+    FreeAndNil(LRestResponse);
     FreeAndNil(LRestRequest);
     FreeAndNil(LRestClient);
   end;

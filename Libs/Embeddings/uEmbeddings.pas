@@ -24,6 +24,7 @@ type
   TEmbeddingService = class abstract
   protected
     FApiKey: string;
+    FModel: string;
     FModelInfo : TObjectList<TBaseModelInfo>;
     function GetModelInfo: TObjectList<TBaseModelInfo>; virtual; abstract;
   public
@@ -31,6 +32,8 @@ type
     constructor Create(APIKey: string);
     destructor Destroy; override;
     property ModelInfo: TObjectList<TBaseModelInfo> read GetModelInfo;
+    // Embedding model to request; each service falls back to its own default when empty
+    property Model: string read FModel write FModel;
   end;
 
 function CosineDistance(const Vector1, Vector2: TEmbedding): Double;

@@ -10,9 +10,26 @@ uses
   uLLM.Functions
   ;
 
+const
+  // Default model per provider, used when TChatSettings.model is left empty.
+  // Kept together so refreshing models is a one-file change.
+  DEFAULT_MODEL_OPENAI      = 'gpt-5.2';
+  DEFAULT_MODEL_AZURE       = 'gpt-4o';  // doubles as the default deployment name
+  DEFAULT_MODEL_ANTHROPIC   = 'claude-opus-5';
+  DEFAULT_MODEL_GEMINI      = 'gemini-2.5-flash';
+  DEFAULT_MODEL_GROQ        = 'llama-3.3-70b-versatile';
+  DEFAULT_MODEL_XAI         = 'grok-4';
+  DEFAULT_MODEL_DEEPSEEK    = 'deepseek-chat';
+  DEFAULT_MODEL_MISTRAL     = 'mistral-small-latest';
+  DEFAULT_MODEL_OPENROUTER  = 'openai/gpt-4o-mini';  // OpenRouter ids need the vendor/ prefix
+  DEFAULT_MODEL_HUGGINGFACE = 'meta-llama/Llama-3.1-70B-Instruct';
+
 type
   TOnLog = reference to procedure(inLog:string);
   TRESTClientCreatedProc = reference to procedure(AClient: TObject; ARequest: TObject);
+  // Streaming callback: AChunk is the newly received piece of the answer;
+  // ADone is True on the final call (AChunk may be empty then).
+  TOnChatChunk = reference to procedure(const AChunk: string; ADone: Boolean);
 
   TChatMessage = class
     Role: string;
@@ -148,6 +165,8 @@ type
     property ErrorType: string read FErrorType;
   end;
 
+  ELLMExceptionClass = class of ELLMException;
+
   ELLMFunctionError = class(ELLMException);
   ELLMJSONError = class(ELLMException);
 
@@ -161,16 +180,28 @@ type
   TBaseLLM = class abstract
   private
     FOnLog: TOnLog;
+    FMaxToolCallDepth: Integer;
   protected
     FAPIKey : string;
     FFunctions : TFunctionRegistry;
     FModelInfo : TObjectList<TBaseModelInfo>;
+    FToolCallDepth: Integer;
     function GetModelInfo: TObjectList<TBaseModelInfo>; virtual; abstract;
     function BuildResponseFormatJSON(ASchema: TClass; const ASchemaName: string): TJSONObject; virtual;
+    // Guard the tool-call continuation loop. Call EnterToolCall before
+    // re-entering ChatCompletion for a tool_calls response and LeaveToolCall
+    // in a matching finally block.
+    procedure EnterToolCall;
+    procedure LeaveToolCall;
   public
     constructor Create(const APIKey: string);
     destructor Destroy; override;
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; virtual; abstract;
+    // Streamed chat. Providers with server-side streaming override this; the
+    // default falls back to a regular ChatCompletion and delivers the whole
+    // answer as a single chunk. Blocks the calling thread; AOnChunk fires on
+    // that same thread - wrap in a TTask and marshal UI updates yourself.
+    function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; virtual;
     function Completion(const AQuestion: string; const AModel: string): string; virtual; abstract;
     class function CreateChatMessage: TChatMessage; virtual;
     class function CreateChatVisionMessage: TChatVisionMessage; virtual;
@@ -178,6 +209,7 @@ type
     class function SchemaFallbackPrompt(ASchema: TClass): string;
     procedure Log(const AMessage: string);
     property OnLog: TOnLog read FOnLog write FOnLog;
+    property MaxToolCallDepth: Integer read FMaxToolCallDepth write FMaxToolCallDepth;
   published
     property ModelInfo: TObjectList<TBaseModelInfo> read GetModelInfo;
     property Functions: TFunctionRegistry read FFunctions;
@@ -277,6 +309,28 @@ constructor TBaseLLM.Create(const APIKey: string);
 begin
   FAPIKey := APIKey;
   FModelInfo := TObjectList<TBaseModelInfo>.Create;
+  FMaxToolCallDepth := 10;
+end;
+
+procedure TBaseLLM.EnterToolCall;
+begin
+  if FToolCallDepth >= FMaxToolCallDepth then
+    raise ELLMFunctionError.CreateFmt('tool_call_depth_exceeded', 0,
+      Format('Tool-call loop exceeded MaxToolCallDepth (%d) iterations', [FMaxToolCallDepth]));
+  Inc(FToolCallDepth);
+end;
+
+procedure TBaseLLM.LeaveToolCall;
+begin
+  if FToolCallDepth > 0 then
+    Dec(FToolCallDepth);
+end;
+
+function TBaseLLM.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
+begin
+  Result := ChatCompletion(ChatConfig, AMessages);
+  if Assigned(AOnChunk) then
+    AOnChunk(Result.Content, True);
 end;
 
 class function TBaseLLM.CreateChatMessage: TChatMessage;
