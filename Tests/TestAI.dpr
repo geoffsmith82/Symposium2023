@@ -58,6 +58,7 @@ uses
   Test.LLM.DeepSeek in 'Test.LLM.DeepSeek.pas',
   Test.LLM.Mistral in 'Test.LLM.Mistral.pas',
   Test.LLM.Ollama in 'Test.LLM.Ollama.pas',
+  Test.Offline in 'Test.Offline.pas',
   Test.StructuredOutput in 'Test.StructuredOutput.pas',
   uSchemaModels in '..\StructuredOutputDemo\uSchemaModels.pas';
 
