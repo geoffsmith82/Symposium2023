@@ -63,13 +63,13 @@ The example programs below is an attempt to demonstrate the capabilities availab
 	
 ### Project Supports LLM Features
 
-| Feature              | GPT-4o | Azure OpenAI Service | Groq | xAI's Grok | Anthropic's Claude | Google's Gemini | Mistral | DeekSeek |
+| Feature              | GPT-5.3 | Azure OpenAI Service | Groq | xAI's Grok | Anthropic's Claude | Google's Gemini | Mistral | DeekSeek |
 |----------------------|--------|-----------------------|------|------------|--------------------|-----------------|--------|----------|
 | **Vision Support**   | ✔     |   ✔                  | ✔    | ✔         | ✔                 |  ✔              |  ✔    |  *       |
 | **Function Calling** | ✔     |   ✔                  | ✔    | ✔         | ✔                 |  ✔              |  ✔    |  ✔      |
 | **Image Generation** |        |                      |       | ✔ %       |                    |                  |       |          |
 | **Audio Output**     |        |                      |       |            |                    |                  |       |          |
-| **Structured Outputs**|       |                      |       |            |                    |                  |       |          |
+| **Structured Outputs**| ✔     |                      | ✔   | ✔        |                    |                  | ✔    |  ✔      |
  
  *Feature not currently supported/implementated
  
@@ -82,7 +82,7 @@ The example programs below is an attempt to demonstrate the capabilities availab
   - Google - Text to Speech, LLM, Translate
   - Microsoft Azure - Text to Speech, GPT, Translate
   - Amazon - [Text to Speech](https://aws.amazon.com/polly/), [Translate](https://aws.amazon.com/translate/)
-  - [Anthropic](https://www.anthropic.com) claude-3-opus, claude-3-7-sonnet and claude-3-5-haiku, supporting one of largest context windows currently available (200k tokens)
+  - [Anthropic](https://www.anthropic.com) Claude models (claude-opus-5, claude-sonnet-5, claude-haiku-4-5), supporting up to a 1M-token context window
   - [X.AI](https://x.ai) grok LLM
   - [Replicate](https://www.replicate.com) access a wide range of models
   - [Huggingface](https://huggingface.co/) access a wide range of models
