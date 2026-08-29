@@ -33,12 +33,11 @@ uses
   uLLM.DeepSeek in '..\Libs\LLM\uLLM.DeepSeek.pas',
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',
-  uLLM.Google.PaLM in '..\Libs\LLM\uLLM.Google.PaLM.pas',
   uLLM.Groq in '..\Libs\LLM\uLLM.Groq.pas',
   uLLM.HuggingFace in '..\Libs\LLM\uLLM.HuggingFace.pas',
   uLLM.Mistral in '..\Libs\LLM\uLLM.Mistral.pas',
-  uLLM.OpenAI.Assistants in '..\Libs\LLM\uLLM.OpenAI.Assistants.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
+  uLLM.Ollama in '..\Libs\LLM\uLLM.Ollama.pas',
   uLLM.OpenRouter in '..\Libs\LLM\uLLM.OpenRouter.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
   uLLM.Replicate in '..\Libs\LLM\uLLM.Replicate.pas',
@@ -58,6 +57,7 @@ uses
   Test.LLM.Gemini in 'Test.LLM.Gemini.pas',
   Test.LLM.DeepSeek in 'Test.LLM.DeepSeek.pas',
   Test.LLM.Mistral in 'Test.LLM.Mistral.pas',
+  Test.LLM.Ollama in 'Test.LLM.Ollama.pas',
   Test.StructuredOutput in 'Test.StructuredOutput.pas',
   uSchemaModels in '..\StructuredOutputDemo\uSchemaModels.pas';
 

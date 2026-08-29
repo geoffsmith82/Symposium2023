@@ -9,7 +9,6 @@ uses
   uLLM in '..\Libs\LLM\uLLM.pas',
   udmEmbeddings in 'udmEmbeddings.pas' {dmEmbeddings: TDataModule},
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
-  uLLM.Google.PaLM in '..\Libs\LLM\uLLM.Google.PaLM.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   uEmbeddings in '..\Libs\Embeddings\uEmbeddings.pas',
   uEmbeddings.OpenAI in '..\Libs\Embeddings\uEmbeddings.OpenAI.pas',

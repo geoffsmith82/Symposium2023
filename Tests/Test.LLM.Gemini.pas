@@ -25,12 +25,12 @@ implementation
 
 function TGeminiLLMTests.DefaultModel: string;
 begin
-  Result := 'gemini-3-flash-preview';
+  Result := 'gemini-3.6-flash';
 end;
 
 function TGeminiLLMTests.DefaultVisionModel: string;
 begin
-  Result := 'gemini-3-flash-preview';
+  Result := 'gemini-3.6-flash';
 end;
 
 procedure TGeminiLLMTests.Setup;

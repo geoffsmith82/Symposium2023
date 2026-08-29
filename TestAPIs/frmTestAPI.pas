@@ -21,7 +21,6 @@ uses
   IniFiles,
   uAttributes,
   uTTS.GoogleSpeech,
-  uLLM.OpenAI.Assistants,
   uTTS.Coqui,
   ApiKeyStore
   ;
@@ -274,7 +273,7 @@ begin
       Memo1.Lines.Add('Model:' + Local_modelObj.modelName);
     end;
     settings.json_mode := False;
-    settings.model := 'grok-4';
+    settings.model := 'grok-4.6';
     settings.max_tokens := 1024;
     messages := TObjectList<TChatMessage>.Create;
     msg := TChatVisionMessage.Create;
@@ -365,7 +364,7 @@ var
 begin
   deepseek := TDeepSeek.Create(FApiKeyStore.LoadApiKey('Deepseek_Key'));
   try
-    config.model := 'deepseek-chat';
+    config.model := 'deepseek-v4-flash';
     config.json_mode := False;
     AMessages := TObjectList<TChatMessage>.Create;
     MessageVision := TChatVisionMessage.Create;
@@ -524,7 +523,7 @@ begin
   try
     deepseek.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     deepseek.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'deepseek-chat';
+    settings.model := 'deepseek-v4-flash';
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -984,7 +983,7 @@ begin
     begin
       Memo1.Lines.Add('Model:' + modelObj.modelName + ' ' + modelObj.version);
     end;
-    settings.model := 'grok-4';
+    settings.model := 'grok-4.6';
     settings.json_mode := False;
 
 
@@ -1018,7 +1017,7 @@ begin
   try
     groq.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     groq.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'meta-llama/llama-4-scout-17b-16e-instruct';
+    settings.model := 'openai/gpt-oss-120b';
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -1259,7 +1258,7 @@ begin
   try
     grok.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     grok.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'grok-4';
+    settings.model := 'grok-4.6';
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -1319,7 +1318,7 @@ begin
     begin
       Memo1.Lines.Add('Model:' + modelObj.modelName + ' ' + modelObj.version);
     end;
-    settings.model := 'llama-3.3-70b-versatile';
+    settings.model := 'openai/gpt-oss-120b';
     settings.json_mode := False;
     messages := TObjectList<TChatMessage>.Create;
     msg := TChatMessage.Create;

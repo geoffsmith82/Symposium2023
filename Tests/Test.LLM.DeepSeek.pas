@@ -27,7 +27,7 @@ implementation
 
 function TDeepSeekLLMTests.DefaultModel: string;
 begin
-  Result := 'deepseek-chat';
+  Result := 'deepseek-v4-flash';
 end;
 
 function TDeepSeekLLMTests.DefaultVisionModel: string;

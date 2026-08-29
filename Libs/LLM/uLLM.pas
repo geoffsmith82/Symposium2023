@@ -16,13 +16,14 @@ const
   DEFAULT_MODEL_OPENAI      = 'gpt-5.2';
   DEFAULT_MODEL_AZURE       = 'gpt-4o';  // doubles as the default deployment name
   DEFAULT_MODEL_ANTHROPIC   = 'claude-opus-5';
-  DEFAULT_MODEL_GEMINI      = 'gemini-2.5-flash';
-  DEFAULT_MODEL_GROQ        = 'llama-3.3-70b-versatile';
-  DEFAULT_MODEL_XAI         = 'grok-4';
-  DEFAULT_MODEL_DEEPSEEK    = 'deepseek-chat';
+  DEFAULT_MODEL_GEMINI      = 'gemini-3.6-flash';
+  DEFAULT_MODEL_GROQ        = 'openai/gpt-oss-120b';
+  DEFAULT_MODEL_XAI         = 'grok-4.6';
+  DEFAULT_MODEL_DEEPSEEK    = 'deepseek-v4-flash';
   DEFAULT_MODEL_MISTRAL     = 'mistral-small-latest';
   DEFAULT_MODEL_OPENROUTER  = 'openai/gpt-4o-mini';  // OpenRouter ids need the vendor/ prefix
   DEFAULT_MODEL_HUGGINGFACE = 'meta-llama/Llama-3.1-70B-Instruct';
+  DEFAULT_MODEL_OLLAMA      = 'llama3.2';  // must be pulled on the Ollama server
 
 type
   TOnLog = reference to procedure(inLog:string);
@@ -188,6 +189,9 @@ type
     FToolCallDepth: Integer;
     function GetModelInfo: TObjectList<TBaseModelInfo>; virtual; abstract;
     function BuildResponseFormatJSON(ASchema: TClass; const ASchemaName: string): TJSONObject; virtual;
+    // Raw JSON schema for ASchema; AStrict additionally enforces OpenAI
+    // strict-mode rules (additionalProperties:false, all fields required).
+    function BuildSchemaJSON(ASchema: TClass; AStrict: Boolean = True): TJSONObject;
     // Guard the tool-call continuation loop. Call EnterToolCall before
     // re-entering ChatCompletion for a tool_calls response and LeaveToolCall
     // in a matching finally block.
@@ -397,6 +401,13 @@ begin
     if Assigned(LItems) and (LItems is TJSONObject) then
       EnforceStrictSchema(TJSONObject(LItems));
   end;
+end;
+
+function TBaseLLM.BuildSchemaJSON(ASchema: TClass; AStrict: Boolean): TJSONObject;
+begin
+  Result := GenerateJSONSchema(ASchema);
+  if AStrict then
+    EnforceStrictSchema(Result);
 end;
 
 function TBaseLLM.BuildResponseFormatJSON(ASchema: TClass; const ASchemaName: string): TJSONObject;

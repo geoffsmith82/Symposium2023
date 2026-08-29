@@ -99,21 +99,21 @@ begin
   FProviders[0].KeyName := 'chatgpt_apikey';
   FProviders[0].DefaultModel := 'gpt-4o-mini';
 
-  FProviders[1].Name := 'Anthropic (Fallback)';
+  FProviders[1].Name := 'Anthropic';
   FProviders[1].KeyName := 'Claude_APIKey';
-  FProviders[1].DefaultModel := 'claude-sonnet-4-20250514';
+  FProviders[1].DefaultModel := 'claude-sonnet-4-5';
 
-  FProviders[2].Name := 'Google Gemini (Fallback)';
+  FProviders[2].Name := 'Google Gemini';
   FProviders[2].KeyName := 'google_AI_APIKey';
-  FProviders[2].DefaultModel := 'gemini-2.0-flash';
+  FProviders[2].DefaultModel := 'gemini-3.6-flash';
 
   FProviders[3].Name := 'DeepSeek';
   FProviders[3].KeyName := 'Deepseek_Key';
-  FProviders[3].DefaultModel := 'deepseek-chat';
+  FProviders[3].DefaultModel := 'deepseek-v4-flash';
 
   FProviders[4].Name := 'Groq';
   FProviders[4].KeyName := 'groq_apikey';
-  FProviders[4].DefaultModel := 'llama-3.3-70b-versatile';
+  FProviders[4].DefaultModel := 'openai/gpt-oss-120b';
 
   FProviders[5].Name := 'Mistral';
   FProviders[5].KeyName := 'Mistral_APIKey';
@@ -121,7 +121,7 @@ begin
 
   FProviders[6].Name := 'X.AI (Grok)';
   FProviders[6].KeyName := 'X_AI';
-  FProviders[6].DefaultModel := 'grok-3-mini-fast';
+  FProviders[6].DefaultModel := 'grok-4.6';
 
   FProviders[7].Name := 'OpenRouter';
   FProviders[7].KeyName := 'OpenRouter_APIKey';

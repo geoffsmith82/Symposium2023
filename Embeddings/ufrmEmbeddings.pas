@@ -33,7 +33,6 @@ uses
   ApiKeyStore,
   uLLM.OpenAI,
   uLLM.Anthropic,
-  uLLM.Google.PaLM,
   uLLM.Azure,
   uLLM,
   uEmbeddings,
@@ -73,7 +72,8 @@ type
   private
     FOpenAI : TOpenAI;
     FApiKeyStore : TApiKeyStore;
-    FEmbeddingOpenAI: TEmbeddingsOpenAI;
+//    FEmbeddingOpenAI: TEmbeddingsOpenAI;
+    FEmbeddingOpenAI: TEmbeddingsOllama;
     function GetQuestionsArray: TArray<string>;
     function GetCompareQuestionsArray: TArray<string>;
     procedure DisplayMatches(const closestMatches: TArray<TEmbeddingMatch>; const questions: TArray<string>);
@@ -192,7 +192,8 @@ begin
     embeddings := FEmbeddingOpenAI.Embeddings(sections);
     json := TJSONObject.Create;
     json.AddPair('filename', 'inputText.txt');
-    dmEmbeddings.AddDocument(embeddings, sections, 'inputText.txt', json);
+//    dmEmbeddings.AddDocument(embeddings, sections, 'inputText.txt', json);
+    dmEmbeddings.AddDocument('inputText.txt', json,  sections, embeddings);
   finally
     FreeAndNil(sl);
   end;
@@ -314,7 +315,9 @@ procedure TfrmEmbeddings.FormCreate(Sender: TObject);
 begin
   FApiKeyStore := TApiKeyStore.GetInstance;
   FOpenAI := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
-  FEmbeddingOpenAI := TEmbeddingsOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
+  // Empty setting falls back to http://localhost:11434
+  FEmbeddingOpenAI := TEmbeddingsOllama.Create(FApiKeyStore.LoadSetting('OllamaEndpoint'));
+  dmEmbeddings.LoadSQLiteExtension(dmEmbeddings.SQLiteEmbeddingConnection, 'vec0');
 end;
 
 procedure TfrmEmbeddings.FormDestroy(Sender: TObject);

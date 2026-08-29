@@ -30,7 +30,8 @@ end;
 
 function TGroqLLMTests.DefaultVisionModel: string;
 begin
-  Result := 'meta-llama/llama-4-scout-17b-16e-instruct';
+  // Groq's live catalog (Aug 2026) has no vision-capable chat model
+  Result := '';
 end;
 
 procedure TGroqLLMTests.Setup;
