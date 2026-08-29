@@ -17,8 +17,7 @@ are in the fill: cloned providers, dead default models, smoke-test-only coverage
 - [x] **Migrate all keys to ApiKeyStore** — done; 40 files across every demo now use the DPAPI-backed store, zero key strings in tracked source
 - [x] **Delete `Libs/aapikey.inc`** — deleted 2026-08-29; `*apikey.inc` added to `.gitignore`
 - [x] **Remove hardcoded Replicate token from `ModelLister/Unit3.pas`** — now loads `Replicate_APIKey` from ApiKeyStore (2026-08-29)
-- [ ] **Rotate the Replicate token** `cfff0cd6...` — it was committed in ModelLister source and remains in git history
-- [ ] **Rotate previously exposed keys** (Groq, OpenAI, X.AI from old `aapikey.inc` git history) if not already done
+- [x] **Verified: no keys ever entered git history** (2026-08-29) — `aapikey.inc` was never committed (only `apikey.inc.example`), ModelLister was untracked until its token was removed, and pickaxe sweeps (`git log -S`) across all commits for every key shape find nothing. Rotating the old Replicate token is optional insurance (it only ever existed in local plaintext), not an emergency
 - [x] **.gitignore overhaul** — bare-name platform dirs (`Win32/`, `Win64/`, `Bin/` etc.), `*.dll` restored, editor artifacts, `MCP.old/`/`MCP - Copy/`/`MCP.zip` (2026-08-29)
 
 ---
