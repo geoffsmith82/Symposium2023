@@ -33,7 +33,7 @@ are in the fill: cloned providers, dead default models, smoke-test-only coverage
 - [x] **Anthropic `json_mode` sent OpenAI-shaped `response_format`** — removed the invalid parameter (Anthropic has no such API field; use prompt-based fallback)
 - [x] **`TGemini` shadowed base `FAPIKey`/`FModelInfo`** — removed duplicate fields; base-managed fields used
 - [x] `LLMLister` `FormDestroy` now frees `FDeepSeek`
-- [ ] **PasDantic schema generator** (external repo, consumed via DPM — fix in `C:\Programming\Components\PasDantic`): Boolean fields emit no `type` key (strict mode rejects); no Int64/enum/`TArray<T>`; `PropObj` orphan leak; empty `RequiredArr` leak; no `description` output
+- [x] **PasDantic schema generator fixed** (2026-08-29, in `C:\Programming\Components\PasDantic`): Boolean → `"type":"boolean"`, Int64/WideString/Char handled, plain enums → string enums via RTTI names, `TArray<T>` supported, `PropObj`/`RequiredArr` leaks fixed, unknown kinds default to string (strict-mode safe); new `[Description('...')]` attribute emits schema `description`; `CharInSet` warning fixed. PasDantic's own suite 42/42 green. **Still needs a DPM republish** (Win64 builds consume the cached 1.0.3 package; only source-path builds like TestAI Win32 pick up the fix)
 
 Verified 2026-08-29: `Tests\TestAI.dproj` (Win32), `Weather\Weather.dproj` (Win64), `LLMLister\LLMLister.dproj` (Win64) all build clean after the fixes.
 Note: `Weather.dproj` only resolves PasDantic via DPM on Win64 (`DPMSearch` condition) — Win32 build fails on `PasDantic.SchemaGenerator` not found; pre-existing, worth fixing in the .dproj.
@@ -50,7 +50,7 @@ All library default models are now centralized as `DEFAULT_MODEL_*` constants in
 - [x] **OpenAI Embeddings** — new `TEmbeddingService.Model` property honoured in the request; defaults to `text-embedding-3-small` (was hardcoded `text-embedding-ada-002`); also fixed a leaked `TRESTResponse`
 - [x] **OpenAI TTS** — new `Model` property, defaults to `gpt-4o-mini-tts` (was hardcoded `tts-1`)
 - [x] `README.md` Anthropic model list updated to current generation
-- [ ] Verify the new defaults against each provider's live `/models` endpoint (they were chosen from current catalogs + models the repo's own tests/demos already use, but only Groq/OpenRouter values are exercised in-repo)
+- [x] **Defaults verified against live `/models` endpoints** (2026-08-29, via a throwaway checker tool) and corrected from real catalog data: Groq → `openai/gpt-oss-120b` (all Llama chat models retired), xAI → `grok-4.6`, DeepSeek → `deepseek-v4-flash` (the `deepseek-chat` alias is gone; catalog is now `deepseek-v4-flash`/`-pro`/`-flash-vision-exp`), Gemini → `gemini-3.6-flash` (2.5 retired for new users, per the API's own error). Confirmed valid: OpenAI `gpt-5.2`, Anthropic `claude-opus-5`, Mistral `mistral-small-latest`. OpenRouter unverified (no key configured). Groq currently has **no vision-capable chat model**; its vision test now skips
 - [ ] Remaining stale pins: Anthropic tests on `claude-sonnet-4-5-20250929`, `DescribePicture` ini default `text-davinci-003`, Whisper demo `whisper-1`, ElevenLabs sends no `model_id`, DeepGram no `model=` param, OpenAI TTS voice list missing newer voices
 - [ ] **HuggingFace host** — `api-inference.huggingface.co` is the legacy Inference API; migrate to the HF router
 
@@ -58,19 +58,20 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 
 ## High Priority: Deprecated API surfaces
 
-- [ ] **Remove `uLLM.Google.PaLM.pas`** — targets the shut-down v1beta2 endpoint yet still compiled into `Tests/TestAI.dpr`, `DescribePicture`, `EmbeddingsDemo`
+- [x] **`uLLM.Google.PaLM.pas` removed** (2026-08-29) — unit deleted; references removed from Tests/DescribePicture/EmbeddingsDemo (the class was never actually used)
 - [x] **Legacy `Completion()` replaced** (2026-08-29) — `TOpenAICompatibleLLM.Completion` is now a wrapper over `ChatCompletion`; the dead `/v1/completions` calls are gone from the six OpenAI-family providers. `DelphiChatGPT`/`DescribePicture` ini defaults moved off `text-davinci-003` to `DEFAULT_MODEL_OPENAI` (their model *menus* still list davinci-era entries — cosmetic). Anthropic/Mistral wrap chat already; Gemini/Azure/PaLM/Replicate `Completion` still raise
-- [ ] **Migrate `ProcessInvoice` off the deprecated Assistants API** to the in-repo Responses API; then retire `uLLM.OpenAI.Assistants.pas`
+- [x] **ProcessInvoice migrated to the Responses API** (2026-08-29) — PDF uploaded via new `TOpenAIResponses.UploadFile` (Files API) and attached as an `input_file` content part (new in the Responses types); JSON reply guaranteed via `rtfJSONObject`. `uLLM.OpenAI.Assistants.pas` deleted (nothing else used it)
 - [ ] **Anthropic API version** — `uLLM.Anthropic.pas:137` pinned to `2023-06-01` (original GA version; gates newer response fields). Note current Anthropic models also removed assistant-prefill and use adaptive thinking
 - [ ] **Azure** — three different `api-version` values in one unit (`uLLM.Azure.pas:76,113,323`); Azure embeddings on `2023-03-15-preview` with hardcoded `text-embedding-ada-002` deployment
 - [ ] **MCP protocol version** pinned to `2024-11-05` (`MCP.BaseService.pas:85`); spec is at `2025-06-18`
 - [ ] `DelphiChatGPT` still defaults to `text-davinci-003` with a curie/babbage/ada menu
 
-## High Priority: Ollama / local models
+## High Priority: Ollama / local models (done 2026-08-29)
 
-- [ ] **Fix `uEmbeddings.Ollama.pas`** — hardcoded LAN IP `192.168.1.8:11434` (:50), *unconditional* localhost:8888 debug proxy (:44-45), hardcoded model (:100); only works on the author's machine
-- [ ] **Add Ollama LLM chat provider** — biggest missing capability for local-LLM users
-- [ ] Same unconditional debug proxy in `uRevAI.SpeechToText.pas:139-140`
+- [x] **`uEmbeddings.Ollama.pas` fixed** — configurable `Endpoint` (default localhost:11434), unconditional proxy removed, `Model` property honoured, response leak fixed; Embeddings demo reads the `OllamaEndpoint` setting
+- [x] **Ollama LLM chat provider added** — `Libs/LLM/uLLM.Ollama.pas`, a ~60-line `TOpenAICompatibleLLM` subclass (chat, tools, model listing and SSE streaming inherited); test fixture skips unless the `OllamaEndpoint` setting is configured
+- [x] `uRevAI.SpeechToText.pas` unconditional debug proxy removed
+- [x] **SpeechToText units fixed for ICS 9.6+** — `WSConnect` now takes the URL argument in AssemblyAI/DeepGram/RevAI; VoiceRecognition builds again
 
 ---
 
@@ -107,8 +108,8 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 ### Structured outputs (partially landed)
 
 - [x] Base plumbing (`ResponseSchema`, `BuildResponseFormatJSON`, `EnforceStrictSchema`, `SchemaFallbackPrompt`) + native support in 8 OpenAI-family providers
-- [ ] **Anthropic** — no native support (tool-based schema forcing); demo labels it "Fallback"
-- [ ] **Gemini** — `responseSchema`/`responseMimeType` simply not sent (`uLLM.Google.Gemini.pas:576-599`) though the API supports it
+- [x] **Anthropic native structured output** (2026-08-29) — forced-tool technique: a single tool whose `input_schema` is the generated schema, `tool_choice` pinned to it, and the `tool_use` input becomes the reply. **Live-verified**
+- [x] **Gemini native structured output** (2026-08-29) — `responseMimeType`/`responseSchema` in generationConfig (non-strict schema form since Gemini rejects `additionalProperties`); `json_mode` also honoured; Gemini `Completion` now wraps `ChatCompletion` instead of raising. **Live-verified**; new Gemini structured-output test fixture added
 
 ### `TChatSettings` / `TChatResponse` contract
 
@@ -154,7 +155,7 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 
 ### MCP
 
-- [ ] **Implement `resources/read` and `prompts/get`** — capabilities are advertised in `initialize` but the dispatcher (`MCP.BaseService.pas:514-551`) can't serve them
+- [x] **`resources/read` and `prompts/get` implemented** (2026-08-29) — generic handlers over the JSON resource/prompt arrays with an overridable `ReadResourceContent` hook (default serves local files referenced by `url`); `prompts/get` substitutes `{variable}` placeholders from `arguments`
 - [ ] SSE/HTTP transport (stdio-only today); sampling; server-initiated notifications (`listChanged` hardcoded False)
 
 ### Half-finished newer projects

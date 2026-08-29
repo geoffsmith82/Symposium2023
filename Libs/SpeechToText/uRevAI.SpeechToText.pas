@@ -103,6 +103,7 @@ var
   params : TStringList;
   param : string;
   url : string;
+  LConnectURL : string;
 begin
   FreeAndNil(FWebSocket);
   FWebSocket := TSslWebSocketCli.Create(nil);
@@ -122,12 +123,13 @@ begin
 
   wsURL := TURI.Create('https://api.rev.ai/speechtotext/v1/stream');
   wsURL.AddParameter('access_token', FRevAi_Key);
-  wsURL.AddParameter('content_type', url);
+  wsURL.AddParameter('content_type', '<REPLACEME>');
   finally
     FreeAndNil(params);
   end;
 
-  FWebSocket.URL := wsURL.ToString.TrimRight([';']);;
+  LConnectURL := wsURL.ToString.TrimRight([';']).Replace('%3CREPLACEME%3E', url).TrimRight([';']);
+  Log.d(LConnectURL);
 
   FWebSocket.ExtraHeaders.Add('Origin: http://api.rev.ai');
 
@@ -135,9 +137,8 @@ begin
   FWebSocket.OnWSFrameRcvd := WSOnRecv;
   FWebSocket.OnWSConnected := WSOnConnected;
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
-  FWebSocket.Proxy := 'localhost';
-  FWebSocket.ProxyPort := '8888';
-  FWebSocket.WSConnect;
+  // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
+  FWebSocket.WSConnect(LConnectURL);
   Sleep(200);
 end;
 

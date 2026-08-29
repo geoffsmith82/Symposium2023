@@ -113,17 +113,19 @@ begin
 end;
 
 procedure TDeepGramSendThread.SetupWebSocket;
+const
+  DEEPGRAM_WS_URL = 'https://api.deepgram.com/v1/listen?sample_rate=16000&encoding=linear16';
 begin
   FreeAndNil(FWebSocket);
   FWebSocket := TSslWebSocketCli.Create(nil);
-  FWebSocket.URL := 'https://api.deepgram.com/v1/listen?sample_rate=16000&encoding=linear16';
   FWebSocket.ExtraHeaders.Add('Authorization: Token ' + FDeepGram_Key);
   FWebSocket.ExtraHeaders.Add('Origin: api.deepgram.com');
   FWebSocket.Connection := 'Upgrade';
   FWebSocket.OnWSFrameRcvd := WSOnRecv;
   FWebSocket.OnWSConnected := WSOnConnected;
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
-  FWebSocket.WSConnect;
+  // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
+  FWebSocket.WSConnect(DEEPGRAM_WS_URL);
 end;
 
 procedure TDeepGramSendThread.WriteData(data: string);

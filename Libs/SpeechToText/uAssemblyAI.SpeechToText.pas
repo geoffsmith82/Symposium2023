@@ -3,13 +3,10 @@ unit uAssemblyAI.SpeechToText;
 interface
 
 uses
-  Winapi.Windows,
-  Winapi.Messages,
   System.SysUtils,
   System.Classes,
   System.Generics.Collections,
   System.NetEncoding,
-  System.IniFiles,
   System.JSON,
   System.SyncObjs,
   OverbyteIcsWebSocketCli,
@@ -21,7 +18,6 @@ type
   strict private
     FAssemblyai_key : string;
     FWebSocket : TSslWebSocketCli;
-    function Base64EncodedStream(fs: TStream): string;
     procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
     procedure WSOnConnected(Sender: TObject);
     procedure WSOnDisconnected(Sender: TObject);
@@ -47,6 +43,10 @@ type
 
 implementation
 
+uses
+  FMX.Types
+  ;
+
 
 { TTSendThread }
 
@@ -58,7 +58,8 @@ end;
 
 procedure TAssemblyAiSendThread.WriteDataStream(m: TStream);
 begin
-  raise EProgrammerNotFound.Create('WriteDataStream not used');
+  if Assigned(FWebSocket) then
+    FWebSocket.WSSendBinaryStream(nil, m);
 end;
 
 procedure TAssemblyAiSendThread.WSOnConnected(Sender: TObject);
@@ -83,23 +84,6 @@ begin
   end);
 end;
 
-function TAssemblyAiSendThread.Base64EncodedStream(fs: TStream): string;
-var
-  mem : TStringStream;
-begin
-  mem := nil;
-  Result := '';
-  try
-    mem := TStringStream.Create;
-    if TNetEncoding.Base64String.Encode(fs, mem) > 0 then
-    begin
-      Result := mem.DataString;
-    end;
-  finally
-    FreeAndNil(mem);
-  end;
-end;
-
 constructor TAssemblyAiSendThread.Create(CreateSuspended: Boolean; const assemblyai_key: string);
 begin
   inherited Create(CreateSuspended);
@@ -112,23 +96,26 @@ begin
 end;
 
 procedure TAssemblyAiSendThread.SetupWebSocket;
+const
+  ASSEMBLYAI_WS_URL = 'wss://streaming.assemblyai.com/v3/ws?sample_rate=16000';
 begin
   FreeAndNil(FWebSocket);
   FWebSocket := TSslWebSocketCli.Create(nil);
-  FWebSocket.URL := 'https://api.assemblyai.com/v2/realtime/ws?sample_rate=16000';
+
   FWebSocket.ExtraHeaders.Add('Authorization: ' + FAssemblyai_key);
-  FWebSocket.ExtraHeaders.Add('Origin: api.assemblyai.com');
+  FWebSocket.ExtraHeaders.Add('Origin: streaming.assemblyai.com');
   FWebSocket.Connection := 'Upgrade';
   FWebSocket.OnWSFrameRcvd := WSOnRecv;
   FWebSocket.OnWSFrameSent := WSOnSent;
   FWebSocket.OnWSConnected := WSOnConnected;
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
-  FWebSocket.WSConnect;
+  // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
+  FWebSocket.WSConnect(ASSEMBLYAI_WS_URL);
 end;
 
 procedure TAssemblyAiSendThread.WSOnSent(Sender: TSslWebSocketCli; var AFrame: TWebSocketOutgoingFrame);
 begin
-  OutputDebugString(PChar('Sent'));
+  Log.d('Sent');
 end;
 
 procedure TAssemblyAiSendThread.WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
@@ -136,16 +123,17 @@ begin
   TThread.Queue(nil, procedure()
   var
     msg : TJSONObject;
-    value : string;
+    endofturn : Boolean;
     finalText : string;
   begin
+    Log.d('Packet' + APacket);
     msg := TJSONObject.ParseJSONValue(APacket) as TJSONObject;
-    if msg.TryGetValue('message_type', Value) then
+    if msg.TryGetValue('end_of_turn', endofturn) then
     begin
-      if (value = 'FinalTranscript') and (msg.Values['text'].Value <> '') and
+      if endofturn and (msg.Values['transcript'].Value <> '') and
         Assigned(OnHandleSpeechRecognitionCompletion) then
       begin
-        finalText := msg.Values['text'].Value;
+        finalText := msg.Values['transcript'].Value;
         OnHandleSpeechRecognitionCompletion(finalText);
       end;
     end;
@@ -156,7 +144,6 @@ procedure TAssemblyAiSendThread.Execute;
 var
   m : TMemoryStream;
   mm : TMemoryStream;
-  msg : TJSONObject;
 begin
   inherited;
   FWebSocket := nil;
@@ -178,20 +165,13 @@ begin
         continue;
       end;
       mm.Position := 0;
-      OutputDebugString(PChar('Size:' + mm.Size.ToString));
+      Log.d('Size:' + mm.Size.ToString);
       try
         if not Assigned(FWebSocket) or not FWebSocket.Connected then
           SetupWebSocket;
 
-        msg := TJSONObject.Create;
-        try
-          msg.AddPair('audio_data', Base64EncodedStream(mm));
-          WriteData(msg.ToJSON);
+          WriteDataStream(mm);
           FWebSocket.ProcessMessages;
-        finally
-          FreeAndNil(msg);
-        end;
-
       finally
         FreeandNil(m);
         mm.Clear;
@@ -229,7 +209,7 @@ begin
   inherited;
   TThread.Queue(FSendThread, procedure
   begin
-    FSendThread.WriteData('{ "terminate_session": True }');
+    FSendThread.WriteData('{ "type": True }');
   end);
 end;
 
