@@ -369,12 +369,17 @@ var
   LPromptTokens: Cardinal;
   LCompletionTokens: Cardinal;
   LTotalTokens: Cardinal;
+  // Accumulated tool-call fragments, indexed by the deltas' "index" field
+  LCallIds: TArray<string>;
+  LCallNames: TArray<string>;
+  LCallArgs: TArray<string>;
+  LToolCallsArr: TJSONArray;
+  LCallObj: TJSONObject;
+  LFuncObj: TJSONObject;
+  LFuncPayload: TJSONObject;
+  LReturnValue: string;
+  i: Integer;
 begin
-  // The tool-call loop needs whole responses; fall back when functions are
-  // registered (single final chunk via the base implementation).
-  if Functions.Count > 0 then
-    Exit(inherited ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
-
   Result := Default(TChatResponse);
   LContent := '';
   LModel := '';
@@ -383,6 +388,9 @@ begin
   LPromptTokens := 0;
   LCompletionTokens := 0;
   LTotalTokens := 0;
+  LCallIds := nil;
+  LCallNames := nil;
+  LCallArgs := nil;
 
   LBody := BuildRequestBodyJSON(ChatConfig, AMessages);
   LBody.AddPair('stream', TJSONBool.Create(True));
@@ -422,6 +430,11 @@ begin
         LChoice: TJSONObject;
         LDelta: TJSONObject;
         LUsage: TJSONObject;
+        LToolDeltas: TJSONArray;
+        LToolDelta: TJSONObject;
+        LToolFunc: TJSONObject;
+        LToolVal: TJSONValue;
+        LIdx: Integer;
         LChunk: string;
         LStr: string;
       begin
@@ -459,6 +472,32 @@ begin
                 if Assigned(AOnChunk) then
                   AOnChunk(LChunk, False);
               end;
+              // Accumulate tool-call fragments (id/name arrive once, the
+              // arguments string arrives in pieces)
+              if LDelta.TryGetValue<TJSONArray>('tool_calls', LToolDeltas) then
+                for LToolVal in LToolDeltas do
+                begin
+                  LToolDelta := LToolVal as TJSONObject;
+                  LIdx := LToolDelta.GetValue<Integer>('index', Length(LCallIds));
+                  if LIdx >= Length(LCallIds) then
+                  begin
+                    SetLength(LCallIds, LIdx + 1);
+                    SetLength(LCallNames, LIdx + 1);
+                    SetLength(LCallArgs, LIdx + 1);
+                  end;
+                  LStr := '';
+                  if LToolDelta.TryGetValue<string>('id', LStr) and (LStr <> '') then
+                    LCallIds[LIdx] := LStr;
+                  if LToolDelta.TryGetValue<TJSONObject>('function', LToolFunc) then
+                  begin
+                    LStr := '';
+                    if LToolFunc.TryGetValue<string>('name', LStr) and (LStr <> '') then
+                      LCallNames[LIdx] := LCallNames[LIdx] + LStr;
+                    LStr := '';
+                    if LToolFunc.TryGetValue<string>('arguments', LStr) and (LStr <> '') then
+                      LCallArgs[LIdx] := LCallArgs[LIdx] + LStr;
+                  end;
+                end;
             end;
           end;
         finally
@@ -470,6 +509,52 @@ begin
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
       raise ErrorClass.CreateFmt('', LResp.StatusCode, LResp.StatusText);
     LSink.Flush;
+
+    // The model asked for tool calls: replay the assistant turn, invoke the
+    // functions, and continue the (streamed) conversation.
+    if (LFinish = 'tool_calls') and (Length(LCallIds) > 0) then
+    begin
+      LToolCallsArr := TJSONArray.Create;
+      for i := 0 to High(LCallIds) do
+      begin
+        LCallObj := TJSONObject.Create;
+        LCallObj.AddPair('id', LCallIds[i]);
+        LCallObj.AddPair('type', 'function');
+        LFuncObj := TJSONObject.Create;
+        LFuncObj.AddPair('name', LCallNames[i]);
+        LFuncObj.AddPair('arguments', LCallArgs[i]);
+        LCallObj.AddPair('function', LFuncObj);
+        LToolCallsArr.AddElement(LCallObj);
+      end;
+      var LFuncCallMsg := TFunctionCallMessage.Create(LToolCallsArr);
+      LFuncCallMsg.Content := LContent;
+      AMessages.Add(LFuncCallMsg);
+
+      for i := 0 to High(LCallIds) do
+      begin
+        LFuncPayload := TJSONObject.Create;
+        try
+          LFuncPayload.AddPair('name', LCallNames[i]);
+          LFuncPayload.AddPair('arguments', LCallArgs[i]);
+          Functions.InvokeFunction(LFuncPayload, LReturnValue);
+        finally
+          FreeAndNil(LFuncPayload);
+        end;
+        var LFuncMsg := TFunctionMessage.Create;
+        LFuncMsg.function_name := LCallNames[i];
+        LFuncMsg.Content := LReturnValue;
+        LFuncMsg.Id := LCallIds[i];
+        AMessages.Add(LFuncMsg);
+      end;
+
+      EnterToolCall;
+      try
+        // The recursive call fires the final done chunk
+        Exit(ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
+      finally
+        LeaveToolCall;
+      end;
+    end;
 
     Result.Content := LContent;
     Result.Model := LModel;

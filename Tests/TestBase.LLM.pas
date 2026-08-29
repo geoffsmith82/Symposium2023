@@ -31,6 +31,7 @@ type
     [Test] procedure Chat_Vision_Test; virtual;
     [Test] procedure Chat_Function_Test; virtual;
     [Test] procedure Chat_Streaming_Test; virtual;
+    [Test] procedure Chat_Streaming_Function_Test; virtual;
   end;
 
 implementation
@@ -263,6 +264,58 @@ begin
       Assert.AreEqual(1, DoneCount, 'The done callback should fire exactly once');
       Assert.IsTrue(Accum.ToLower.Contains('streaming'),
         'Expected the reply to contain "streaming", got: ' + Accum);
+    finally
+      Messages.Free;
+    end;
+  finally
+    FreeAndNil(LLM);
+  end;
+end;
+
+procedure TBaseLLMTests.Chat_Streaming_Function_Test;
+var
+  LLM: TBaseLLM;
+  Settings: TChatSettings;
+  Messages: TObjectList<TChatMessage>;
+  Msg: TChatMessage;
+  Resp: TChatResponse;
+  Accum: string;
+  DoneCount: Integer;
+begin
+  RequireLiveTests;
+
+  LLM := CreateLLM;
+  try
+    LLM.Functions.RegisterFunction(@TBaseLLMTests.GetWeather, Self);
+    Settings := Default(TChatSettings);
+    Settings.model := DefaultModel;
+    Settings.max_tokens := 2048;
+
+    Messages := TObjectList<TChatMessage>.Create(True);
+    try
+      Msg := LLM.CreateChatMessage;
+      Msg.Role := 'user';
+      Msg.Content := 'What is the weather for Bendigo?';
+      Messages.Add(Msg);
+
+      Accum := '';
+      DoneCount := 0;
+      Resp := LLM.ChatCompletionStream(Settings, Messages,
+        procedure(const AChunk: string; ADone: Boolean)
+        begin
+          Accum := Accum + AChunk;
+          if ADone then
+            Inc(DoneCount);
+        end);
+
+      // GetWeather always reports "The Temperature is 28 degrees"
+      Assert.IsTrue(Resp.Content.Contains('28'),
+        'Expected the streamed reply to relay the 28 degrees from GetWeather, got: ' + Resp.Content);
+      // Accum may include preamble streamed during the tool-call turn, so it
+      // is a superset of the final turn's content
+      Assert.IsTrue(Accum.Contains(Resp.Content),
+        'Accumulated chunks should include the final content');
+      Assert.AreEqual(1, DoneCount, 'The done callback should fire exactly once');
     finally
       Messages.Free;
     end;
