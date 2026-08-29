@@ -6,6 +6,7 @@ uses
   System.SysUtils,
   System.Classes,
   System.JSON,
+  System.IOUtils,
   System.Generics.Collections,
   System.RTTI,
   System.TypInfo,
@@ -39,7 +40,13 @@ type
     function HandleToolsCall(const RequestID: string; Params: TJSONObject): TJSONObject; virtual;
     function HandleGetCapabilities(const RequestID: string): TJSONObject; virtual;
     function HandlePromptsList(const RequestID: string): TJSONObject; virtual;
+    function HandlePromptsGet(const RequestID: string; Params: TJSONObject): TJSONObject; virtual;
     function HandleResourcesList(const RequestID: string): TJSONObject; virtual;
+    function HandleResourcesRead(const RequestID: string; Params: TJSONObject): TJSONObject; virtual;
+    // Returns the content for one resource (element shape as in GetResources).
+    // Default: reads local files referenced by 'url'; falls back to the
+    // resource's description. Override to serve real content.
+    function ReadResourceContent(AResource: TJSONObject; var AMimeType: string): string; virtual;
     procedure ProcessJSONRPCRequest(Request: TJSONObject; out Response: TJSONObject); virtual;
     procedure ProcessRequest(const RequestStr: string; out ResponseStr: string); virtual;
 
@@ -283,6 +290,141 @@ begin
   Result := CreateJSONRPCResponse(RequestID, ResultObj);
 end;
 
+function TMCPBaseService.ReadResourceContent(AResource: TJSONObject; var AMimeType: string): string;
+var
+  LUrl: string;
+  LPath: string;
+begin
+  AMimeType := AResource.GetValue<string>('content_type', '');
+  if AMimeType.IsEmpty then
+    AMimeType := 'text/plain';
+
+  LUrl := AResource.GetValue<string>('url', '');
+  if not LUrl.IsEmpty then
+  begin
+    LPath := LUrl;
+    if LPath.StartsWith('file:///', True) then
+      LPath := LPath.Substring(8).Replace('/', '\');
+    if TFile.Exists(LPath) then
+      Exit(TFile.ReadAllText(LPath));
+  end;
+  Result := AResource.GetValue<string>('description', '');
+end;
+
+function TMCPBaseService.HandleResourcesRead(const RequestID: string; Params: TJSONObject): TJSONObject;
+var
+  LUri: string;
+  LResources: TJSONArray;
+  LItem: TJSONValue;
+  LResource: TJSONObject;
+  LFound: TJSONObject;
+  LMime: string;
+  LText: string;
+  LResultObj: TJSONObject;
+  LContents: TJSONArray;
+  LContent: TJSONObject;
+begin
+  LUri := '';
+  if Assigned(Params) then
+    Params.TryGetValue<string>('uri', LUri);
+  if LUri.IsEmpty then
+    Exit(CreateJSONRPCErrorResponse(RequestID, -32602, 'Missing required parameter: uri'));
+
+  LFound := nil;
+  LResources := GetResources;
+  try
+    for LItem in LResources do
+    begin
+      LResource := LItem as TJSONObject;
+      if SameText(LResource.GetValue<string>('url', ''), LUri) or
+         SameText(LResource.GetValue<string>('id', ''), LUri) then
+      begin
+        LFound := LResource;
+        Break;
+      end;
+    end;
+
+    if not Assigned(LFound) then
+      Exit(CreateJSONRPCErrorResponse(RequestID, -32002, 'Resource not found: ' + LUri));
+
+    LText := ReadResourceContent(LFound, LMime);
+
+    LContent := TJSONObject.Create;
+    LContent.AddPair('uri', LUri);
+    LContent.AddPair('mimeType', LMime);
+    LContent.AddPair('text', LText);
+    LContents := TJSONArray.Create;
+    LContents.Add(LContent);
+    LResultObj := TJSONObject.Create;
+    LResultObj.AddPair('contents', LContents);
+    Result := CreateJSONRPCResponse(RequestID, LResultObj);
+  finally
+    LResources.Free;
+  end;
+end;
+
+function TMCPBaseService.HandlePromptsGet(const RequestID: string; Params: TJSONObject): TJSONObject;
+var
+  LName: string;
+  LArgs: TJSONObject;
+  LPrompts: TJSONArray;
+  LItem: TJSONValue;
+  LPrompt: TJSONObject;
+  LFound: TJSONObject;
+  LText: string;
+  LPair: TJSONPair;
+  LResultObj: TJSONObject;
+  LMessages: TJSONArray;
+  LMessage: TJSONObject;
+  LContent: TJSONObject;
+begin
+  LName := '';
+  if Assigned(Params) then
+    Params.TryGetValue<string>('name', LName);
+  if LName.IsEmpty then
+    Exit(CreateJSONRPCErrorResponse(RequestID, -32602, 'Missing required parameter: name'));
+
+  LFound := nil;
+  LPrompts := GetPrompts;
+  try
+    for LItem in LPrompts do
+    begin
+      LPrompt := LItem as TJSONObject;
+      if SameText(LPrompt.GetValue<string>('name', ''), LName) or
+         SameText(LPrompt.GetValue<string>('id', ''), LName) then
+      begin
+        LFound := LPrompt;
+        Break;
+      end;
+    end;
+
+    if not Assigned(LFound) then
+      Exit(CreateJSONRPCErrorResponse(RequestID, -32602, 'Prompt not found: ' + LName));
+
+    // Substitute {variable} placeholders with the supplied arguments
+    LText := LFound.GetValue<string>('prompt_text', '');
+    if Assigned(Params) and Params.TryGetValue<TJSONObject>('arguments', LArgs) then
+      for LPair in LArgs do
+        LText := StringReplace(LText, '{' + LPair.JsonString.Value + '}',
+          LPair.JsonValue.Value, [rfReplaceAll, rfIgnoreCase]);
+
+    LContent := TJSONObject.Create;
+    LContent.AddPair('type', 'text');
+    LContent.AddPair('text', LText);
+    LMessage := TJSONObject.Create;
+    LMessage.AddPair('role', 'user');
+    LMessage.AddPair('content', LContent);
+    LMessages := TJSONArray.Create;
+    LMessages.Add(LMessage);
+    LResultObj := TJSONObject.Create;
+    LResultObj.AddPair('description', LFound.GetValue<string>('description', ''));
+    LResultObj.AddPair('messages', LMessages);
+    Result := CreateJSONRPCResponse(RequestID, LResultObj);
+  finally
+    LPrompts.Free;
+  end;
+end;
+
 function TMCPBaseService.HandlePromptsList(const RequestID: string): TJSONObject;
 var
   ResultObj: TJSONObject;
@@ -499,7 +641,7 @@ begin
         // Create text content from the value
         var TextContent := TJSONObject.Create;
         TextContent.AddPair('type', 'text');
-        TextContent.AddPair('text', ResultValue.ToString);
+        TextContent.AddPair('text', ResultValue);
         ContentArray.Add(TextContent);
         ResponseContent.AddPair('content', ContentArray);
       end;
@@ -523,9 +665,17 @@ begin
       begin
         Response := HandleResourcesList(RequestID);
       end
+      else if Method = 'resources/read' then
+      begin
+        Response := HandleResourcesRead(RequestID, Params);
+      end
       else if Method = 'prompts/list' then
       begin
         Response := HandlePromptsList(RequestID);
+      end
+      else if Method = 'prompts/get' then
+      begin
+        Response := HandlePromptsGet(RequestID, Params);
       end
       else if Method = 'getCapabilities' then
       begin

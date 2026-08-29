@@ -63,6 +63,7 @@ type
   protected
     function GetModelInfo: TObjectList<TBaseModelInfo>; override;
   private
+    FStructuredToolName: string;
     procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse);
     function BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
     procedure BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
@@ -78,6 +79,7 @@ type
     function Completion(const AQuestion: string; const AModel: string): string; override;
 
     class function CreateChatVisionMessage: TChatVisionMessage; override;
+    class function SupportsStructuredOutput: Boolean; override;
   end;
 
 implementation
@@ -183,12 +185,36 @@ begin
 
     if ChatConfig.seed > 0 then
       Result.AddPair('seed', ChatConfig.seed);
-    // The Anthropic messages API has no response_format/json_mode parameter;
-    // steer JSON output through the prompt (e.g. SchemaFallbackPrompt) instead.
+    // The Anthropic messages API has no response_format parameter. Structured
+    // output is enforced by forcing a single tool whose input_schema is the
+    // requested schema; the model's tool_use input becomes the answer.
+    if Assigned(ChatConfig.ResponseSchema) then
+    begin
+      if ChatConfig.ResponseSchemaName.IsEmpty then
+        FStructuredToolName := 'structured_output'
+      else
+        FStructuredToolName := ChatConfig.ResponseSchemaName;
 
-    // Include available functions in the request
-    if Functions.Count > 0 then
-      Result.AddPair('tools', Functions.GetAvailableFunctionsJSON(False));
+      var LTool := TJSONObject.Create;
+      LTool.AddPair('name', FStructuredToolName);
+      LTool.AddPair('description', 'Record the answer using the required structure.');
+      LTool.AddPair('input_schema', BuildSchemaJSON(ChatConfig.ResponseSchema));
+      var LTools := TJSONArray.Create;
+      LTools.AddElement(LTool);
+      Result.AddPair('tools', LTools);
+
+      var LToolChoice := TJSONObject.Create;
+      LToolChoice.AddPair('type', 'tool');
+      LToolChoice.AddPair('name', FStructuredToolName);
+      Result.AddPair('tool_choice', LToolChoice);
+    end
+    else
+    begin
+      FStructuredToolName := '';
+      // Include available functions in the request
+      if Functions.Count > 0 then
+        Result.AddPair('tools', Functions.GetAvailableFunctionsJSON(False));
+    end;
   except
     Result.Free;
     raise;
@@ -380,10 +406,17 @@ begin
       begin
         if msgType = 'tool_use' then
         begin
+          FunctionName := LChoice.GetValue<string>('name');
+          // Forced structured-output tool: its input IS the answer
+          if (FStructuredToolName <> '') and (FunctionName = FStructuredToolName) then
+          begin
+            AResponse.Content := LChoice.GetValue<TJSONObject>('input').ToJSON;
+            AResponse.Finish_Reason := 'end_turn';
+            Continue;
+          end;
           var msg := TClaudeJSONFunctionMessage.Create(LChoice as TJSONObject);
           AMessages.Add(msg);
           FunctionId := LChoice.GetValue<string>('id');
-          FunctionName := LChoice.GetValue<string>('name');
           // Invoke the function with the arguments
           Functions.InvokeFunction(LChoice as TJSONObject, FunctionReturnValue);
           var funcMsg := TClaudeFunctionMessage.Create;
@@ -427,6 +460,11 @@ end;
 class function TAnthropic.CreateChatVisionMessage: TChatVisionMessage;
 begin
   Result := TClaudeVisionMessage.Create;
+end;
+
+class function TAnthropic.SupportsStructuredOutput: Boolean;
+begin
+  Result := True;
 end;
 
 destructor TAnthropic.Destroy;

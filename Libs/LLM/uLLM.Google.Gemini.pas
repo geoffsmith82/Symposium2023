@@ -110,6 +110,7 @@ type
     destructor Destroy; override;
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
+    class function SupportsStructuredOutput: Boolean; override;
   published
     property BaseURL: string read FBaseURL write FBaseURL;
     property APIVersion: string read FAPIVersion write FAPIVersion;
@@ -590,6 +591,17 @@ begin
 
   // Add other generationConfig fields as needed (candidateCount, etc.)
 
+  // Native structured output: constrain the response to the requested schema.
+  // Gemini's Schema object rejects additionalProperties, so use the
+  // non-strict form of the generated schema.
+  if Assigned(AChatConfig.ResponseSchema) then
+  begin
+    LGenerationConfig.AddPair('responseMimeType', 'application/json');
+    LGenerationConfig.AddPair('responseSchema', BuildSchemaJSON(AChatConfig.ResponseSchema, False));
+  end
+  else if AChatConfig.json_mode then
+    LGenerationConfig.AddPair('responseMimeType', 'application/json');
+
   Result.AddPair('generationConfig', LGenerationConfig);
 
   // 4. Add Safety Settings (Optional)
@@ -690,8 +702,28 @@ begin
 end;
 
 function TGemini.Completion(const AQuestion, AModel: string): string;
+var
+  LChatConfig: TChatSettings;
+  LMessages: TObjectList<TChatMessage>;
+  LMsg: TChatMessage;
 begin
-  raise EGeminiError.Create('Completion Not implemented. Use ChatCompletion instead');
+  LChatConfig := Default(TChatSettings);
+  LChatConfig.model := AModel;
+  LMessages := TObjectList<TChatMessage>.Create(True);
+  try
+    LMsg := TChatMessage.Create;
+    LMsg.Role := 'user';
+    LMsg.Content := AQuestion;
+    LMessages.Add(LMsg);
+    Result := ChatCompletion(LChatConfig, LMessages).Content;
+  finally
+    FreeAndNil(LMessages);
+  end;
+end;
+
+class function TGemini.SupportsStructuredOutput: Boolean;
+begin
+  Result := True;
 end;
 
 

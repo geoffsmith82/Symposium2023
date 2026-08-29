@@ -12,6 +12,7 @@ uses
   uLLM,
   uLLM.OpenAI,
   uLLM.Anthropic,
+  uLLM.Google.Gemini,
   uLLM.DeepSeek,
   uLLM.Groq,
   ApiKeyStore,
@@ -39,7 +40,13 @@ type
   [TestFixture]
   TAnthropicStructuredOutputTests = class(TBaseAITest)
   public
-    [Test] procedure Chat_StructuredOutput_Fallback_Recipe;
+    [Test] procedure Chat_StructuredOutput_Recipe;
+  end;
+
+  [TestFixture]
+  TGeminiStructuredOutputTests = class(TBaseAITest)
+  public
+    [Test] procedure Chat_StructuredOutput_Recipe;
   end;
 
   [TestFixture]
@@ -564,7 +571,7 @@ end;
 
 { TAnthropicStructuredOutputTests }
 
-procedure TAnthropicStructuredOutputTests.Chat_StructuredOutput_Fallback_Recipe;
+procedure TAnthropicStructuredOutputTests.Chat_StructuredOutput_Recipe;
 var
   Keys: TApiKeyStore;
   LLM: TBaseLLM;
@@ -572,9 +579,25 @@ begin
   RequireLiveTests;
   Keys := TApiKeyStore.GetInstance;
   LLM := TAnthropic.Create(Keys.LoadApiKey('Claude_APIKey'));
-  Assert.IsFalse(LLM.SupportsStructuredOutput,
-    'Anthropic should use fallback (no native structured output)');
-  RunStructuredOutputTest(LLM, 'claude-sonnet-4-20250514', TRecipe, 'recipe',
+  Assert.IsTrue(LLM.SupportsStructuredOutput,
+    'Anthropic should support native structured output (forced tool)');
+  RunStructuredOutputTest(LLM, 'claude-sonnet-4-5', TRecipe, 'recipe',
+    'Give me a recipe for a classic Italian carbonara pasta.', SYSTEM_PROMPT);
+end;
+
+{ TGeminiStructuredOutputTests }
+
+procedure TGeminiStructuredOutputTests.Chat_StructuredOutput_Recipe;
+var
+  Keys: TApiKeyStore;
+  LLM: TBaseLLM;
+begin
+  RequireLiveTests;
+  Keys := TApiKeyStore.GetInstance;
+  LLM := TGemini.Create(Keys.LoadApiKey('google_AI_APIKey'));
+  Assert.IsTrue(LLM.SupportsStructuredOutput,
+    'Gemini should support native structured output (responseSchema)');
+  RunStructuredOutputTest(LLM, 'gemini-3.6-flash', TRecipe, 'recipe',
     'Give me a recipe for a classic Italian carbonara pasta.', SYSTEM_PROMPT);
 end;
 
@@ -605,7 +628,7 @@ begin
   Keys := TApiKeyStore.GetInstance;
   LLM := TDeepSeek.Create(Keys.LoadApiKey('Deepseek_Key'));
   // DeepSeek json_schema format currently unavailable; test via fallback
-  RunStructuredOutputTest(LLM, 'deepseek-chat', TRecipe, 'recipe',
+  RunStructuredOutputTest(LLM, 'deepseek-v4-flash', TRecipe, 'recipe',
     'Give me a recipe for a classic Italian carbonara pasta.', SYSTEM_PROMPT);
 end;
 
@@ -613,6 +636,7 @@ initialization
   TDUnitX.RegisterTestFixture(TSchemaGenerationTests);
   TDUnitX.RegisterTestFixture(TOpenAIStructuredOutputTests);
   TDUnitX.RegisterTestFixture(TAnthropicStructuredOutputTests);
+  TDUnitX.RegisterTestFixture(TGeminiStructuredOutputTests);
   TDUnitX.RegisterTestFixture(TGroqStructuredOutputTests);
   TDUnitX.RegisterTestFixture(TDeepSeekStructuredOutputTests);
 
