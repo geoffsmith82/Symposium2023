@@ -3,7 +3,6 @@ unit frmWeatherMain;
 interface
 
 uses
-  Winapi.Messages,
   System.SysUtils,
   System.Variants,
   System.Classes,
@@ -94,7 +93,8 @@ procedure TfrmWeatherWindow.FormCreate(Sender: TObject);
 begin
   FApiKeyStore := TApiKeyStore.GetInstance;
   FElevenLabsVoiceService := TElevenLabsService.Create(FApiKeyStore.LoadApiKey('ElevenLabsAPIKey'));
-  FAmazon := TAmazonPollyService.Create(FApiKeyStore.LoadApiKey('AWSAccessKey'), FApiKeyStore.LoadApiKey('AWSSecretKey'), FApiKeyStore.LoadSetting('AWSRegion'));
+  if not FApiKeyStore.LoadSetting('AWSRegion').IsEmpty then
+    FAmazon := TAmazonPollyService.Create(FApiKeyStore.LoadApiKey('AWSAccessKey'), FApiKeyStore.LoadApiKey('AWSSecretKey'), FApiKeyStore.LoadSetting('AWSRegion'));
   FOpenAI := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
   FdmWeather := TdmWeather.Create(nil);
 end;
@@ -102,7 +102,6 @@ end;
 procedure TfrmWeatherWindow.btnLatestForcastClick(Sender: TObject);
 var
   product : IXMLAreaType;
-  i: Integer;
   question : string;
   forcastInfo : string;
   model : string;
@@ -122,45 +121,62 @@ begin
 
   location := 'Bendigo';
   state := 'Victoria';
-  try
-    product := FdmWeather.GetBomForecast(location, state);
-        var aTask: ITask :=  TTask.Create (procedure ()
-            var
-              answer : TChatResponse;
-              chatMessage : TChatMessage;
-              chatMessages : TObjectList<TChatMessage>;
+
+  // Fetch the forecast and update the UI on the main thread; only the LLM
+  // call runs in the background task.
+  product := FdmWeather.GetBomForecast(location, state);
+  forcastInfo := product.XML;
+  mmoWeatherQuestion.Lines.Add(question);
+  mmoWeatherQuestion.Lines.Add('');
+  mmoWeatherQuestion.Lines.Add(forcastInfo);
+  chatConfig.model := model;
+
+  TTask.Run(procedure ()
+      var
+        answer : TChatResponse;
+        chatMessage : TChatMessage;
+        chatMessages : TObjectList<TChatMessage>;
+        answerText : string;
+      begin
+          chatMessages := TObjectList<TChatMessage>.Create;
+          try
+            try
+              chatMessage := TChatMessage.Create;
+              chatMessage.Role := 'System';
+              chatMessage.Content := question;
+              chatMessages.Add(chatMessage);
+
+              chatMessage := TChatMessage.Create;
+              chatMessage.Role := 'User';
+              chatMessage.Content := forcastInfo;
+              chatMessages.Add(chatMessage);
+
+              answer := FOpenAI.ChatCompletion(chatConfig, chatMessages);
+              answerText := answer.Content;
+            except
+              on E: Exception do
+              begin
+                answerText := 'Error: ' + E.Message;
+                TThread.Queue(nil,
+                  procedure
+                  begin
+                    mmWeatherAnswer.Text := answerText;
+                  end);
+                Exit;
+              end;
+            end;
+          finally
+            FreeAndNil(chatMessages);
+          end;
+          TThread.Queue(nil,
+            procedure
             begin
-                forcastInfo := product.XML;
-                mmoWeatherQuestion.Lines.Add(question);
-                mmoWeatherQuestion.Lines.Add('');
-                mmoWeatherQuestion.Lines.Add(forcastInfo);
-                chatMessages := TObjectList<TChatMessage>.Create;
-                try
-                  chatMessage := TChatMessage.Create;
-                  chatMessage.Role := 'System';
-                  chatMessage.Content := question;
-                  chatMessages.Add(chatMessage);
-
-                  chatMessage := TChatMessage.Create;
-                  chatMessage.Role := 'User';
-                  chatMessage.Content := forcastInfo;
-                  chatMessages.Add(chatMessage);
-
-                  chatConfig.model := model;
-
-                  answer := FOpenAI.ChatCompletion(chatConfig, chatMessages);
-                finally
-                  FreeAndNil(chatMessages);
-                end;
-                mmWeatherAnswer.Text := answer.Content;
-                // The second parameter needs to be the voice id for the voice you want to use.
-                //FElevenLabsVoiceService.PlayText(mmWeatherAnswer.Text, '7ikeV0TLG4sgVpT58eeU');
-                FAmazon.PlayText(mmWeatherAnswer.Text, 'Olivia');
+              mmWeatherAnswer.Text := answerText;
+              // The second parameter needs to be the voice id for the voice you want to use.
+              FElevenLabsVoiceService.PlayText(answerText, '7ikeV0TLG4sgVpT58eeU');
+             // FAmazon.PlayText(answerText, 'Olivia');
             end);
-         aTask.Start;
-  finally
-
-  end;
+      end);
 end;
 
 end.

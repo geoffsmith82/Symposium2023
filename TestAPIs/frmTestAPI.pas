@@ -92,6 +92,7 @@ type
 
     procedure TestHunggingFaceLLM;
     procedure TestGroqLLM;
+    procedure TestAnthropicLLM;
     procedure TestGroqVisionLLM;
     procedure ListGroqModels;
     procedure TestGrokLLM;
@@ -273,7 +274,7 @@ begin
       Memo1.Lines.Add('Model:' + Local_modelObj.modelName);
     end;
     settings.json_mode := False;
-    settings.model := 'grok-vision-beta';
+    settings.model := 'grok-4';
     settings.max_tokens := 1024;
     messages := TObjectList<TChatMessage>.Create;
     msg := TChatVisionMessage.Create;
@@ -983,7 +984,7 @@ begin
     begin
       Memo1.Lines.Add('Model:' + modelObj.modelName + ' ' + modelObj.version);
     end;
-    settings.model := 'grok-beta';
+    settings.model := 'grok-4';
     settings.json_mode := False;
 
 
@@ -1017,7 +1018,7 @@ begin
   try
     groq.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     groq.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'llama-3.2-90b-vision-preview';
+    settings.model := 'meta-llama/llama-4-scout-17b-16e-instruct';
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -1201,7 +1202,7 @@ begin
   try
     claude.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     claude.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'claude-3-5-sonnet-20241022';
+    settings.model := 'claude-sonnet-4-5-20250929';
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -1258,7 +1259,7 @@ begin
   try
     grok.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     grok.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'grok-beta';
+    settings.model := 'grok-4';
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -1318,7 +1319,7 @@ begin
     begin
       Memo1.Lines.Add('Model:' + modelObj.modelName + ' ' + modelObj.version);
     end;
-    settings.model := 'mixtral-8x7b-32768';
+    settings.model := 'llama-3.3-70b-versatile';
     settings.json_mode := False;
     messages := TObjectList<TChatMessage>.Create;
     msg := TChatMessage.Create;
@@ -1331,6 +1332,42 @@ begin
     Memo1.Lines.Add('Answer : ' + answer);
   finally
     FreeAndNil(groq);
+    FreeAndNil(messages);
+  end;
+end;
+
+procedure TfrmTestApiWindow.TestAnthropicLLM;
+var
+  anthropic: TAnthropic;
+  modelObj: TBaseModelInfo;
+  answer: string;
+  settings: TChatSettings;
+  messages: TObjectList<TChatMessage>;
+  msg : TChatMessage;
+begin
+  Memo1.Lines.Add('======== Model Claude');
+  messages := nil;
+  anthropic := nil;
+
+  try
+  anthropic := TAnthropic.Create(FApiKeyStore.LoadApiKey('Claude_APIKey'));
+    for modelObj in anthropic.ModelInfo do
+    begin
+      Memo1.Lines.Add('Model:' + modelObj.modelName + ' ' + modelObj.version);
+    end;
+    settings.model := 'claude-sonnet-4-5';
+    settings.json_mode := False;
+    messages := TObjectList<TChatMessage>.Create;
+    msg := TChatMessage.Create;
+    msg.Role := 'user';
+    msg.Content := 'How long is a piece of string';
+    messages.Add(msg);
+
+
+    answer := anthropic.ChatCompletion(settings, messages).Content;
+    Memo1.Lines.Add('Answer : ' + answer);
+  finally
+    FreeAndNil(anthropic);
     FreeAndNil(messages);
   end;
 end;

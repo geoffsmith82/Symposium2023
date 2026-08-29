@@ -4,6 +4,7 @@ uses
   Vcl.Forms,
   ufrmEmbeddings in 'ufrmEmbeddings.pas' {frmEmbeddings},
   uGoogleCustomSearch in '..\Libs\Search\uGoogleCustomSearch.pas',
+  uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
   udmEmbeddings in 'udmEmbeddings.pas' {dmEmbeddings: TDataModule},
@@ -26,7 +27,7 @@ uses
 begin
   Application.Initialize;
   Application.MainFormOnTaskbar := True;
-  Application.CreateForm(TfrmEmbeddings, frmEmbeddings);
   Application.CreateForm(TdmEmbeddings, dmEmbeddings);
+  Application.CreateForm(TfrmEmbeddings, frmEmbeddings);
   Application.Run;
 end.

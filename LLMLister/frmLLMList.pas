@@ -162,6 +162,7 @@ begin
   FreeAndNil(FGrokAI);
   FreeAndNil(FGeminiAI);
   FreeAndNil(FClaudeAI);
+  FreeAndNil(FDeepSeek);
   FreeAndNil(FGroqAI);
   FreeAndNil(FMistralAI);
   FreeAndNil(FOpenRouterAI);

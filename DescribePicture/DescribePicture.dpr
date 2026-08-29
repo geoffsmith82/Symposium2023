@@ -15,6 +15,7 @@ uses
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',
   uLLM.Google.PaLM in '..\Libs\LLM\uLLM.Google.PaLM.pas',
+  uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.Groq in '..\Libs\LLM\uLLM.Groq.pas',
   uLLM.HuggingFace in '..\Libs\LLM\uLLM.HuggingFace.pas',
   uLLM.Mistral in '..\Libs\LLM\uLLM.Mistral.pas',

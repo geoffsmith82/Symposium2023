@@ -10,6 +10,7 @@ uses
   System.Variants,
   System.Classes,
   System.JSON,
+  System.Threading,
   Vcl.Graphics,
   Vcl.Controls,
   Vcl.Forms,
@@ -17,7 +18,7 @@ uses
   Vcl.StdCtrls,
   Vcl.Menus,
   ApiKeyStore,
-  uLLM.Streaming.OpenAI,
+  uLLM.OpenAI,
   uLLM
   ;
 
@@ -70,87 +71,68 @@ end;
 
 procedure TForm1.Button1Click(Sender: TObject);
 var
-  Streamer: TOpenAIStreamer;
-  jsonReq : TJSONObject;
-  LMessages: TObjectList<TChatMessage>;
-  LMessage: TChatMessage;
+  LQuestion: string;
 begin
   mmoResponse.Clear;
+  LQuestion := mmoQuestion.Text;
+  Button1.Enabled := False;
 
-  jsonReq := TJSONObject.Create;
-  LMessages := TObjectList<TChatMessage>.Create;
-  LMessage := TChatMessage.Create;
-  LMessage.Role := 'user';
-  LMessage.Content := mmoQuestion.Text;
-  LMessages.Add(LMessage);
-
-  Streamer := TOpenAIStreamer.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'), 'gpt-4o-mini', LMessages);
-
-Streamer.OnToken :=
-  procedure(Sender: TObject; const AText: string)
-  var
-    TextOnly: string;
-    Newlines: Integer;
-    LastIndex, StartPos, I: Integer;
-    NeedScroll : Boolean;
-  begin
-    // Count trailing newlines (\n or \r\n)
-    Newlines := 0;
-    I := Length(AText);
-    while (I > 0) and (AText[I] in [#10, #13]) do
+  // The stream runs in a task; each chunk is marshalled to the UI thread.
+  TTask.Run(procedure
+    var
+      LLLM: TOpenAI;
+      LMessages: TObjectList<TChatMessage>;
+      LMessage: TChatMessage;
+      LSettings: TChatSettings;
     begin
-      Dec(I);
-      Inc(Newlines);
-      NeedScroll := True;
-    end;
+      LLLM := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
+      LMessages := TObjectList<TChatMessage>.Create(True);
+      try
+        try
+          LMessage := TChatMessage.Create;
+          LMessage.Role := 'user';
+          LMessage.Content := LQuestion;
+          LMessages.Add(LMessage);
 
-    // Extract text part (without trailing newlines)
-    TextOnly := Copy(AText, 1, I);
+          LSettings := Default(TChatSettings);
+          LSettings.model := 'gpt-4o-mini';
 
-    // Append text if present
-    if TextOnly <> '' then
-    begin
-      if mmoResponse.Lines.Count = 0 then
-      begin
-        NeedScroll := True;
-        mmoResponse.Lines.Add(TextOnly)
-      end
-      else
-      begin
-        LastIndex := mmoResponse.Lines.Count - 1;
-        mmoResponse.Lines[LastIndex] := mmoResponse.Lines[LastIndex] + TextOnly;
+          LLLM.ChatCompletionStream(LSettings, LMessages,
+            procedure(const AChunk: string; ADone: Boolean)
+            var
+              LText: string;
+            begin
+              LText := AChunk;
+              TThread.Queue(nil,
+                procedure
+                begin
+                  if LText <> '' then
+                  begin
+                    mmoResponse.SelStart := mmoResponse.GetTextLen;
+                    mmoResponse.SelText := LText;
+                    mmoResponse.Perform(EM_SCROLLCARET, 0, 0);
+                  end;
+                  if ADone then
+                    Button1.Enabled := True;
+                end);
+            end);
+        except
+          on E: Exception do
+          begin
+            var LErr := E.Message;
+            TThread.Queue(nil,
+              procedure
+              begin
+                mmoResponse.Lines.Add('Error: ' + LErr);
+                Button1.Enabled := True;
+              end);
+          end;
+        end;
+      finally
+        FreeAndNil(LMessages);
+        FreeAndNil(LLLM);
       end;
-
-      // Highlight the new text
-      StartPos := mmoResponse.GetTextLen - Length(TextOnly);
-      if StartPos < 0 then StartPos := 0;
-      mmoResponse.SelStart := StartPos;
-      mmoResponse.SelLength := Length(TextOnly);
-    end;
-
-    // Add blank lines for each newline
-    while Newlines > 0 do
-    begin
-      mmoResponse.Lines.Add('');
-      Dec(Newlines);
-    end;
-
-    // Ensure scroll follows
-    if NeedScroll then
-      mmoResponse.Perform(EM_SCROLLCARET, 0, 0);
-    Application.ProcessMessages;
-  end;
-
-
-
-//  Streamer.OnCurrentResponse :=
-//    procedure(Sender: TObject; const AText: string)
-//    begin
-//      Memo2.Lines.Text := Memo2.Lines.Text + AText + system.sLineBreak + ' ##############################' + system.sLineBreak;
-//      Memo2.SelStart := Length(Memo2.Text + system.sLineBreak);
-//    end;
-
-  Streamer.Start; // run in background
+    end);
 end;
 
 procedure TForm1.Exit1Click(Sender: TObject);

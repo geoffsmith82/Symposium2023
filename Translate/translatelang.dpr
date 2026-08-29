@@ -12,6 +12,7 @@ uses
   uTranslate.Microsoft in '..\Libs\Translate\uTranslate.Microsoft.pas',
   uEngineManager in '..\Libs\uEngineManager.pas',
   uTranslate.LanguageCodes in '..\Libs\Translate\uTranslate.LanguageCodes.pas',
+  uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',

@@ -136,7 +136,7 @@ begin
 
 
 
-  currentModel := FSettings.ReadString('ChatGPT', 'Model', 'text-davinci-003').Replace('&', '');
+  currentModel := FSettings.ReadString('ChatGPT', 'Model', DEFAULT_MODEL_OPENAI).Replace('&', '');
   for i := 0 to miModelMenu.ItemsCount - 1 do
   begin
     if miModelMenu.Items[i].Text = currentModel then

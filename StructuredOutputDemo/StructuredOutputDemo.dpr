@@ -6,6 +6,7 @@ uses
   uSchemaModels in 'uSchemaModels.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',
+  uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',

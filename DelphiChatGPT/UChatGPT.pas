@@ -110,7 +110,7 @@ begin
   lSpeechEngine := FSettings.ReadString('Speech', 'SelectedEngine', 'TWindowsSpeechService');
   FTextToSpeechEngine.SelectEngine(lSpeechEngine);
   FTextToSpeechEngine.ActiveMenuItem.Checked := True;
-  currentModel := FSettings.ReadString('ChatGPT', 'Model', 'text-davinci-003').Replace('&', '');
+  currentModel := FSettings.ReadString('ChatGPT', 'Model', DEFAULT_MODEL_OPENAI).Replace('&', '');
   for i := 0 to miModelMenu.Count - 1 do
   begin
     if miModelMenu.Items[i].Caption = currentModel then

@@ -20,6 +20,7 @@ uses
   uLLM in '..\Libs\LLM\uLLM.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
+  uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
