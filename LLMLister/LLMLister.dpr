@@ -14,7 +14,6 @@ uses
   uLLM.Replicate in '..\Libs\LLM\uLLM.Replicate.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
-  uLLM.OpenAI.Assistants in '..\Libs\LLM\uLLM.OpenAI.Assistants.pas',
   uLLM.HuggingFace in '..\Libs\LLM\uLLM.HuggingFace.pas',
   uLLM.Groq in '..\Libs\LLM\uLLM.Groq.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',

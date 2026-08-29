@@ -8,6 +8,9 @@ uses
   System.JSON,
   System.Math,
   System.Generics.Collections,
+  System.Net.HttpClient,
+  System.Net.URLClient,
+  System.Net.Mime,
   REST.Client,
   REST.Types,
   uLLM,
@@ -48,6 +51,9 @@ type
       const ALimit: Integer = 20;
       const AAfter: string = '';
       const ABefore: string = ''): TResponseInputItemList;
+    // Uploads a file via the Files API and returns its file_id, for use with
+    // TResponseInputItem.AddFile (e.g. PDFs as input_file content parts).
+    function UploadFile(const AFilePath: string; const APurpose: string = 'user_data'): string;
 
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
@@ -452,6 +458,40 @@ begin
     raise;
   end;
   LCallOutputs.Free;
+end;
+
+function TOpenAIResponses.UploadFile(const AFilePath: string; const APurpose: string): string;
+var
+  LHttp: THTTPClient;
+  LForm: TMultipartFormData;
+  LResp: IHTTPResponse;
+  LJSON: TJSONObject;
+begin
+  LForm := nil;
+  LHttp := THTTPClient.Create;
+  try
+    LForm := TMultipartFormData.Create;
+    LForm.AddField('purpose', APurpose);
+    LForm.AddFile('file', AFilePath);
+
+    LResp := LHttp.Post(FBaseURL + '/v1/files', LForm, nil,
+      [TNetHeader.Create('Authorization', 'Bearer ' + FAPIKey)]);
+    if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
+      raise EOpenAIResponsesError.CreateFmt('', LResp.StatusCode,
+        'File upload failed: ' + LResp.ContentAsString);
+
+    LJSON := TJSONObject.ParseJSONValue(LResp.ContentAsString) as TJSONObject;
+    if not Assigned(LJSON) then
+      raise EOpenAIResponsesError.Create('File upload returned invalid JSON');
+    try
+      Result := LJSON.GetValue<string>('id');
+    finally
+      LJSON.Free;
+    end;
+  finally
+    FreeAndNil(LForm);
+    FreeAndNil(LHttp);
+  end;
 end;
 
 function TOpenAIResponses.CreateResponse(AParams: TResponseCreateParams): TResponseObject;

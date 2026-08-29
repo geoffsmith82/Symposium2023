@@ -10,7 +10,6 @@ uses
   System.JSON,
   System.IOUtils,
   System.UITypes,
-  System.IniFiles,
   System.Generics.Collections,
   Vcl.Graphics,
   Vcl.Controls,
@@ -20,7 +19,8 @@ uses
   Vcl.Menus,
   ApiKeyStore,
   frmApiKeyStore,
-  uLLM.OpenAI.Assistants
+  uLLM.OpenAI.Responses,
+  uLLM.OpenAI.Responses.Types
   ;
 
 type
@@ -39,9 +39,7 @@ type
     procedure miAPIKeysClick(Sender: TObject);
   private
     { Private declarations }
-    FAssistant : TOpenAIAssistant;
-    FThread : TOpenAIThread;
-    FIniFile : TIniFile;
+    FResponses : TOpenAIResponses;
     FApiKeyStore : TApiKeyStore;
     function ExtractInvoiceInfo(const PDFFileName: string): string;
     function DataFilename(filename: string): string;
@@ -63,7 +61,7 @@ begin
   sl := TStringList.Create;
   try
     sl.Text := ExtractInvoiceInfo(DataFilename('example1.pdf'));
-  Memo1.Lines.AddStrings(sl);
+    Memo1.Lines.AddStrings(sl);
   finally
     FreeAndNil(sl);
   end;
@@ -96,61 +94,43 @@ end;
 
 function TForm2.ExtractInvoiceInfo(const PDFFileName: string): string;
 var
-  FileID, Status: string;
-  JobRun : TOpenAIRun;
-  Messages: TJSONArray;
-  I: Integer;
-  ContentArr : TJSONArray;
-  msg : string;
+  FileID: string;
+  LParams: TResponseCreateParams;
+  LItem: TResponseInputItem;
+  LResponse: TResponseObject;
 begin
-  FAssistant.FAssistantID := FIniFile.ReadString('Settings', 'AssistantID', '');
-  if FAssistant.FAssistantID.IsEmpty then
-  begin
-    FAssistant.FAssistantID := FAssistant.CreateAssistant('gpt-4o-mini', 'Invoice Extractor',
-               'You are an expert at extracting information from invoices. Extract key details such as invoice number, date, total amount, and line items and return in json format.')
+  // Upload the PDF once, then attach it to the request as an input_file.
+  FileID := FResponses.UploadFile(PDFFileName);
+
+  LParams := TResponseCreateParams.Create;
+  LResponse := nil;
+  try
+    LParams.Model := 'gpt-4o-mini';
+    LParams.Instructions :=
+      'You are an expert at extracting information from invoices. Extract key ' +
+      'details such as invoice number, date, total amount, and line items and ' +
+      'return them in json format.';
+    LItem := LParams.AddInputMessage('user', TFile.ReadAllText(DataFilename('invoiceRead.txt')));
+    LItem.AddFile(FileID);
+    LParams.TextFormat.Kind := rtfJSONObject; // guarantees a JSON object reply
+
+    LResponse := FResponses.CreateResponse(LParams);
+    Result := LResponse.OutputText;
+  finally
+    FreeAndNil(LResponse);
+    FreeAndNil(LParams);
   end;
-
-
-  FileID := FAssistant.Files.UploadFile(PDFFileName);
-  FThread := FAssistant.Threads.CreateThread;
-
-  msg := TFile.ReadAllText(DataFilename('invoiceRead.txt'));
-
-
-  FThread.AddMessage(msg, FileID);
-  JobRun := FThread.Runs.CreateRun;
-  repeat
-    Sleep(1000);  // Wait for 1 second before checking status again
-    Status := JobRun.GetRunStatus;
-  until (Status = 'completed') or (Status = 'failed');
-  if Status = 'completed' then
-  begin
-    Messages := FThread.GetThreadMessages;
-    for I := 0 to Messages.Count - 1 do
-    begin
-      if Messages.Items[I].GetValue<string>('role') = 'assistant' then
-      begin
-        ContentArr := Messages.Items[I].GetValue<TJSONArray>('content');
-        Result := ExtractJsonString(ContentArr[0].GetValue<string>('text.value'));
-        Break;
-      end;
-    end;
-  end
-  else
-    Result := 'Failed to extract information from the invoice.';
 end;
 
 procedure TForm2.FormDestroy(Sender: TObject);
 begin
-  FreeAndNil(FAssistant);
-  FreeAndNil(FIniFile);
+  FreeAndNil(FResponses);
 end;
 
 procedure TForm2.FormCreate(Sender: TObject);
 begin
-  FIniFile := TIniFile.Create(DataFilename('invoice.ini'));
   FApiKeyStore := TApiKeyStore.GetInstance;
-  FAssistant := TOpenAIAssistant.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
+  FResponses := TOpenAIResponses.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
   Memo1.Clear;
 end;
 

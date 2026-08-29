@@ -12,6 +12,7 @@ type
   TResponseContentPartKind = (
     rcpInputText,
     rcpInputImage,
+    rcpInputFile,
     rcpOutputText,
     rcpRefusal
   );
@@ -47,6 +48,7 @@ type
     Text: string;
     ImageURL: string;
     ImageDetail: string;
+    FileID: string;     // input_file (uploaded via the Files API)
     Refusal: string;
     constructor Create;
     destructor Destroy; override;
@@ -71,6 +73,7 @@ type
     destructor Destroy; override;
     procedure AddText(const AText: string);
     procedure AddImageURL(const AURL: string; const ADetail: string = 'auto');
+    procedure AddFile(const AFileID: string);
     function AsJSON: TJSONObject;
     property Content: TObjectList<TResponseContentPart> read FContent;
   end;
@@ -291,6 +294,7 @@ begin
   case AKind of
     rcpInputText:  Result := 'input_text';
     rcpInputImage: Result := 'input_image';
+    rcpInputFile:  Result := 'input_file';
     rcpOutputText: Result := 'output_text';
     rcpRefusal:    Result := 'refusal';
   else
@@ -391,6 +395,8 @@ begin
         if ImageDetail <> '' then
           Result.AddPair('detail', ImageDetail);
       end;
+    rcpInputFile:
+      Result.AddPair('file_id', FileID);
     rcpRefusal:
       Result.AddPair('refusal', Refusal);
   end;
@@ -414,6 +420,8 @@ begin
     Result.Kind := rcpInputText
   else if LType = 'input_image' then
     Result.Kind := rcpInputImage
+  else if LType = 'input_file' then
+    Result.Kind := rcpInputFile
   else if LType = 'refusal' then
     Result.Kind := rcpRefusal
   else
@@ -473,6 +481,16 @@ begin
   LPart.Kind := rcpInputImage;
   LPart.ImageURL := AURL;
   LPart.ImageDetail := ADetail;
+  FContent.Add(LPart);
+end;
+
+procedure TResponseInputItem.AddFile(const AFileID: string);
+var
+  LPart: TResponseContentPart;
+begin
+  LPart := TResponseContentPart.Create;
+  LPart.Kind := rcpInputFile;
+  LPart.FileID := AFileID;
   FContent.Add(LPart);
 end;
 

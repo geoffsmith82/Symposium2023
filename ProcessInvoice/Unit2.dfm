@@ -20,9 +20,9 @@ object Form2: TForm2
   PixelsPerInch = 240
   TextHeight = 41
   object Memo1: TMemo
-    Left = 328
+    Left = 337
     Top = 0
-    Width = 1744
+    Width = 1735
     Height = 1105
     Margins.Left = 8
     Margins.Top = 8
