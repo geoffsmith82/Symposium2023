@@ -28,6 +28,13 @@ type
   protected
     FMethods: TObjectDictionary<string, TFunctionDescription>;
     FOnLog: TFunctionLogProc;
+    // Extracts the argument object from a provider's tool-call JSON. The base
+    // handles the OpenAI dialect (arguments as a JSON-encoded string);
+    // providers with a different shape override this one hook. Caller owns
+    // the returned object.
+    function ExtractArguments(const AJSONObject: TJSONObject): TJSONObject; virtual;
+    // Some providers (Gemini) reject additionalProperties in parameter schemas
+    function EmitAdditionalProperties: Boolean; virtual;
     procedure InvokeFunctionFromJSON(const Method: System.TMethod; const JSONObject: TJSONObject; out ReturnValue: string); virtual;
     function GenerateParameterJSON(Method: TRttiMethod): TJSONObject; virtual;
     function GetJSONTypeFromRTTI(AType: TRttiType): string;
@@ -152,8 +159,27 @@ begin
   Params.AddPair('type', 'object');
   Params.AddPair('properties', Properties);
   Params.AddPair('required', RequiredArray);
-  Params.AddPair('additionalProperties', TJSONBool.Create(false));
+  if EmitAdditionalProperties then
+    Params.AddPair('additionalProperties', TJSONBool.Create(false));
   Result := Params;
+end;
+
+function TFunctionRegistry.EmitAdditionalProperties: Boolean;
+begin
+  Result := True;
+end;
+
+function TFunctionRegistry.ExtractArguments(const AJSONObject: TJSONObject): TJSONObject;
+var
+  LArgsValue: TJSONValue;
+begin
+  // OpenAI dialect: "arguments" is a JSON-encoded string
+  LArgsValue := AJSONObject.GetValue('arguments');
+  if not Assigned(LArgsValue) then
+    raise ELLMFunctionError.Create('Invalid JSON: "arguments" field is missing');
+  Result := TJSONObject.ParseJSONValue(LArgsValue.Value) as TJSONObject;
+  if Result = nil then
+    raise ELLMFunctionError.Create('Invalid JSON: "arguments" field is missing or not a valid JSON object');
 end;
 
 function TFunctionRegistry.GetJSONTypeFromRTTI(AType: TRttiType): string;
@@ -202,18 +228,13 @@ var
   ParamValue: TJSONValue;
   I: Integer;
   ResultValue: TValue;
-  argString : String;
 begin
   if Assigned(FOnLog) then
     FOnLog(JSONObject.ToJSON);
 
-  // Extract the 'input' JSON object properly
-  argString := JSONObject.GetValue<string>('arguments');
-  ArgsObject := TJSONObject.ParseJSONValue(argString) as TJSONObject;
-
-  if ArgsObject = nil then
-    raise ELLMFunctionError.Create('Invalid JSON: "arguments" field is missing or not a valid JSON object');
-
+  // Provider-dialect hook: OpenAI-style string arguments by default;
+  // Anthropic/Gemini override to read their "input" object instead.
+  ArgsObject := ExtractArguments(JSONObject);
   try
     Context := TRttiContext.Create;
     try

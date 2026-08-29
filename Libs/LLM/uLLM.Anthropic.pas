@@ -49,13 +49,10 @@ type
   end;
 
   TClaudeFunctionRegistry = class(TFunctionRegistry)
-  private
-    FLLM: TBaseLLM;
+  protected
+    // Anthropic tool_use blocks carry the arguments in "input" as an object
+    function ExtractArguments(const AJSONObject: TJSONObject): TJSONObject; override;
   public
-    constructor Create(ALLM: TBaseLLM);
-    destructor Destroy; override;
-    procedure InvokeFunctionFromJSON(const Method: System.TMethod; const JSONObject: TJSONObject; out ReturnValue: string); override;
-    procedure InvokeFunction(const JSONObject: TJSONObject; out ReturnValue: string); override;
     function GetAvailableFunctionsJSON(UseStrict: Boolean = True): TJSONArray; override;
   end;
 
@@ -454,7 +451,12 @@ end;
 constructor TAnthropic.Create(const APIKey: string);
 begin
   inherited Create(APIKey);
-  FFunctions := TClaudeFunctionRegistry.Create(Self);
+  FFunctions := TClaudeFunctionRegistry.Create;
+  FFunctions.OnLog :=
+    procedure(const AMessage: string)
+    begin
+      Log(AMessage);
+    end;
 end;
 
 class function TAnthropic.CreateChatVisionMessage: TChatVisionMessage;
@@ -660,95 +662,13 @@ begin
   inherited;
 end;
 
-procedure TClaudeFunctionRegistry.InvokeFunctionFromJSON(const Method: System.TMethod; const JSONObject: TJSONObject; out ReturnValue: string);
+function TClaudeFunctionRegistry.ExtractArguments(const AJSONObject: TJSONObject): TJSONObject;
 var
-  ArgsObject: TJSONObject;
-  Context: TRttiContext;
-  MethodType: TRttiMethod;
-  Params: TArray<TRttiParameter>;
-  Args: TArray<TValue>;
-  ParamValue: TJSONValue;
-  I: Integer;
-  ResultValue: TValue;
+  LInput: TJSONObject;
 begin
-  FLLM.Log(JSONObject.ToJSON);
-
-  // Extract the 'input' JSON object properly
-  ArgsObject := JSONObject.GetValue<TJSONObject>('input');
-
-  if ArgsObject = nil then
-    raise ELLMFunctionError.Create('Invalid JSON: "arguments" field is missing or not a valid JSON object');
-
-  Context := TRttiContext.Create;
-  try
-    MethodType := Context.GetType(TObject(Method.Data).ClassType).GetMethod(JSONObject.GetValue<string>('name'));
-
-    if Assigned(MethodType) then
-    begin
-      Params := MethodType.GetParameters;
-      SetLength(Args, Length(Params));
-
-      for I := 0 to High(Params) do
-      begin
-        ParamValue := ArgsObject.GetValue(Params[I].Name);
-
-        if ParamValue = nil then
-          raise ELLMFunctionError.CreateFmt('Missing required parameter: %s', [Params[I].Name]);
-
-        case Params[I].ParamType.TypeKind of
-          tkInteger: Args[I] := StrToIntDef(ParamValue.Value, 0);
-          tkFloat: Args[I] := StrToFloatDef(ParamValue.Value, 0.0);
-          tkString, tkLString, tkUString, tkWString: Args[I] := ParamValue.Value;
-          tkEnumeration:
-            if Params[I].ParamType.Handle = TypeInfo(Boolean) then
-              Args[I] := SameText(ParamValue.Value, 'true')
-            else
-              raise ELLMFunctionError.CreateFmt('Unsupported enumeration type for parameter %s', [Params[I].Name]);
-          tkClass: Args[I] := TObject(StrToIntDef(ParamValue.Value, 0));
-          tkChar: Args[I] := ParamValue.Value[1];
-        else
-          raise ELLMFunctionError.CreateFmt('Unsupported parameter type for %s', [Params[I].Name]);
-        end;
-      end;
-
-      ResultValue := MethodType.Invoke(TObject(Method.Data), Args);
-      if ResultValue.Kind = tkUString then
-        ReturnValue := ResultValue.AsString
-      else
-        ReturnValue := '';
-    end
-    else
-      raise ELLMFunctionError.Create('Method not found');
-  finally
-    Context.Free;
-  end;
-end;
-
-
-procedure TClaudeFunctionRegistry.InvokeFunction(const JSONObject: TJSONObject; out ReturnValue: string);
-var
-  FunctionName: string;
-  Method: TFunctionDescription;
-begin
-  FunctionName := JSONObject.GetValue<string>('name');
-  if FMethods.TryGetValue(FunctionName, Method) then
-  begin
-    InvokeFunctionFromJSON(Method.Method, JSONObject, ReturnValue);
-  end
-  else
-    raise ELLMFunctionError.Create('Function not registered');
-end;
-
-constructor TClaudeFunctionRegistry.Create(ALLM: TBaseLLM);
-begin
-  FLLM := ALLM;
-  inherited Create;
-end;
-
-destructor TClaudeFunctionRegistry.Destroy;
-begin
-
-  inherited;
+  if not AJSONObject.TryGetValue<TJSONObject>('input', LInput) then
+    raise ELLMFunctionError.Create('Invalid JSON: "input" field is missing or not a valid JSON object');
+  Result := LInput.Clone as TJSONObject;
 end;
 
 function TClaudeFunctionRegistry.GetAvailableFunctionsJSON(UseStrict: Boolean): TJSONArray;

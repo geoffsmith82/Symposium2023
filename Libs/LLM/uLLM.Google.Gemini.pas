@@ -32,6 +32,9 @@ type
   TGeminiFunctionCall = record
     Name: string;
     Args: TJSONObject; // Arguments are provided as a JSON object
+    // Gemini 3.x models sign their function calls; the signature must be
+    // echoed back when the call is replayed in the conversation.
+    ThoughtSignature: string;
   end;
 
   // --- Gemini Function Call Message (Model calls function) ---
@@ -84,13 +87,14 @@ type
 
   // --- Gemini Function Registry ---
   TGeminiFunctionRegistry = class(TFunctionRegistry)
-  private
+  protected
+    // Gemini's OpenAPI-style Schema rejects additionalProperties
+    function EmitAdditionalProperties: Boolean; override;
+    // The tool loop hands the arguments over in "input" as an object
+    function ExtractArguments(const AJSONObject: TJSONObject): TJSONObject; override;
   public
-    constructor Create;
-    destructor Destroy; override;
     // Override to generate Gemini-specific function declaration JSON
     function GetAvailableFunctionsJSON(UseStrict: Boolean = False): TJSONArray; override;
-    function GenerateParameterJSON(Method: TRttiMethod): TJSONObject; override;
   end;
 
   // --- Main Gemini LLM Class ---
@@ -168,7 +172,7 @@ end;
 constructor TGeminiFunctionResultMessage.Create(const AFunctionName: string; const AResultJson: string);
 begin
   inherited Create;
-  Role := 'tool'; // Gemini uses 'tool' role for function results
+  Role := 'user'; // function responses ride in a 'user' turn on Gemini
   FFunctionName := AFunctionName;
   FResultJson := AResultJson;
   // Content field is not directly used, info goes into FunctionResponse part
@@ -207,60 +211,19 @@ end;
 
 
 // --- TGeminiFunctionRegistry ---
-constructor TGeminiFunctionRegistry.Create;
+
+function TGeminiFunctionRegistry.EmitAdditionalProperties: Boolean;
 begin
-  inherited Create;
+  Result := False;
 end;
 
-destructor TGeminiFunctionRegistry.Destroy;
-begin
-  inherited;
-end;
-
-// Replace the existing GenerateParameterJSON function in uLLM.Functions.pas
-// with this corrected version:
-function TGeminiFunctionRegistry.GenerateParameterJSON(Method: TRttiMethod): TJSONObject;
+function TGeminiFunctionRegistry.ExtractArguments(const AJSONObject: TJSONObject): TJSONObject;
 var
-  Params: TJSONObject;
-  Properties: TJSONObject;
-  RequiredArray: TJSONArray;
-  Param: TRttiParameter;
-  Attr: TCustomAttribute;
-  ParamDesc: string;
-  ParamObj: TJSONObject;
-  ParamType: string;
+  LInput: TJSONObject;
 begin
-  Properties := TJSONObject.Create;
-  RequiredArray := TJSONArray.Create;
-  for Param in Method.GetParameters do
-  begin
-    ParamDesc := '';
-    for Attr in Param.GetAttributes do
-    begin
-      if Attr is ParamDescriptionAttribute then
-      begin
-        ParamDesc := ParamDescriptionAttribute(Attr).Description;
-        Break;
-      end;
-    end;
-
-    ParamType := GetJSONTypeFromRTTI(Param.ParamType);
-
-    ParamObj := TJSONObject.Create;
-    ParamObj.AddPair('type', ParamType);
-    ParamObj.AddPair('description', ParamDesc);
-    Properties.AddPair(Param.Name, ParamObj);
-
-    // Add parameter name to required array
-    RequiredArray.AddElement(TJSONString.Create(Param.Name));
-  end;
-
-  Params := TJSONObject.Create;
-  Params.AddPair('type', 'object');
-  Params.AddPair('properties', Properties);
-  Params.AddPair('required', RequiredArray);
-//  Params.AddPair('additionalProperties', TJSONBool.Create(false));
-  Result := Params;
+  if not AJSONObject.TryGetValue<TJSONObject>('input', LInput) then
+    raise ELLMFunctionError.Create('Invalid JSON: "input" field is missing or not a valid JSON object');
+  Result := LInput.Clone as TJSONObject;
 end;
 
 function TGeminiFunctionRegistry.GetAvailableFunctionsJSON(UseStrict: Boolean): TJSONArray;
@@ -316,6 +279,11 @@ begin
   FBaseURL := 'https://generativelanguage.googleapis.com';
   FAPIVersion := 'v1beta';
   FFunctions := TGeminiFunctionRegistry.Create; // Create specific registry
+  FFunctions.OnLog :=
+    procedure(const AMessage: string)
+    begin
+      Log(AMessage);
+    end;
 end;
 
 destructor TGemini.Destroy;
@@ -447,16 +415,17 @@ begin
 
   for LMessage in AMessages do
   begin
-    // Determine Gemini Role ('user', 'model', 'tool')
+    // Determine Gemini Role ('user' or 'model'). Function responses ride in
+    // a 'user' turn - the current API rejects a 'tool' role.
     if LMessage is TGeminiFunctionResultMessage then
-      LGeminiRole := 'tool'
+      LGeminiRole := 'user'
     else if SameText(LMessage.Role, 'assistant') or SameText(LMessage.Role, 'model') then
       LGeminiRole := 'model'
     else // Default to 'user' for system, user, etc.
       LGeminiRole := 'user';
 
-    // Gemini requires alternating roles (user/model or user/tool/model)
-    if SameText(LGeminiRole, LPrevRole) and (LGeminiRole <> 'tool') then
+    // Gemini requires alternating roles
+    if SameText(LGeminiRole, LPrevRole) and not (LMessage is TGeminiFunctionResultMessage) then
     begin
        Log('Warning: Consecutive messages with the same role ('+LGeminiRole+') sent to Gemini. API might reject.');
        // Consider injecting an empty message of the opposite role if strict alternation is needed
@@ -695,6 +664,10 @@ begin
          APendingCall.Args := LArgsObj.Clone as TJSONObject; // Clone args object
       end else
          APendingCall.Args := TJSONObject.Create; // Create empty if missing
+
+      // Capture the thought signature from the part so it can be replayed
+      if not LPartObj.TryGetValue<string>('thoughtSignature', APendingCall.ThoughtSignature) then
+        LPartObj.TryGetValue<string>('thought_signature', APendingCall.ThoughtSignature);
 
       // Function call found, stop processing parts for this candidate
       Break;
@@ -1023,6 +996,8 @@ begin
     LFunctionCallObj.AddPair('args', TJSONObject.Create);
 
   Result.AddPair('functionCall', LFunctionCallObj);
+  if FFunctionCall.ThoughtSignature <> '' then
+    Result.AddPair('thoughtSignature', FFunctionCall.ThoughtSignature);
 end;
 
 constructor TGeminiFunctionCallMessage.Create(const ACall: TGeminiFunctionCall);
