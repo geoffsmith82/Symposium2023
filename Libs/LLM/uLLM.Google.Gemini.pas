@@ -718,13 +718,21 @@ var
   LPromptTokens: Cardinal;
   LCompletionTokens: Cardinal;
   LTotalTokens: Cardinal;
+  // Function call captured from the stream (Gemini sends it whole)
+  LPendingName: string;
+  LPendingArgsJSON: string;
+  LPendingSig: string;
+  LCall: TGeminiFunctionCall;
+  LWrapper: TJSONObject;
+  LReturnValue: string;
+  LOwned: TObjectList<TChatMessage>;
+  LCombined: TObjectList<TChatMessage>;
+  LMsgIter: TChatMessage;
 begin
-  // The function-calling loop needs whole responses; fall back when
-  // functions are registered.
-  if Functions.Count > 0 then
-    Exit(inherited ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
-
   Result := Default(TChatResponse);
+  LPendingName := '';
+  LPendingArgsJSON := '';
+  LPendingSig := '';
   if ChatConfig.model.IsEmpty then
     ChatConfig.model := DEFAULT_MODEL_GEMINI;
   LContent := '';
@@ -802,6 +810,20 @@ begin
                   if Assigned(AOnChunk) then
                     AOnChunk(LChunk, False);
                 end;
+                // A function call arrives as a whole part
+                var LFC: TJSONObject;
+                if (LPart is TJSONObject) and
+                   TJSONObject(LPart).TryGetValue<TJSONObject>('functionCall', LFC) then
+                begin
+                  LPendingName := LFC.GetValue<string>('name', '');
+                  var LArgsObj: TJSONObject;
+                  if LFC.TryGetValue<TJSONObject>('args', LArgsObj) then
+                    LPendingArgsJSON := LArgsObj.ToJSON
+                  else
+                    LPendingArgsJSON := '{}';
+                  if not TJSONObject(LPart).TryGetValue<string>('thoughtSignature', LPendingSig) then
+                    TJSONObject(LPart).TryGetValue<string>('thought_signature', LPendingSig);
+                end;
               end;
             end;
           end;
@@ -814,6 +836,55 @@ begin
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
       raise EGeminiError.CreateFmt('', LResp.StatusCode, LResp.StatusText);
     LSink.Flush;
+
+    // The model asked for a function: invoke it and continue the streamed
+    // conversation with the call + result appended.
+    if LPendingName <> '' then
+    begin
+      LOwned := TObjectList<TChatMessage>.Create(True);
+      LCombined := TObjectList<TChatMessage>.Create(False);
+      try
+        for LMsgIter in AMessages do
+          LCombined.Add(LMsgIter);
+
+        LCall := Default(TGeminiFunctionCall);
+        LCall.Name := LPendingName;
+        LCall.Args := TJSONObject.ParseJSONValue(LPendingArgsJSON) as TJSONObject;
+        if not Assigned(LCall.Args) then
+          LCall.Args := TJSONObject.Create;
+        LCall.ThoughtSignature := LPendingSig;
+        try
+          LWrapper := TJSONObject.Create;
+          try
+            LWrapper.AddPair('name', LPendingName);
+            LWrapper.AddPair('input', LCall.Args.Clone as TJSONObject);
+            Functions.InvokeFunction(LWrapper, LReturnValue);
+          finally
+            FreeAndNil(LWrapper);
+          end;
+
+          var LFuncCallMsg := TGeminiFunctionCallMessage.Create(LCall); // owns its own Args clone
+          LOwned.Add(LFuncCallMsg);
+          LCombined.Add(LFuncCallMsg);
+          var LResultMsg := TGeminiFunctionResultMessage.Create(LPendingName, LReturnValue);
+          LOwned.Add(LResultMsg);
+          LCombined.Add(LResultMsg);
+        finally
+          FreeAndNil(LCall.Args);
+        end;
+
+        EnterToolCall;
+        try
+          // The recursive call fires the final done chunk
+          Exit(ChatCompletionStream(ChatConfig, LCombined, AOnChunk));
+        finally
+          LeaveToolCall;
+        end;
+      finally
+        FreeAndNil(LCombined);
+        FreeAndNil(LOwned);
+      end;
+    end;
 
     Result.Content := LContent;
     Result.Model := LModel;

@@ -15,6 +15,7 @@ uses
   uLLM.OpenAICompatible,
   uLLM.Ollama,
   uLLM.Functions,
+  ApiKeyStore,
   uAttributes;
 
 type
@@ -71,6 +72,15 @@ type
   public
     [Test] procedure Boolean_And_Int64_Fields_Have_Types;
     [Test] procedure Strict_Mode_Enforces_AdditionalProperties_And_Required;
+  end;
+
+  // Round-trips through the platform-encrypted store (DPAPI on Windows)
+  // using throwaway names, cleaned up afterwards.
+  [TestFixture]
+  TApiKeyStoreTests = class
+  public
+    [Test] procedure ApiKey_RoundTrip;
+    [Test] procedure Setting_RoundTrip;
   end;
 
 implementation
@@ -321,9 +331,41 @@ begin
   end;
 end;
 
+{ TApiKeyStoreTests }
+
+procedure TApiKeyStoreTests.ApiKey_RoundTrip;
+var
+  LStore: TApiKeyStore;
+  LValue: string;
+begin
+  LStore := TApiKeyStore.GetInstance;
+  LValue := 'test-' + TGUID.NewGuid.ToString;
+  LStore.SaveApiKey('unit_test_key', LValue);
+  try
+    Assert.AreEqual(LValue, LStore.LoadApiKey('unit_test_key'),
+      'The encrypted store should round-trip the key');
+  finally
+    LStore.SaveApiKey('unit_test_key', '');
+  end;
+end;
+
+procedure TApiKeyStoreTests.Setting_RoundTrip;
+var
+  LStore: TApiKeyStore;
+begin
+  LStore := TApiKeyStore.GetInstance;
+  LStore.SaveSetting('unit_test_setting', 'hello world');
+  try
+    Assert.AreEqual('hello world', LStore.LoadSetting('unit_test_setting'));
+  finally
+    LStore.SaveSetting('unit_test_setting', '');
+  end;
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TSSEParserTests);
   TDUnitX.RegisterTestFixture(TFunctionRegistryTests);
   TDUnitX.RegisterTestFixture(TSchemaJSONTests);
+  TDUnitX.RegisterTestFixture(TApiKeyStoreTests);
 
 end.

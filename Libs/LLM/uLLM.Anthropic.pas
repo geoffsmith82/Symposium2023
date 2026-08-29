@@ -245,12 +245,16 @@ var
   LStopReason: string;
   LInputTokens: Cardinal;
   LOutputTokens: Cardinal;
+  // Accumulated tool_use blocks, indexed by the stream's content-block index
+  LToolIds: TArray<string>;
+  LToolNames: TArray<string>;
+  LToolInputs: TArray<string>;
+  LBlock: TJSONObject;
+  LInputObj: TJSONObject;
+  LReturnValue: string;
+  LHadToolCall: Boolean;
+  i: Integer;
 begin
-  // The tool-use loop needs whole responses; fall back when functions are
-  // registered (single final chunk via the base implementation).
-  if Functions.Count > 0 then
-    Exit(inherited ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
-
   Result := Default(TChatResponse);
   LContent := '';
   LModel := '';
@@ -258,6 +262,9 @@ begin
   LStopReason := '';
   LInputTokens := 0;
   LOutputTokens := 0;
+  LToolIds := nil;
+  LToolNames := nil;
+  LToolInputs := nil;
 
   LBody := BuildRequestBodyJSON(ChatConfig, AMessages);
   LBody.AddPair('stream', TJSONBool.Create(True));
@@ -303,8 +310,28 @@ begin
                 LUsage.TryGetValue('input_tokens', LInputTokens);
             end;
           end
+          else if AEventName = 'content_block_start' then
+          begin
+            // tool_use blocks announce their id/name here; the input JSON
+            // follows as input_json_delta fragments
+            var LIdx := LJSON.GetValue<Integer>('index', 0);
+            var LCB: TJSONObject;
+            if LJSON.TryGetValue<TJSONObject>('content_block', LCB) and
+               (LCB.GetValue<string>('type', '') = 'tool_use') then
+            begin
+              if LIdx >= Length(LToolIds) then
+              begin
+                SetLength(LToolIds, LIdx + 1);
+                SetLength(LToolNames, LIdx + 1);
+                SetLength(LToolInputs, LIdx + 1);
+              end;
+              LToolIds[LIdx] := LCB.GetValue<string>('id', '');
+              LToolNames[LIdx] := LCB.GetValue<string>('name', '');
+            end;
+          end
           else if AEventName = 'content_block_delta' then
           begin
+            var LIdx := LJSON.GetValue<Integer>('index', 0);
             if LJSON.TryGetValue<TJSONObject>('delta', LDelta) then
             begin
               LChunk := '';
@@ -313,6 +340,17 @@ begin
               begin
                 LContent := LContent + LChunk;
                 if Assigned(AOnChunk) then
+                  AOnChunk(LChunk, False);
+              end;
+              // Tool input arrives as JSON fragments
+              LChunk := '';
+              if LDelta.TryGetValue<string>('partial_json', LChunk) and (LChunk <> '') and
+                 (LIdx < Length(LToolNames)) then
+              begin
+                LToolInputs[LIdx] := LToolInputs[LIdx] + LChunk;
+                // A forced structured-output tool IS the answer: stream it
+                if (FStructuredToolName <> '') and (LToolNames[LIdx] = FStructuredToolName) and
+                   Assigned(AOnChunk) then
                   AOnChunk(LChunk, False);
               end;
             end;
@@ -343,6 +381,63 @@ begin
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
       raise EAnthropicError.CreateFmt('', LResp.StatusCode, LResp.StatusText);
     LSink.Flush;
+
+    if LStopReason = 'tool_use' then
+    begin
+      // Forced structured-output tool: its input IS the answer
+      if FStructuredToolName <> '' then
+      begin
+        for i := 0 to High(LToolNames) do
+          if LToolNames[i] = FStructuredToolName then
+          begin
+            LContent := LToolInputs[i];
+            LStopReason := 'end_turn';
+            Break;
+          end;
+      end
+      else
+      begin
+        // Replay the tool_use blocks, invoke the functions and continue the
+        // streamed conversation.
+        LHadToolCall := False;
+        for i := 0 to High(LToolNames) do
+        begin
+          if LToolNames[i] = '' then
+            Continue;
+          LHadToolCall := True;
+          if LToolInputs[i] = '' then
+            LToolInputs[i] := '{}';
+          LInputObj := TJSONObject.ParseJSONValue(LToolInputs[i]) as TJSONObject;
+          if not Assigned(LInputObj) then
+            LInputObj := TJSONObject.Create;
+          LBlock := TJSONObject.Create;
+          try
+            LBlock.AddPair('type', 'tool_use');
+            LBlock.AddPair('id', LToolIds[i]);
+            LBlock.AddPair('name', LToolNames[i]);
+            LBlock.AddPair('input', LInputObj);
+            AMessages.Add(TClaudeJSONFunctionMessage.Create(LBlock));
+            Functions.InvokeFunction(LBlock, LReturnValue);
+          finally
+            FreeAndNil(LBlock);
+          end;
+          var LFuncMsg := TClaudeFunctionMessage.Create;
+          LFuncMsg.Content := LReturnValue;
+          LFuncMsg.Id := LToolIds[i];
+          AMessages.Add(LFuncMsg);
+        end;
+        if LHadToolCall then
+        begin
+          EnterToolCall;
+          try
+            // The recursive call fires the final done chunk
+            Exit(ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
+          finally
+            LeaveToolCall;
+          end;
+        end;
+      end;
+    end;
 
     Result.Content := LContent;
     Result.Model := LModel;

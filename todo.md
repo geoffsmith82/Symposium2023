@@ -92,7 +92,8 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 - [x] **MCP offline tests** (2026-08-29, `Tests/Test.MCP.pas`, 7 tests through `ProcessRequest` with no transport): protocol negotiation both ways, `tools/list`, `resources/read` (description fallback + `-32002` for unknown URIs), `prompts/get` (`{variable}` substitution + error path)
 - [ ] Still untested offline: `PasDantic.Validator` direct
 - [ ] Add a mock/replay transport via the existing `OnRESTClientCreated` hook (`uLLM.pas`) so function-calling/parsing tests can run offline
-- [ ] Add tests for untested providers (X.AI, OpenRouter, HuggingFace, Replicate) and untested subsystems (STT ×11, TTS ×12, Embeddings ×4, MCP ×6, ApiKeyStore)
+- [x] **ApiKeyStore round-trip tests** (2026-08-29) — encrypted key + setting round-trips through the platform store with throwaway names
+- [ ] Add tests for untested providers (X.AI, OpenRouter, HuggingFace, Replicate) and untested subsystems (STT ×11, TTS ×12, Embeddings ×4)
 - [ ] Error-path tests: nothing asserts `ELLMException.StatusCode`; no `Assert.WillRaise` in Tests/
 - [ ] Test `TBaseLLM.Completion` and `TBaseImageGeneration.Generate` (currently zero coverage)
 
@@ -103,7 +104,8 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 - [x] **Anthropic streams via SSE** (`message_start`/`content_block_delta`/`message_delta` events)
 - [x] `Chat_Streaming_Test` added to the shared base tests (all 8 LLM fixtures); **live-verified against OpenAI and Anthropic** — accumulated chunks equal final content, done fires once
 - [x] StreamingTest demo rewritten on the new API (leaky `TOpenAIStreamer` thread retired from the project; `uLLM.Streaming.OpenAI.pas` left on disk but no longer compiled)
-- [x] **Tool-call delta streaming** (2026-08-29) — `TOpenAICompatibleLLM.ChatCompletionStream` accumulates tool-call fragments (id/name once, arguments in pieces), invokes the functions, replays the assistant turn and streams the continuation, guarded by `MaxToolCallDepth`. **Live-verified on OpenAI and Groq**; a `Chat_Streaming_Function_Test` now runs in every LLM fixture. Anthropic/Gemini still fall back to the non-streamed tool loop when functions are registered
+- [x] **Tool-call delta streaming** (2026-08-29) — `TOpenAICompatibleLLM.ChatCompletionStream` accumulates tool-call fragments (id/name once, arguments in pieces), invokes the functions, replays the assistant turn and streams the continuation, guarded by `MaxToolCallDepth`. **Live-verified on OpenAI and Groq**; a `Chat_Streaming_Function_Test` runs in every LLM fixture
+- [x] **Anthropic and Gemini streamed tool loops** (2026-08-29) — Anthropic accumulates `tool_use` blocks from `content_block_start` + `input_json_delta` fragments (a forced structured-output tool's JSON streams as content chunks); Gemini captures whole `functionCall` parts including the `thoughtSignature`. Both invoke, replay and stream the continuation. **Live-verified on both**
 - [x] **Gemini and Mistral streaming** (2026-08-29) — Gemini streams via `streamGenerateContent?alt=sse`; Mistral gained streaming by becoming a `TOpenAICompatibleLLM` subclass. Both **live-verified** (Azure also inherits streaming from its conversion)
 - [ ] `DelphiIdeProxy` cannot pass `stream:true` through (buffers whole response)
 
