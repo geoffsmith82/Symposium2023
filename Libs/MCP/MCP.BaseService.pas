@@ -12,6 +12,12 @@ uses
   System.TypInfo,
   MCP.Attributes;
 
+const
+  // MCP protocol revisions this service understands, newest last
+  MCP_SUPPORTED_PROTOCOL_VERSIONS: array[0..2] of string =
+    ('2024-11-05', '2025-03-26', '2025-06-18');
+  MCP_LATEST_PROTOCOL_VERSION = '2025-06-18';
+
 type
   /// <summary>
   /// Base MCP Service implementation with core protocol handling
@@ -89,7 +95,7 @@ begin
   FServiceInstructions := ServiceInstructions;
 
   // Set default protocol version
-  FProtocolVersion := '2024-11-05';
+  FProtocolVersion := MCP_LATEST_PROTOCOL_VERSION;
   FIsInitialized := False;
   
   // Initialize resources and prompts arrays
@@ -232,9 +238,19 @@ begin
     if Params.TryGetValue<TJSONObject>('clientInfo', FClientInfo) then
       FClientInfo := Params.GetValue<TJSONObject>('clientInfo').Clone as TJSONObject;
 
-    // Store protocol version
-    if Params.TryGetValue<string>('protocolVersion', FProtocolVersion) then
-      ; // Protocol version already stored
+    // Negotiate the protocol version: echo the client's requested revision if
+    // we know it, otherwise offer the newest revision we support.
+    var LRequestedVersion := '';
+    if Params.TryGetValue<string>('protocolVersion', LRequestedVersion) then
+    begin
+      FProtocolVersion := MCP_LATEST_PROTOCOL_VERSION;
+      for var LKnown in MCP_SUPPORTED_PROTOCOL_VERSIONS do
+        if LKnown = LRequestedVersion then
+        begin
+          FProtocolVersion := LRequestedVersion;
+          Break;
+        end;
+    end;
   end;
 
   // Mark as initialized
