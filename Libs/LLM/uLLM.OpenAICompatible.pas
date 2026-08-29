@@ -53,6 +53,8 @@ type
     function UseStrictFunctionSchema: Boolean; virtual;
     function SupportsStreamUsageOption: Boolean; virtual;
     // --- shared plumbing (virtual so a subclass can still deviate) ---
+    // Authentication for the streaming HTTP request (default: Bearer token)
+    procedure ConfigureStreamRequest(ARequest: IHTTPRequest); virtual;
     procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse); virtual;
     function BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject; virtual;
     procedure BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>); virtual;
@@ -224,6 +226,11 @@ end;
 function TOpenAICompatibleLLM.SupportsStreamUsageOption: Boolean;
 begin
   Result := True;
+end;
+
+procedure TOpenAICompatibleLLM.ConfigureStreamRequest(ARequest: IHTTPRequest);
+begin
+  ARequest.AddHeader('Authorization', 'Bearer ' + FAPIKey);
 end;
 
 function TOpenAICompatibleLLM.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse;
@@ -400,7 +407,7 @@ begin
     LUrl := LUrl + ChatCompletionsResource;
 
     LReq := LHttp.GetRequest('POST', LUrl);
-    LReq.AddHeader('Authorization', 'Bearer ' + FAPIKey);
+    ConfigureStreamRequest(LReq);
     LReq.AddHeader('Content-Type', 'application/json');
     LReq.AddHeader('Accept', 'text/event-stream');
 

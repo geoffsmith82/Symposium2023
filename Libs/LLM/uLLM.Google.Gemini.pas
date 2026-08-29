@@ -9,10 +9,12 @@ uses
   System.Generics.Collections,
   System.StrUtils,
   System.Rtti,
+  System.Net.HttpClient,
   REST.Client,
   REST.Types,
   NetEncoding,
   uLLM,
+  uLLM.OpenAICompatible,
   uLLM.Functions,
   uAttributes;
 
@@ -109,6 +111,9 @@ type
     constructor Create(const AAPIKey: string);
     destructor Destroy; override;
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
+    // Server-side SSE streaming via streamGenerateContent. Falls back to the
+    // non-streaming path when functions are registered.
+    function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
     class function SupportsStructuredOutput: Boolean; override;
   published
@@ -119,7 +124,6 @@ type
 implementation
 
 uses
-  System.Net.HttpClient, // Needed for TNetEncoding
   System.IOUtils,
   System.Net.Mime; // Needed for TNetEncoding
 
@@ -724,6 +728,138 @@ end;
 class function TGemini.SupportsStructuredOutput: Boolean;
 begin
   Result := True;
+end;
+
+function TGemini.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
+var
+  LHttp: THTTPClient;
+  LReq: IHTTPRequest;
+  LResp: IHTTPResponse;
+  LBody: TJSONObject;
+  LReqStream: TStringStream;
+  LSink: TSSEParserStream;
+  LUrl: string;
+  LContent: string;
+  LModel: string;
+  LFinish: string;
+  LPromptTokens: Cardinal;
+  LCompletionTokens: Cardinal;
+  LTotalTokens: Cardinal;
+begin
+  // The function-calling loop needs whole responses; fall back when
+  // functions are registered.
+  if Functions.Count > 0 then
+    Exit(inherited ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
+
+  Result := Default(TChatResponse);
+  if ChatConfig.model.IsEmpty then
+    ChatConfig.model := DEFAULT_MODEL_GEMINI;
+  LContent := '';
+  LModel := ChatConfig.model;
+  LFinish := '';
+  LPromptTokens := 0;
+  LCompletionTokens := 0;
+  LTotalTokens := 0;
+
+  LBody := BuildJSONRequestBody(ChatConfig, AMessages);
+
+  LSink := nil;
+  LReqStream := nil;
+  LHttp := THTTPClient.Create;
+  try
+    LHttp.ConnectionTimeout := 60000;
+    LHttp.ResponseTimeout := 300000;
+
+    if ChatConfig.model.StartsWith('models/') then
+      LUrl := Format('%s/%s/%s:streamGenerateContent?alt=sse&key=%s',
+        [FBaseURL, FAPIVersion, ChatConfig.model, FAPIKey])
+    else
+      LUrl := Format('%s/%s/models/%s:streamGenerateContent?alt=sse&key=%s',
+        [FBaseURL, FAPIVersion, ChatConfig.model, FAPIKey]);
+
+    LReq := LHttp.GetRequest('POST', LUrl);
+    LReq.AddHeader('Content-Type', 'application/json');
+    LReq.AddHeader('Accept', 'text/event-stream');
+
+    LReqStream := TStringStream.Create(LBody.ToJSON, TEncoding.UTF8);
+    LReq.SourceStream := LReqStream;
+
+    LSink := TSSEParserStream.Create(
+      procedure(const AEventName, AData: string)
+      var
+        LJSON: TJSONObject;
+        LCandidates: TJSONArray;
+        LCandidate: TJSONObject;
+        LContentObj: TJSONObject;
+        LParts: TJSONArray;
+        LPart: TJSONValue;
+        LUsage: TJSONObject;
+        LChunk: string;
+        LStr: string;
+      begin
+        LJSON := TJSONObject.ParseJSONValue(AData) as TJSONObject;
+        if not Assigned(LJSON) then
+          Exit;
+        try
+          LStr := '';
+          if LJSON.TryGetValue<string>('modelVersion', LStr) and (LStr <> '') then
+            LModel := LStr;
+          if LJSON.TryGetValue<TJSONObject>('usageMetadata', LUsage) then
+          begin
+            LUsage.TryGetValue('promptTokenCount', LPromptTokens);
+            LUsage.TryGetValue('candidatesTokenCount', LCompletionTokens);
+            LUsage.TryGetValue('totalTokenCount', LTotalTokens);
+          end;
+          if LJSON.TryGetValue<TJSONArray>('candidates', LCandidates) and (LCandidates.Count > 0) then
+          begin
+            LCandidate := LCandidates.Items[0] as TJSONObject;
+            LStr := '';
+            if LCandidate.TryGetValue<string>('finishReason', LStr) and (LStr <> '') then
+              LFinish := LStr;
+            if LCandidate.TryGetValue<TJSONObject>('content', LContentObj) and
+               LContentObj.TryGetValue<TJSONArray>('parts', LParts) then
+            begin
+              for LPart in LParts do
+              begin
+                LChunk := '';
+                LPart.TryGetValue<string>('text', LChunk);
+                if LChunk <> '' then
+                begin
+                  LContent := LContent + LChunk;
+                  if Assigned(AOnChunk) then
+                    AOnChunk(LChunk, False);
+                end;
+              end;
+            end;
+          end;
+        finally
+          LJSON.Free;
+        end;
+      end);
+
+    LResp := LHttp.Execute(LReq, LSink);
+    if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
+      raise EGeminiError.CreateFmt('', LResp.StatusCode, LResp.StatusText);
+    LSink.Flush;
+
+    Result.Content := LContent;
+    Result.Model := LModel;
+    Result.Finish_Reason := LFinish;
+    Result.Prompt_Tokens := LPromptTokens;
+    Result.Completion_Tokens := LCompletionTokens;
+    Result.Total_Tokens := LTotalTokens;
+    Result.Usage.PromptTokenCount := LPromptTokens;
+    Result.Usage.CandidatesTokenCount := LCompletionTokens;
+    Result.Usage.TotalTokenCount := LTotalTokens;
+
+    if Assigned(AOnChunk) then
+      AOnChunk('', True);
+  finally
+    FreeAndNil(LSink);
+    FreeAndNil(LReqStream);
+    FreeAndNil(LBody);
+    FreeAndNil(LHttp);
+  end;
 end;
 
 

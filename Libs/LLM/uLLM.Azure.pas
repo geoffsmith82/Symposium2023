@@ -6,13 +6,18 @@ uses
   System.JSON,
   System.SysUtils,
   System.Generics.Collections,
+  System.Net.URLClient,
+  System.Net.HttpClient,
   REST.Client,
   REST.Types,
-  REST.Response.Adapter,
   REST.Json,
   uLLM,
-  uLLM.Functions
+  uLLM.OpenAICompatible
   ;
+
+const
+  AZURE_OPENAI_API_VERSION = '2024-10-21';
+
 type
   EAzureOpenAIError = class(ELLMException);
 
@@ -47,77 +52,68 @@ type
     destructor Destroy; override;
   end;
 
-
-  TMicrosoftOpenAI = class(TBaseLLM)
+  TMicrosoftOpenAI = class(TOpenAICompatibleLLM)
   private
     FEndpoint : string;
     FDeploymentId: string;
     function GetAzureModels: TModelsResponse;
   protected
+    function BaseURL: string; override;
+    function DefaultModel: string; override;
+    class function ErrorClass: ELLMExceptionClass; override;
+    function ChatCompletionsResource: string; override;
+    // Azure authenticates with an api-key header, not a Bearer token
+    procedure ConfigureStreamRequest(ARequest: IHTTPRequest); override;
+    procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse); override;
+    // Azure error bodies use "code" rather than "type"
+    procedure HandleErrorResponse(AResponse: TRESTResponse); override;
     function GetModelInfo: TObjectList<TBaseModelInfo>; override;
-  private
-    procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse);
-    procedure BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
-    procedure ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; out FunctionReturnValue: string; AMessages : TObjectList<TChatMessage>);
-    procedure HandleErrorResponse(AResponse: TRESTResponse);
   public
     constructor Create(const APIKey: string; const Endpoint: string; const DeploymentId: string);
-    destructor Destroy; override;
-    function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
-    function Completion(const AQuestion: string; const AModel: string): string; override;
     class function SupportsStructuredOutput: Boolean; override;
+    property Endpoint: string read FEndpoint;
+    property DeploymentId: string read FDeploymentId write FDeploymentId;
   end;
 
 implementation
+
 { TMicrosoftOpenAI }
 
-function TMicrosoftOpenAI.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse;
-const
-  API_Version = '2024-10-21';
-var
-  LRESTClient: TRESTClient;
-  LRESTRequest: TRESTRequest;
-  LRESTResponse: TRESTResponse;
-  LJSONResponse: TJSONObject;
-  FunctionReturnValue: string;
+constructor TMicrosoftOpenAI.Create(const APIKey: string; const Endpoint: string; const DeploymentId: string);
 begin
-  Result := Default(TChatResponse);
-  Result.Content := '';
-  Result.Completion_Tokens := 0;
-  Result.Prompt_Tokens := 0;
-  Result.Total_Tokens := 0;
-  CreateRESTClientAndRequest(LRESTClient, LRESTRequest, LRESTResponse);
-  try
-    BuildJSONRequestBody(LRESTRequest, ChatConfig, AMessages);
-    LRESTRequest.Execute;
-    if LRESTResponse.StatusCode = 200 then
-    begin
-      LJSONResponse := LRESTResponse.JSONValue as TJSONObject;
-      ProcessResponse(LJSONResponse, Result, FunctionReturnValue, AMessages);
-      if Result.Finish_Reason = 'tool_calls' then
-      begin
-        EnterToolCall;
-        try
-          Result := ChatCompletion(ChatConfig, AMessages);
-        finally
-          LeaveToolCall;
-        end;
-      end;
-    end
-    else
-    begin
-      HandleErrorResponse(LRESTResponse);
-    end;
-  finally
-    FreeAndNil(LRESTClient);
-    FreeAndNil(LRESTRequest);
-    FreeAndNil(LRESTResponse);
-  end;
+  inherited Create(APIKey);
+  FEndpoint := Endpoint;
+  FDeploymentId := DeploymentId;
+end;
+
+function TMicrosoftOpenAI.BaseURL: string;
+begin
+  Result := FEndpoint;
+end;
+
+function TMicrosoftOpenAI.DefaultModel: string;
+begin
+  Result := DEFAULT_MODEL_AZURE;
+end;
+
+class function TMicrosoftOpenAI.ErrorClass: ELLMExceptionClass;
+begin
+  Result := EAzureOpenAIError;
+end;
+
+function TMicrosoftOpenAI.ChatCompletionsResource: string;
+begin
+  // Used verbatim by the streaming path (full URL join); the REST path builds
+  // the same URL via CreateRESTClientAndRequest below.
+  Result := '/openai/deployments/' + FDeploymentId + '/chat/completions?api-version=' + AZURE_OPENAI_API_VERSION;
+end;
+
+procedure TMicrosoftOpenAI.ConfigureStreamRequest(ARequest: IHTTPRequest);
+begin
+  ARequest.AddHeader('api-key', FAPIKey);
 end;
 
 procedure TMicrosoftOpenAI.CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse);
-const
-  API_Version = '2024-10-21';
 begin
   AClient := TRESTClient.Create(nil);
   ARequest := TRESTRequest.Create(nil);
@@ -130,139 +126,14 @@ begin
   ARequest.Client := AClient;
   ARequest.Response := AResponse;
   ARequest.Method := TRESTRequestMethod.rmPOST;
-  ARequest.Timeout := 80000; // Set the timeout as needed
+  ARequest.Timeout := 80000;
   ARequest.Resource := 'openai/deployments/{deploymentId}/chat/completions';
-  ARequest.Params.AddItem('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
   ARequest.Params.AddItem('Content-Type', 'application/json', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
-  ARequest.Params.AddItem('api-version', API_Version, TRESTRequestParameterKind.pkQUERY);
+  ARequest.Params.AddItem('api-version', AZURE_OPENAI_API_VERSION, TRESTRequestParameterKind.pkQUERY);
   ARequest.Params.AddItem('deploymentId', FDeploymentId, TRESTRequestParameterKind.pkURLSEGMENT);
   ARequest.AddParameter('api-key', FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER);
   NotifyRESTClientCreated(AClient, ARequest);
 end;
-
-procedure TMicrosoftOpenAI.BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
-var
-  LJSONBody: TJSONObject;
-  LJSONMessages: TJSONArray;
-  LJSONMessage: TJSONObject;
-  LMessage: TChatMessage;
-  LJSONFunctions: TJSONArray;
-begin
-  LJSONBody := nil;
-  LJSONMessages := nil;
-  LJSONMessage := nil;
-  LMessage := nil;
-  LJSONFunctions := nil;
-
-  try
-    LJSONBody := TJSONObject.Create;
-    LJSONMessages := TJSONArray.Create;
-    for LMessage in AMessages do
-    begin
-      LJSONMessages.AddElement(LMessage.AsJSON);
-    end;
-
-    if ChatConfig.model.IsEmpty then
-      ChatConfig.model := DEFAULT_MODEL_AZURE;
-
-    LJSONBody.AddPair('model', ChatConfig.model);
-    LJSONBody.AddPair('messages', LJSONMessages);
-    if ChatConfig.max_tokens > 0 then
-      LJSONBody.AddPair('max_tokens', ChatConfig.max_tokens);
-    if ChatConfig.user.Length > 0 then
-      LJSONBody.AddPair('user', ChatConfig.user);
-    if ChatConfig.n > 0 then
-      LJSONBody.AddPair('n', ChatConfig.n);
-    if ChatConfig.seed > 0 then
-      LJSONBody.AddPair('seed', ChatConfig.seed);
-    if Assigned(ChatConfig.ResponseSchema) then
-      LJSONBody.AddPair('response_format', BuildResponseFormatJSON(ChatConfig.ResponseSchema, ChatConfig.ResponseSchemaName))
-    else if ChatConfig.json_mode then
-    begin
-      LJSONMessage := TJSONObject.Create;
-      LJSONMessage.AddPair('type', 'json_object');
-      LJSONBody.AddPair('response_format', LJSONMessage);
-    end;
-
-    // Include available functions in the request
-    if Functions.Count > 0 then
-    begin
-      LJSONFunctions := Functions.GetAvailableFunctionsJSON;
-      LJSONBody.AddPair('tools', LJSONFunctions as TJSONArray);
-      LJSONBody.AddPair('tool_choice', 'auto');
-    end;
-    Log(LJSONBody.ToJSON);
-    ARequest.AddBody(LJSONBody.ToJSON, TRESTContentType.ctAPPLICATION_JSON);
-  finally
-    FreeAndNil(LJSONBody);
-  end;
-end;
-
-class function TMicrosoftOpenAI.SupportsStructuredOutput: Boolean;
-begin
-  Result := True;
-end;
-
-procedure TMicrosoftOpenAI.ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; out FunctionReturnValue: string; AMessages : TObjectList<TChatMessage>);
-var
-  LChoices: TJSONArray;
-  LChoice: TJSONObject;
-  LUsage: TJSONObject;
-  LMessageJSON: TJSONObject;
-  ToolCallsArray: TJSONArray;
-  ToolValue : TJSONValue;
-  ToolCall: TJSONObject;
-  FunctionCallObj: TJSONObject;
-  FunctionId: string;
-  FunctionName: string;
-  content : string;
-begin
-  LChoices := LJSONResponse.GetValue<TJSONArray>('choices');
-  LJSONResponse.TryGetValue<string>('model', AResponse.Model);
-
-  LJSONResponse.TryGetValue<string>('id', AResponse.Log_Id);
-
-  LUsage := LJSONResponse.GetValue<TJSONObject>('usage');
-  LUsage.TryGetValue('completion_tokens', AResponse.Completion_Tokens);
-  LUsage.TryGetValue('prompt_tokens', AResponse.Prompt_Tokens);
-  LUsage.TryGetValue('total_tokens', AResponse.Total_Tokens);
-  LChoice := LChoices.Items[0] as TJSONObject;
-  if not LChoice.TryGetValue<TJSONObject>('message', LMessageJSON) then
-    raise EAzureOpenAIError.Create('Invalid response: missing message');
-  Content := '';
-  LMessageJSON.TryGetValue<string>('content', Content);
-  AResponse.Content := Content;
-  LChoice.TryGetValue<string>('finish_reason', AResponse.Finish_Reason);
-
-  // Handle function calls
-  if Assigned(LMessageJSON) then
-  begin
-
-    if LMessageJSON.TryGetValue<TJSONArray>('tool_calls', ToolCallsArray) then
-    begin
-      var funcCall := TFunctionCallMessage.Create(ToolCallsArray.Clone as TJSONArray);
-      AMessages.Add(funcCall);
-
-      for ToolValue in ToolCallsArray do
-      begin
-        ToolCall := ToolValue as TJSONObject;
-        FunctionCallObj := ToolCall.GetValue<TJSONObject>('function');
-        FunctionId := ToolCall.GetValue<string>('id');
-        FunctionName := FunctionCallObj.GetValue<string>('name');
-        // Invoke the function with the arguments
-        Functions.InvokeFunction(FunctionCallObj, FunctionReturnValue);
-        var funcMsg := TFunctionMessage.Create;
-        funcMsg.function_name := FunctionName;
-        funcMsg.Content := FunctionReturnValue;
-        funcMsg.Id := FunctionId;
-        AMessages.Add(funcMsg);
-      end;
-    end;
-  end;
-
-  LJSONResponse.TryGetValue<string>('system_fingerprint', AResponse.System_Fingerprint);
-end;
-
 
 procedure TMicrosoftOpenAI.HandleErrorResponse(AResponse: TRESTResponse);
 var
@@ -273,9 +144,10 @@ begin
   if Assigned(LJSONResponse) then
   try
     if LJSONResponse.TryGetValue<TJSONObject>('error', LJSONMsg) then
-    begin
-      raise EAzureOpenAIError.CreateFmt(LJSONMsg.GetValue<string>('code'), AResponse.StatusCode, LJSONMsg.GetValue<string>('message'))
-    end
+      raise EAzureOpenAIError.CreateFmt(
+        LJSONMsg.GetValue<string>('code', ''),
+        AResponse.StatusCode,
+        LJSONMsg.GetValue<string>('message', AResponse.StatusText))
     else
       raise EAzureOpenAIError.CreateFmt('', AResponse.StatusCode, AResponse.StatusText);
   finally
@@ -285,25 +157,9 @@ begin
     raise EAzureOpenAIError.CreateFmt('', AResponse.StatusCode, AResponse.StatusText);
 end;
 
-
-constructor TMicrosoftOpenAI.Create(const APIKey: string; const Endpoint: string; const DeploymentId: string);
+class function TMicrosoftOpenAI.SupportsStructuredOutput: Boolean;
 begin
-  inherited Create(APIKey);
-  FEndpoint := Endpoint;
-  FDeploymentId := DeploymentId;
-  FFunctions := TFunctionRegistry.Create;  
-end;
-
-
-destructor TMicrosoftOpenAI.Destroy;
-begin
-  FreeAndNil(FFunctions);
-  inherited;
-end;
-
-function TMicrosoftOpenAI.Completion(const AQuestion, AModel: string): string;
-begin
-  raise EAzureOpenAIError.Create('Not Implemented');
+  Result := True;
 end;
 
 function TMicrosoftOpenAI.GetAzureModels: TModelsResponse;
@@ -327,7 +183,8 @@ begin
     LRestRequest.Client := LRestClient;
     LRestRequest.Response := LRestResponse;
     LRestRequest.Method := rmGET;
-    LRestRequest.Resource := '/openai/models?api-version=2024-08-01-preview';
+    LRestRequest.Resource := 'openai/models';
+    LRestRequest.Params.AddItem('api-version', AZURE_OPENAI_API_VERSION, TRESTRequestParameterKind.pkQUERY);
     LRestRequest.AddParameter('api-key', FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER);
 
     NotifyRESTClientCreated(LRestClient, LRestRequest);
@@ -355,31 +212,28 @@ begin
   end;
 end;
 
-
 function TMicrosoftOpenAI.GetModelInfo: TObjectList<TBaseModelInfo>;
 var
   LModelList : TModelsResponse;
   LModelObj: TBaseModelInfo;
   LModelData: TModelData;
 begin
-  if Assigned(FModelInfo) and (FModelInfo.Count <> 0) then
-  begin
-    Result := FModelInfo;
+  Result := FModelInfo;
+  if FModelInfo.Count <> 0 then
     Exit;
-  end;
 
   LModelList := GetAzureModels;
   try
-    for LModelData in LModelList.data do
-    begin
-      LModelObj := TBaseModelInfo.Create;
-      LModelObj.modelName := LModelData.id;
-      FModelInfo.Add(LModelObj);
-    end;
+    if Assigned(LModelList) then
+      for LModelData in LModelList.data do
+      begin
+        LModelObj := TBaseModelInfo.Create;
+        LModelObj.modelName := LModelData.id;
+        FModelInfo.Add(LModelObj);
+      end;
   finally
     FreeAndNil(LModelList);
   end;
-  Result := FModelInfo;
 end;
 
 { TModelData }
