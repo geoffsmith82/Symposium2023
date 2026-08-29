@@ -44,13 +44,10 @@ begin
 end;
 
 function TAzureOpenAILLMTests.CreateLLM: TBaseLLM;
-var
-  FKeys: TApiKeyStore;
 begin
-  FKeys := TApiKeyStore.GetInstance;
   Result := TMicrosoftOpenAI.Create(
-    FKeys.LoadApiKey('AzureAPIKey'),
-    FKeys.LoadSetting('AzureOpenAIEndpoint'),
+    RequireApiKey('AzureAPIKey'),
+    RequireSetting('AzureOpenAIEndpoint'),
     FDeploymentId
   );
 end;

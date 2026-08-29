@@ -42,11 +42,8 @@ begin
 end;
 
 function TAnthropicLLMTests.CreateLLM: TBaseLLM;
-var
-  FKeys: TApiKeyStore;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TAnthropic.Create(FKeys.LoadApiKey('Claude_APIKey'));
+  Result := TAnthropic.Create(RequireApiKey('Claude_APIKey'));
 end;
 
 initialization

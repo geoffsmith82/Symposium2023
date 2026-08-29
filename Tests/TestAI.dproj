@@ -177,6 +177,10 @@
         <DCCReference Include="TestBase.ImageGen.pas"/>
         <DCCReference Include="Test.LLM.Groq.pas"/>
         <DCCReference Include="Test.LLM.OpenAI.pas"/>
+        <DCCReference Include="Test.LLM.OpenAI.Responses.pas"/>
+        <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas"/>
+        <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas"/>
+        <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas"/>
         <DCCReference Include="Test.ImageGen.Replicate.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>

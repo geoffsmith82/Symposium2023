@@ -42,11 +42,8 @@ begin
 end;
 
 function TGeminiLLMTests.CreateLLM: TBaseLLM;
-var
-  FKeys: TApiKeyStore;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TGemini.Create(FKeys.LoadApiKey('google_AI_APIKey'));
+  Result := TGemini.Create(RequireApiKey('google_AI_APIKey'));
 end;
 
 initialization

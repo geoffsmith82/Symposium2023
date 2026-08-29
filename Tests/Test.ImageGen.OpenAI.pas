@@ -11,7 +11,7 @@ uses
 
 type
   [TestFixture]
-  TXAiImageGenTests = class(TBaseImageGenTests)
+  TOpenAIImageGenTests = class(TBaseImageGenTests)
   protected
     function CreateImageGen: TBaseImageGeneration; override;
   public
@@ -21,24 +21,22 @@ type
 
 implementation
 
-procedure TXAiImageGenTests.Setup;
+procedure TOpenAIImageGenTests.Setup;
 begin
 
 end;
 
-procedure TXAiImageGenTests.TearDown;
+procedure TOpenAIImageGenTests.TearDown;
 begin
 
 end;
 
-function TXAiImageGenTests.CreateImageGen: TBaseImageGeneration;
+function TOpenAIImageGenTests.CreateImageGen: TBaseImageGeneration;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TImageGenerationOpenAI.Create(FKeys.LoadApiKey('chatgpt_apikey'));
+  Result := TImageGenerationOpenAI.Create(RequireApiKey('chatgpt_apikey'));
 end;
 
 initialization
-  TDUnitX.RegisterTestFixture(TXAiImageGenTests);
+  TDUnitX.RegisterTestFixture(TOpenAIImageGenTests);
 
 end.
-

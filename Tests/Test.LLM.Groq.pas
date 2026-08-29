@@ -30,7 +30,7 @@ end;
 
 function TGroqLLMTests.DefaultVisionModel: string;
 begin
-  Result := 'meta-llama/llama-4-maverick-17b-128e-instruct';
+  Result := 'meta-llama/llama-4-scout-17b-16e-instruct';
 end;
 
 procedure TGroqLLMTests.Setup;
@@ -45,9 +45,7 @@ end;
 
 function TGroqLLMTests.CreateLLM: TBaseLLM;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TGroqLLM.Create(FKeys.LoadApiKey('groq_apikey'));
-
+  Result := TGroqLLM.Create(RequireApiKey('groq_apikey'));
 end;
 
 initialization

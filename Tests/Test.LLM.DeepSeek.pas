@@ -19,7 +19,8 @@ type
   public
     [Setup] procedure Setup;
     [TearDown] procedure TearDown;
-    [Test][Ignore('Not Supported by Deepseek.com')] procedure Chat_Vision_Test; override;
+    // Vision is not supported by deepseek.com; DefaultVisionModel returns ''
+    // and the base Chat_Vision_Test ignores itself.
   end;
 
 implementation
@@ -42,17 +43,9 @@ procedure TDeepSeekLLMTests.TearDown;
 begin
 end;
 
-procedure TDeepSeekLLMTests.Chat_Vision_Test;
-begin
-//  inherited;
-end;
-
 function TDeepSeekLLMTests.CreateLLM: TBaseLLM;
-var
-  FKeys: TApiKeyStore;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TDeepSeek.Create(FKeys.LoadApiKey('Deepseek_Key'));
+  Result := TDeepSeek.Create(RequireApiKey('Deepseek_Key'));
 end;
 
 initialization

@@ -12,6 +12,10 @@ type
   protected
     function DataPath: string;
     procedure RequireLiveTests;
+    // Load an API key / setting from the ApiKeyStore, skipping the test with
+    // Assert.Ignore when it is not configured on this machine.
+    function RequireApiKey(const AKeyName: string): string;
+    function RequireSetting(const ASettingName: string): string;
   public
     class procedure EnableRESTDebug; static;
     class procedure DisableRESTDebug; static;
@@ -22,6 +26,7 @@ implementation
 uses
   REST.Client,
   REST.Types,
+  ApiKeyStore,
   uLLM;
 
 const
@@ -37,10 +42,28 @@ begin
     Result := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), '..\..\..\Data');
 end;
 
+// The DUnitX fork bundled with RAD Studio has no runtime Assert.Ignore /
+// ETestIgnored, so a runtime skip is signalled with Assert.Pass and a
+// SKIPPED message - the test shows green with the reason in its message.
+
 procedure TBaseAITest.RequireLiveTests;
 begin
-//  if GetEnvironmentVariable('RUN_LIVE_API_TESTS') <> '1' then
-//    Assert.Ignore('Live API tests disabled');
+  if GetEnvironmentVariable('RUN_LIVE_API_TESTS') <> '1' then
+    Assert.Pass('SKIPPED: live API tests disabled (set RUN_LIVE_API_TESTS=1 to enable)');
+end;
+
+function TBaseAITest.RequireApiKey(const AKeyName: string): string;
+begin
+  Result := TApiKeyStore.GetInstance.LoadApiKey(AKeyName);
+  if Result.IsEmpty then
+    Assert.Pass('SKIPPED: API key "' + AKeyName + '" not configured in the ApiKeyStore');
+end;
+
+function TBaseAITest.RequireSetting(const ASettingName: string): string;
+begin
+  Result := TApiKeyStore.GetInstance.LoadSetting(ASettingName);
+  if Result.IsEmpty then
+    Assert.Pass('SKIPPED: setting "' + ASettingName + '" not configured in the ApiKeyStore');
 end;
 
 class procedure TBaseAITest.EnableRESTDebug;

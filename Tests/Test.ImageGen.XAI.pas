@@ -34,8 +34,7 @@ end;
 
 function TXAiImageGenTests.CreateImageGen: TBaseImageGeneration;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TImageGenerationXAI.Create(FKeys.LoadApiKey('X_AI'));
+  Result := TImageGenerationXAI.Create(RequireApiKey('X_AI'));
 end;
 
 initialization

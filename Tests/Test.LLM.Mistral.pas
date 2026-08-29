@@ -25,12 +25,12 @@ implementation
 
 function TMistralLLMTests.DefaultModel: string;
 begin
-  Result := 'mistral-medium';
+  Result := 'mistral-small-latest';
 end;
 
 function TMistralLLMTests.DefaultVisionModel: string;
 begin
-  Result := 'mistral-medium';
+  Result := 'pixtral-12b-latest';
 end;
 
 procedure TMistralLLMTests.Setup;
@@ -42,11 +42,8 @@ begin
 end;
 
 function TMistralLLMTests.CreateLLM: TBaseLLM;
-var
-  FKeys: TApiKeyStore;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TMistral.Create(FKeys.LoadApiKey('Mistral_APIKey'));
+  Result := TMistral.Create(RequireApiKey('Mistral_APIKey'));
 end;
 
 initialization

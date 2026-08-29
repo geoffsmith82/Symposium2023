@@ -45,8 +45,7 @@ end;
 
 function TOpenAILLMTests.CreateLLM: TBaseLLM;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TOpenAI.Create(FKeys.LoadApiKey('chatgpt_apikey'));
+  Result := TOpenAI.Create(RequireApiKey('chatgpt_apikey'));
 end;
 
 initialization

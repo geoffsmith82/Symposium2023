@@ -7,7 +7,6 @@ uses
   System.Generics.Collections,
   System.SysUtils,
   System.IOUtils,
-  FMX.Types,
   ApiKeyStore,
   uLLM,
   uAttributes,
@@ -31,6 +30,7 @@ type
     [Test] procedure Chat_System_And_User; virtual;
     [Test] procedure Chat_Vision_Test; virtual;
     [Test] procedure Chat_Function_Test; virtual;
+    [Test] procedure Chat_Streaming_Test; virtual;
   end;
 
 implementation
@@ -91,6 +91,9 @@ var
   chatAnswer: TChatResponse;
   answer: string;
 begin
+  RequireLiveTests;
+
+  messages := nil;
   LLM := CreateLLM;
   settings := Default(TChatSettings);
   try
@@ -106,17 +109,18 @@ begin
     messages.Add(msg);
     chatAnswer := LLM.ChatCompletion(settings, messages);
     answer := chatAnswer.Content;
-//    Log.d('Answer : ' + answer);
+    // GetWeather always reports "The Temperature is 28 degrees"
+    Assert.IsTrue(answer.Contains('28'),
+      'Expected the reply to relay the 28 degrees from GetWeather, got: ' + answer);
 
     msg := TChatMessage.Create;
     msg.Role := 'user';
     msg.Content := 'What is the time at Bendigo?';
     messages.Add(msg);
     chatAnswer := LLM.ChatCompletion(settings, messages);
-    answer := chatAnswer.Content;
-//    Log.d('Answer : ' + answer);
+    Assert.IsNotEmpty(chatAnswer.Content, 'Expected a reply relaying the result of GetTimeAt');
 
-//    Log.d('=============  Test Multiple function calls at once  ====================');
+    // Multiple function calls in one turn
     messages.Clear;
     msg := TChatMessage.Create;
     msg.Role := 'system';
@@ -128,9 +132,8 @@ begin
     messages.Add(msg);
     chatAnswer := LLM.ChatCompletion(settings, messages);
     answer := chatAnswer.Content;
-//    Log.d('Answer : ' + answer);
-
-
+    Assert.IsTrue(answer.Contains('28'),
+      'Expected the combined reply to relay the 28 degrees from GetWeather, got: ' + answer);
   finally
     FreeAndNil(messages);
     FreeAndNil(LLM);
@@ -169,6 +172,8 @@ begin
 
       Resp := LLM.ChatCompletion(Settings, Messages);
       Assert.IsNotEmpty(Resp.Content);
+      Assert.IsTrue(Resp.Content.ToUpper.Contains('HAL'),
+        'Expected the reply to use the name HAL from the system prompt, got: ' + Resp.Content);
     finally
       Messages.Free;
     end;
@@ -187,10 +192,7 @@ begin
   RequireLiveTests;
 
   if DefaultVisionModel.IsEmpty then
-    Exit;
-
-//  if not SupportsSystemRole then
-//    Skip('System role not supported by this provider');
+    Assert.Pass('SKIPPED: no vision model configured for this provider');
 
   LLM := CreateLLM;
   try
@@ -208,11 +210,64 @@ begin
         messages.Add(msg);
         answer := LLM.ChatCompletion(settings, messages).Content;
         Assert.IsNotEmpty(answer);
+        // The photo is of chickens - a real description should mention them
+        Assert.IsTrue(
+          answer.ToLower.Contains('chicken') or answer.ToLower.Contains('hen') or
+          answer.ToLower.Contains('bird') or answer.ToLower.Contains('rooster') or
+          answer.ToLower.Contains('poultry'),
+          'Expected the description of a chicken photo to mention chickens/birds, got: ' + answer);
     finally
       Messages.Free;
     end;
   finally
     LLM.Free;
+  end;
+end;
+
+procedure TBaseLLMTests.Chat_Streaming_Test;
+var
+  LLM: TBaseLLM;
+  Settings: TChatSettings;
+  Messages: TObjectList<TChatMessage>;
+  Msg: TChatMessage;
+  Resp: TChatResponse;
+  Accum: string;
+  DoneCount: Integer;
+begin
+  RequireLiveTests;
+
+  LLM := CreateLLM;
+  try
+    Settings := Default(TChatSettings);
+    Settings.model := DefaultModel;
+
+    Messages := TObjectList<TChatMessage>.Create(True);
+    try
+      Msg := LLM.CreateChatMessage;
+      Msg.Role := 'user';
+      Msg.Content := 'Reply with the word streaming exactly once.';
+      Messages.Add(Msg);
+
+      Accum := '';
+      DoneCount := 0;
+      Resp := LLM.ChatCompletionStream(Settings, Messages,
+        procedure(const AChunk: string; ADone: Boolean)
+        begin
+          Accum := Accum + AChunk;
+          if ADone then
+            Inc(DoneCount);
+        end);
+
+      Assert.IsNotEmpty(Resp.Content);
+      Assert.AreEqual(Resp.Content, Accum, 'Accumulated chunks should equal the final content');
+      Assert.AreEqual(1, DoneCount, 'The done callback should fire exactly once');
+      Assert.IsTrue(Accum.ToLower.Contains('streaming'),
+        'Expected the reply to contain "streaming", got: ' + Accum);
+    finally
+      Messages.Free;
+    end;
+  finally
+    FreeAndNil(LLM);
   end;
 end;
 

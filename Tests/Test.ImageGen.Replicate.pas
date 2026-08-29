@@ -33,8 +33,7 @@ end;
 
 function TReplicateImageGenTests.CreateImageGen: TBaseImageGeneration;
 begin
-  FKeys := TApiKeyStore.GetInstance;
-  Result := TImageGenerationReplicate.Create(FKeys.LoadApiKey('Replicate_APIKey'));
+  Result := TImageGenerationReplicate.Create(RequireApiKey('Replicate_APIKey'));
 end;
 
 initialization

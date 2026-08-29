@@ -1,0 +1,43 @@
+name: Tests
+
+# Delphi is not available on GitHub-hosted runners, so this workflow needs a
+# self-hosted Windows runner that has:
+#   - RAD Studio installed (rsvars.bat findable under Program Files (x86)\Embarcadero)
+#   - the DPM package cache populated (geoffsmith82.PasDantic, VSoft.DUnitX)
+# Register a runner with the labels [self-hosted, windows, delphi] to activate it.
+#
+# Only the offline tests run here: RUN_LIVE_API_TESTS is not set, so every
+# live-API test self-ignores via RequireLiveTests/RequireApiKey.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  offline-tests:
+    runs-on: [self-hosted, windows, delphi]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build TestAI
+        shell: cmd
+        run: |
+          for /d %%D in ("%ProgramFiles(x86)%\Embarcadero\Studio\*") do set "BDSDIR=%%D"
+          call "%BDSDIR%\bin\rsvars.bat"
+          msbuild Tests\TestAI.dproj /t:Build /p:Config=Release /p:Platform=Win64 /v:minimal
+
+      - name: Run offline tests
+        shell: cmd
+        run: |
+          cd Tests\Win64\Release
+          TestAI.exe --format:console --exitbehavior:Continue
+
+      - name: Publish test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nunit-results
+          path: Tests/Win64/Release/dunitx-results.xml
+          if-no-files-found: ignore
