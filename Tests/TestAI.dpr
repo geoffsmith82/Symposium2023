@@ -59,6 +59,11 @@ uses
   Test.LLM.Mistral in 'Test.LLM.Mistral.pas',
   Test.LLM.Ollama in 'Test.LLM.Ollama.pas',
   Test.Offline in 'Test.Offline.pas',
+  MCP.Attributes in '..\Libs\MCP\MCP.Attributes.pas',
+  MCP.ServiceInterface in '..\Libs\MCP\MCP.ServiceInterface.pas',
+  MCP.MethodProcessor in '..\Libs\MCP\MCP.MethodProcessor.pas',
+  MCP.BaseService in '..\Libs\MCP\MCP.BaseService.pas',
+  Test.MCP in 'Test.MCP.pas',
   Test.StructuredOutput in 'Test.StructuredOutput.pas',
   uSchemaModels in '..\StructuredOutputDemo\uSchemaModels.pas';
 
