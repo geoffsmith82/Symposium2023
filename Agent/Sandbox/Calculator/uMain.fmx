@@ -1,0 +1,214 @@
+﻿object frmCalculator: TfrmCalculator
+  Left = 0
+  Top = 0
+  Caption = 'Calculator'
+  ClientHeight = 430
+  ClientWidth = 320
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  object edtDisplay: TEdit
+    Position.X = 8.000000000000000000
+    Position.Y = 8.000000000000000000
+    Size.Width = 304.000000000000000000
+    Size.Height = 52.000000000000000000
+    ReadOnly = True
+    TabOrder = 0
+    Text = '0'
+    TextSettings.HorzAlign = Trailing
+    TextSettings.Font.Size = 24.000000000000000000
+  end
+  object btnCE: TButton
+    Position.X = 8
+    Position.Y = 72
+    Size.Width = 70
+    Size.Height = 48
+    Text = 'CE'
+    OnClick = ClearEntryClick
+  end
+  object btnC: TButton
+    Position.X = 84
+    Position.Y = 72
+    Size.Width = 70
+    Size.Height = 48
+    Text = 'C'
+    OnClick = ClearClick
+  end
+  object btnBack: TButton
+    Position.X = 160
+    Position.Y = 72
+    Size.Width = 70
+    Size.Height = 48
+    Text = '⌫'
+    OnClick = BackspaceClick
+  end
+  object btnDiv: TButton
+    Position.X = 236
+    Position.Y = 72
+    Size.Width = 76
+    Size.Height = 48
+    Text = '÷'
+    OnClick = OperatorClick
+  end
+  object btnPercent: TButton
+    Position.X = 8
+    Position.Y = 126
+    Size.Width = 70
+    Size.Height = 48
+    Text = '%'
+    OnClick = UnaryClick
+  end
+  object btnSqrt: TButton
+    Position.X = 84
+    Position.Y = 126
+    Size.Width = 70
+    Size.Height = 48
+    Text = '√'
+    OnClick = UnaryClick
+  end
+  object btnSquare: TButton
+    Position.X = 160
+    Position.Y = 126
+    Size.Width = 70
+    Size.Height = 48
+    Text = 'x²'
+    OnClick = UnaryClick
+  end
+  object btnReciprocal: TButton
+    Position.X = 236
+    Position.Y = 126
+    Size.Width = 76
+    Size.Height = 48
+    Text = '1/x'
+    OnClick = UnaryClick
+  end
+  object btn7: TButton
+    Position.X = 8
+    Position.Y = 180
+    Size.Width = 70
+    Size.Height = 48
+    Text = '7'
+    OnClick = DigitClick
+  end
+  object btn8: TButton
+    Position.X = 84
+    Position.Y = 180
+    Size.Width = 70
+    Size.Height = 48
+    Text = '8'
+    OnClick = DigitClick
+  end
+  object btn9: TButton
+    Position.X = 160
+    Position.Y = 180
+    Size.Width = 70
+    Size.Height = 48
+    Text = '9'
+    OnClick = DigitClick
+  end
+  object btnMul: TButton
+    Position.X = 236
+    Position.Y = 180
+    Size.Width = 76
+    Size.Height = 48
+    Text = '×'
+    OnClick = OperatorClick
+  end
+  object btn4: TButton
+    Position.X = 8
+    Position.Y = 234
+    Size.Width = 70
+    Size.Height = 48
+    Text = '4'
+    OnClick = DigitClick
+  end
+  object btn5: TButton
+    Position.X = 84
+    Position.Y = 234
+    Size.Width = 70
+    Size.Height = 48
+    Text = '5'
+    OnClick = DigitClick
+  end
+  object btn6: TButton
+    Position.X = 160
+    Position.Y = 234
+    Size.Width = 70
+    Size.Height = 48
+    Text = '6'
+    OnClick = DigitClick
+  end
+  object btnSub: TButton
+    Position.X = 236
+    Position.Y = 234
+    Size.Width = 76
+    Size.Height = 48
+    Text = '-'
+    OnClick = OperatorClick
+  end
+  object btn1: TButton
+    Position.X = 8
+    Position.Y = 288
+    Size.Width = 70
+    Size.Height = 48
+    Text = '1'
+    OnClick = DigitClick
+  end
+  object btn2: TButton
+    Position.X = 84
+    Position.Y = 288
+    Size.Width = 70
+    Size.Height = 48
+    Text = '2'
+    OnClick = DigitClick
+  end
+  object btn3: TButton
+    Position.X = 160
+    Position.Y = 288
+    Size.Width = 70
+    Size.Height = 48
+    Text = '3'
+    OnClick = DigitClick
+  end
+  object btnAdd: TButton
+    Position.X = 236
+    Position.Y = 288
+    Size.Width = 76
+    Size.Height = 48
+    Text = '+'
+    OnClick = OperatorClick
+  end
+  object btnSign: TButton
+    Position.X = 8
+    Position.Y = 342
+    Size.Width = 70
+    Size.Height = 48
+    Text = '±'
+    OnClick = SignClick
+  end
+  object btn0: TButton
+    Position.X = 84
+    Position.Y = 342
+    Size.Width = 70
+    Size.Height = 48
+    Text = '0'
+    OnClick = DigitClick
+  end
+  object btnDot: TButton
+    Position.X = 160
+    Position.Y = 342
+    Size.Width = 70
+    Size.Height = 48
+    Text = '.'
+    OnClick = DecimalClick
+  end
+  object btnEquals: TButton
+    Position.X = 236
+    Position.Y = 342
+    Size.Width = 76
+    Size.Height = 48
+    Text = '='
+    OnClick = EqualsClick
+  end
+end

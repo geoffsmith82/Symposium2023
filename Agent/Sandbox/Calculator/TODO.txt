@@ -1,0 +1,3 @@
+- Fix the sign bug in TCalculator.Subtract
+- Add division-by-zero guard to TCalculator.Divide
+- Add a NOTES.md describing how to build the project

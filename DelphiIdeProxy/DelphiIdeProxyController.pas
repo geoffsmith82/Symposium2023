@@ -52,7 +52,10 @@ var
   i: Integer;
   SystemMsg: string;
 begin
+  ResponseBody := nil;
   RequestBody := TJSONObject.ParseJSONValue(Context.Request.Body) as TJSONObject;
+  if not Assigned(RequestBody) then
+    raise EMVCException.Create(HTTP_STATUS.BadRequest, 'Request body must be a JSON object');
 
   try
     // Retrieve or create the original messages array
@@ -66,7 +69,11 @@ begin
     // Add the system message first
     MessageObj := TJSONObject.Create;
     MessageObj.AddPair('role', 'system');
-    SystemMsg := TFile.ReadAllText(TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'Data\SystemMsg.txt'));
+    SystemMsg := TPath.Combine(TPath.GetDirectoryName(ParamStr(0)), 'Data\SystemMsg.txt');
+    if TFile.Exists(SystemMsg) then
+      SystemMsg := TFile.ReadAllText(SystemMsg)
+    else
+      SystemMsg := '';
     MessageObj.AddPair('content', 'You are a helpful assistant inside the Delphi IDE. ' + SystemMsg);
     NewMessages.AddElement(MessageObj);
 
@@ -92,22 +99,15 @@ end;
 
 procedure TDelphiIdeProxyController.GetModels;
 var
-  RequestBody: TJSONObject;
   ResponseBody: TJSONObject;
 begin
-  // Parse the incoming JSON body from the request
-  RequestBody := TJSONObject.ParseJSONValue(Context.Request.Body) as TJSONObject;
+  // A GET request carries no body
+  ResponseBody := ProxyRequestToOpenAI('https://api.openai.com/v1/models', rmGET, nil);
   try
-    // Proxy the request to Replicate.com
-    ResponseBody := ProxyRequestToOpenAI('https://api.openai.com/v1/models', rmGET, RequestBody);
-    try
-      // Send the JSON response back to the client
-      Render(ResponseBody, False);
-    finally
-      FreeAndNil(ResponseBody);
-    end;
+    // Send the JSON response back to the client
+    Render(ResponseBody, False);
   finally
-    FreeAndNil(RequestBody);
+    FreeAndNil(ResponseBody);
   end;
 end;
 
@@ -117,9 +117,16 @@ begin
 end;
 
 procedure TDelphiIdeProxyController.OnBeforeAction(AContext: TWebContext; const AActionName: string; var AHandled: Boolean);
+var
+  LParts: TArray<string>;
 begin
   inherited;
-  FAPiKeyId := Context.Request.Headers['Authorization'].Split([' '])[1];
+  FAPiKeyId := '';
+  LParts := Context.Request.Headers['Authorization'].Split([' ']);
+  if Length(LParts) >= 2 then
+    FAPiKeyId := LParts[1]
+  else if Length(LParts) = 1 then
+    FAPiKeyId := LParts[0];
 end;
 
 function TDelphiIdeProxyController.ProxyRequestToOpenAI(const Endpoint: string; const Method: TRESTRequestMethod; const Body: TJSONObject): TJSONObject;
@@ -128,7 +135,7 @@ var
   RESTRequest: TRESTRequest;
   RESTResponse: TRESTResponse;
 begin
-  if not Assigned(Body) then
+  if (Method = rmPOST) and not Assigned(Body) then
     raise Exception.Create('OpenAI API request failed because the request contains no body');
 
   RESTClient := TRESTClient.Create(Endpoint);
@@ -145,8 +152,9 @@ begin
     RESTRequest.Response := RESTResponse;
     RESTRequest.Method := Method;
 
-    // Set the request body
-    RESTRequest.AddBody(Body);
+    // Set the request body (GET requests have none)
+    if Assigned(Body) then
+      RESTRequest.AddBody(Body);
 
     // Execute the request
     RESTRequest.Execute;

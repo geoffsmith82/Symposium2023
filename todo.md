@@ -62,8 +62,8 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 - [x] **Legacy `Completion()` replaced** (2026-08-29) — `TOpenAICompatibleLLM.Completion` is now a wrapper over `ChatCompletion`; the dead `/v1/completions` calls are gone from the six OpenAI-family providers. `DelphiChatGPT`/`DescribePicture` ini defaults moved off `text-davinci-003` to `DEFAULT_MODEL_OPENAI` (their model *menus* still list davinci-era entries — cosmetic). Anthropic/Mistral wrap chat already; Gemini/Azure/PaLM/Replicate `Completion` still raise
 - [x] **ProcessInvoice migrated to the Responses API** (2026-08-29) — PDF uploaded via new `TOpenAIResponses.UploadFile` (Files API) and attached as an `input_file` content part (new in the Responses types); JSON reply guaranteed via `rtfJSONObject`. `uLLM.OpenAI.Assistants.pas` deleted (nothing else used it)
 - [ ] **Anthropic API version** — `uLLM.Anthropic.pas:137` pinned to `2023-06-01` (original GA version; gates newer response fields). Note current Anthropic models also removed assistant-prefill and use adaptive thinking
-- [ ] **Azure** — three different `api-version` values in one unit (`uLLM.Azure.pas:76,113,323`); Azure embeddings on `2023-03-15-preview` with hardcoded `text-embedding-ada-002` deployment
-- [ ] **MCP protocol version** pinned to `2024-11-05` (`MCP.BaseService.pas:85`); spec is at `2025-06-18`
+- [x] **Azure api-version unified** (2026-08-29) — single `AZURE_OPENAI_API_VERSION = '2024-10-21'` const used by chat, models and streaming. Azure embeddings still on `2023-03-15-preview` with hardcoded `text-embedding-ada-002` deployment (open)
+- [x] **MCP protocol version negotiation** (2026-08-29) — server echoes the client's requested revision when known (`2024-11-05`/`2025-03-26`/`2025-06-18`), otherwise offers `2025-06-18`
 - [ ] `DelphiChatGPT` still defaults to `text-davinci-003` with a curie/babbage/ada menu
 
 ## High Priority: Ollama / local models (done 2026-08-29)
@@ -88,7 +88,8 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 - [x] Mistral test pins updated off legacy `mistral-medium` → `mistral-small-latest` / `pixtral-12b-latest`
 - [ ] Register a self-hosted runner (or a build box) so the workflow actually executes
 - [ ] Commit `Tests/Test.LLM.OpenAI.Responses.pas` — the best test unit in the repo is untracked
-- [ ] Unit-test the pure-logic units offline: `TFunctionRegistry` (uLLM.Functions), `PasDantic.Validator`, `MCP.MethodProcessor`, `EnforceStrictSchema`
+- [x] **Offline unit tests added** (2026-08-29, `Tests/Test.Offline.pas`, 14 tests): `TSSEParserStream` (frame splitting, UTF-8 across chunk boundaries, CRLF, comments, event names, multi-line data, flush), `TFunctionRegistry` (JSON shape, invocation with string-encoded arguments, unregistered-function raises via the suite's first `Assert.WillRaise`), and `BuildSchemaJSON` (Boolean/Int64 types present, strict-mode `additionalProperties`/`required`)
+- [ ] Still untested offline: `PasDantic.Validator` direct, `MCP.MethodProcessor`
 - [ ] Add a mock/replay transport via the existing `OnRESTClientCreated` hook (`uLLM.pas`) so function-calling/parsing tests can run offline
 - [ ] Add tests for untested providers (X.AI, OpenRouter, HuggingFace, Replicate) and untested subsystems (STT ×11, TTS ×12, Embeddings ×4, MCP ×6, ApiKeyStore)
 - [ ] Error-path tests: nothing asserts `ELLMException.StatusCode`; no `Assert.WillRaise` in Tests/
@@ -102,7 +103,7 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 - [x] `Chat_Streaming_Test` added to the shared base tests (all 8 LLM fixtures); **live-verified against OpenAI and Anthropic** — accumulated chunks equal final content, done fires once
 - [x] StreamingTest demo rewritten on the new API (leaky `TOpenAIStreamer` thread retired from the project; `uLLM.Streaming.OpenAI.pas` left on disk but no longer compiled)
 - [ ] Stream tool-call deltas (currently function-registered calls fall back to non-streaming)
-- [ ] Gemini and Mistral streaming (different wire formats; Gemini uses `streamGenerateContent`)
+- [x] **Gemini and Mistral streaming** (2026-08-29) — Gemini streams via `streamGenerateContent?alt=sse`; Mistral gained streaming by becoming a `TOpenAICompatibleLLM` subclass. Both **live-verified** (Azure also inherits streaming from its conversion)
 - [ ] `DelphiIdeProxy` cannot pass `stream:true` through (buffers whole response)
 
 ### Structured outputs (partially landed)
@@ -120,7 +121,7 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 
 ### Function calling
 
-- [ ] **Normalize the four dialects in the base registry** — a virtual "extract args / wrap result" hook pair replaces `TClaudeFunctionRegistry`'s ~60 verbatim-copied lines, `TMistralFunctionRegistry`'s re-wrapping, and `TGeminiFunctionRegistry`'s duplicate `GenerateParameterJSON`
+- [ ] **Normalize the remaining dialects in the base registry** — down to two: `TClaudeFunctionRegistry` (~60 verbatim-copied lines, reads `input`) and `TGeminiFunctionRegistry` (duplicate `GenerateParameterJSON`). `TMistralFunctionRegistry` and `TDeepSeekFunctionRegistry` are gone (redundant with the base)
 - [ ] `TFunctionRegistry`: every parameter forced into `required` (`uLLM.Functions.pas:148`); unknown types silently degrade to `string` (:177); unsafe integer→`TObject` cast (:243); no array/object/enum params
 
 ### Resilience
@@ -142,7 +143,7 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 ### Architecture refactors
 
 - [x] **`TOpenAICompatibleLLM` extracted** (2026-08-29) — new `Libs/LLM/uLLM.OpenAICompatible.pas` holds the REST plumbing, request body, tool loop, response parsing, error handling and model listing once, with virtual knobs (`BaseURL`, `DefaultModel`, `ErrorClass`, resources, `MaxTokensParamName`, `SupportsStoreParam`, `UseStrictFunctionSchema`). OpenAI/Groq/X.AI/OpenRouter/DeepSeek/HuggingFace are now ~50-line subclasses: 2,416 lines → 701 (**−1,715 lines**). The redundant `TDeepSeekFunctionRegistry` is gone (base registry already parses string-encoded `arguments`), and the function registry's `OnLog` is now wired to the LLM's `Log`. Added to all 12 consuming `.dpr` files; 11 build clean + 55/55 tests green (VoiceRecognition fails on a pre-existing ICS/AssemblyAI-v3 work-in-progress unrelated to this)
-- [ ] **Azure** deliberately left outside the new base (deployment-URL scheme, `api-key` header, `api-version` query, own model DTOs) — could derive with more virtuals later
+- [x] **Azure and Mistral folded into `TOpenAICompatibleLLM`** (2026-08-29) — Mistral is a thin subclass (its wire format matches the base, including string-encoded tool arguments; custom registry/message classes deleted; **function calling live-verified**); Azure overrides the REST setup (deployment URL, `api-key` header, api-version query) plus a new `ConfigureStreamRequest` hook, keeping its model DTOs. Both gain SSE streaming — Mistral's **live-verified**
 - [ ] **Provider factory** (name→class registry) — every demo re-implements `case ProviderIndex of` construction
 - [ ] Unify the three unrelated log callback types (`TOnLog`, `TFunctionLogProc`, `TAgentLogProc`) — partially improved: function-registry logs now flow into `TBaseLLM.OnLog` for OpenAI-family providers
 
@@ -160,9 +161,9 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 
 ### Half-finished newer projects
 
-- [ ] **Agent/** — 12 tools implemented, only 6 registered (`Agent.dpr:114-119`); `grep_files`/`glob_files`/`web_fetch`/`manage_tasks`/`spawn_agent`/`schedule_task` dead; system prompt says "six tools"
-- [ ] **DelphiIdeProxy** — `/v1/models` can never succeed (parses GET body then raises, `DelphiIdeProxyController.pas:99-132`); uninitialised `ResponseBody` FreeAndNil'd; no streaming pass-through
-- [ ] **DescribePicture** — model menu items have no `OnClick` (menu inert); hardcoded `gpt-4.1`; OpenAI-only despite working Anthropic/Gemini vision paths
+- [x] **Agent/** (2026-08-29) — `grep_files`/`glob_files`/`web_fetch`/`manage_tasks` now registered (10 working tools); system prompt updated. `spawn_agent`/`schedule_task` stay unregistered until their `OnSpawnAgent`/`OnScheduleTask` backends are wired (open)
+- [x] **DelphiIdeProxy** (2026-08-29) — `/v1/models` works (GET carries no body), `ResponseBody` nil-initialised, missing Authorization header no longer range-errors, missing `SystemMsg.txt` no longer 500s. Streaming pass-through still open
+- [x] **DescribePicture model menu wired** (2026-08-29) — items get `OnClick`, selection is check-marked and persisted to the ini, and the describe action uses the selected model. Still OpenAI-only (open)
 - [ ] **DelphiAITool** — abandoned scratch (leftover `ShowMessage('Intercepted')`, dummy `asdf.pas` message, frees a form it doesn't own); finish or delete
 - [ ] **ModelLister** — duplicates LLMLister for one provider; fold into LLMLister or delete
 

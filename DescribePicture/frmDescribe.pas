@@ -56,6 +56,8 @@ type
     FApiKeyStore : TApiKeyStore;
     FSettings : TInifile;
     FOpenAI : TOpenAI;
+    FCurrentModel : string;
+    procedure ModelMenuItemClick(Sender: TObject);
   public
     { Public declarations }
   end;
@@ -94,7 +96,7 @@ begin
     msgs.Add(sysmsg);
     msgs.Add(visionMsg);
 
-    config.model := 'gpt-4.1';
+    config.model := FCurrentModel;
     config.max_tokens := 4096;
     config.json_mode := False;
     config.store := True;
@@ -119,7 +121,6 @@ end;
 procedure TfrmDescribePicture.FormCreate(Sender: TObject);
 var
   i: Integer;
-  currentModel : string;
   modelList : TObjectList<TBaseModelInfo>;
 begin
   FApiKeyStore := TApiKeyStore.GetInstance;
@@ -131,21 +132,23 @@ begin
   begin
     var MenuModelItem := TMenuItem.Create(miModelMenu);
     MenuModelItem.Text := modelList[i].modelName;
+    MenuModelItem.OnClick := ModelMenuItemClick;
     miModelMenu.AddObject(MenuModelItem);
   end;
 
-
-
-  currentModel := FSettings.ReadString('ChatGPT', 'Model', DEFAULT_MODEL_OPENAI).Replace('&', '');
+  FCurrentModel := FSettings.ReadString('ChatGPT', 'Model', DEFAULT_MODEL_OPENAI).Replace('&', '');
   for i := 0 to miModelMenu.ItemsCount - 1 do
-  begin
-    if miModelMenu.Items[i].Text = currentModel then
-    begin
-      if Assigned(miModelMenu.Items[i].OnClick) then
-        miModelMenu.Items[i].OnClick(nil);
-      break;
-    end;
-  end;
+    miModelMenu.Items[i].IsChecked := miModelMenu.Items[i].Text = FCurrentModel;
+end;
+
+procedure TfrmDescribePicture.ModelMenuItemClick(Sender: TObject);
+var
+  i: Integer;
+begin
+  FCurrentModel := (Sender as TMenuItem).Text.Replace('&', '');
+  FSettings.WriteString('ChatGPT', 'Model', FCurrentModel);
+  for i := 0 to miModelMenu.ItemsCount - 1 do
+    miModelMenu.Items[i].IsChecked := miModelMenu.Items[i] = Sender;
 end;
 
 procedure TfrmDescribePicture.FormDestroy(Sender: TObject);
