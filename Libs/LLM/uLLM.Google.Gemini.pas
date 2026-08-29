@@ -547,8 +547,8 @@ begin
     LGenerationConfig.AddPair('temperature', TJSONNumber.Create(AChatConfig.temperature));
   if AChatConfig.top_p > 0 then
     LGenerationConfig.AddPair('topP', TJSONNumber.Create(AChatConfig.top_p));
-  if AChatConfig.top_k > 0 then // Gemini specific
-     LGenerationConfig.AddPair('topK', TJSONNumber.Create(AChatConfig.top_k));
+  if AChatConfig.top_k > 0 then // Gemini specific; the API expects an integer
+     LGenerationConfig.AddPair('topK', TJSONNumber.Create(Round(AChatConfig.top_k)));
   if AChatConfig.max_tokens > 0 then
     LGenerationConfig.AddPair('maxOutputTokens', TJSONNumber.Create(AChatConfig.max_tokens));
 

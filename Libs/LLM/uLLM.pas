@@ -616,8 +616,19 @@ end;
 
 class operator TChatSettings.Initialize(out Dest: TChatSettings);
 begin
-  Dest.n := 1;
+  // A record with a custom Initialize operator gets NO automatic zero-fill
+  // for unmanaged fields - every numeric/boolean field must be set here or
+  // callers see stack garbage (which providers then send to the API).
+  Dest.temperature := 0;
+  Dest.top_p := 0;
+  Dest.top_k := 0;
+  Dest.seed := 0;
   Dest.json_mode := False;
+  Dest.n := 1;
+  Dest.max_tokens := 0;
+  Dest.presence_penalty := 0;
+  Dest.frequency_penalty := 0;
+  Dest.store := False;
   Dest.ResponseSchema := nil;
   Dest.ResponseSchemaName := '';
 end;

@@ -117,6 +117,8 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 
 ### `TChatSettings` / `TChatResponse` contract
 
+- [x] **`TChatSettings.Initialize` zero-fills every field** (2026-08-29) — a record with a custom `Initialize` operator gets no automatic zero-fill, so bare locals carried stack garbage in `temperature`/`top_p`/`top_k`/etc., which Gemini's `> 0` guards then sent to the API (live 400 on `topK` with a denormal double, seen in StructuredOutputDemo). Fixed, `topK` now sent as an integer, and a regression test pins the contract
+
 - [ ] `temperature`/`top_p` ignored by 8 of 11 providers; `presence_penalty`/`frequency_penalty`/`stop`/`n` read by zero — wire through or remove
 - [ ] `TChatResponse.Tool_Calls` declared (`uLLM.pas:113`) but never populated by any provider
 - [ ] Gemini never fills top-level token counts (only the `Usage` sub-record)

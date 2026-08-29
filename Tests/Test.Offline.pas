@@ -74,6 +74,15 @@ type
     [Test] procedure Strict_Mode_Enforces_AdditionalProperties_And_Required;
   end;
 
+  [TestFixture]
+  TChatSettingsTests = class
+  public
+    // Regression: a bare local TChatSettings runs the custom Initialize
+    // operator, which gets NO automatic zero-fill - uninitialised doubles
+    // were sent to providers as stack garbage (Gemini 400'd on topK).
+    [Test] procedure Initialize_Zeroes_All_Numeric_Fields;
+  end;
+
   // Round-trips through the platform-encrypted store (DPAPI on Windows)
   // using throwaway names, cleaned up afterwards.
   [TestFixture]
@@ -331,6 +340,26 @@ begin
   end;
 end;
 
+{ TChatSettingsTests }
+
+procedure TChatSettingsTests.Initialize_Zeroes_All_Numeric_Fields;
+var
+  LSettings: TChatSettings;
+begin
+  Assert.AreEqual(0.0, LSettings.temperature, 0.0, 'temperature');
+  Assert.AreEqual(0.0, LSettings.top_p, 0.0, 'top_p');
+  Assert.AreEqual(0.0, LSettings.top_k, 0.0, 'top_k');
+  Assert.AreEqual(0.0, LSettings.presence_penalty, 0.0, 'presence_penalty');
+  Assert.AreEqual(0.0, LSettings.frequency_penalty, 0.0, 'frequency_penalty');
+  Assert.AreEqual(0, LSettings.seed, 'seed');
+  Assert.AreEqual(0, LSettings.max_tokens, 'max_tokens');
+  Assert.AreEqual(1, LSettings.n, 'n defaults to 1');
+  Assert.IsFalse(LSettings.json_mode, 'json_mode');
+  Assert.IsFalse(LSettings.store, 'store');
+  Assert.AreEqual('', LSettings.model, 'model');
+  Assert.IsNull(TObject(LSettings.ResponseSchema), 'ResponseSchema');
+end;
+
 { TApiKeyStoreTests }
 
 procedure TApiKeyStoreTests.ApiKey_RoundTrip;
@@ -366,6 +395,7 @@ initialization
   TDUnitX.RegisterTestFixture(TSSEParserTests);
   TDUnitX.RegisterTestFixture(TFunctionRegistryTests);
   TDUnitX.RegisterTestFixture(TSchemaJSONTests);
+  TDUnitX.RegisterTestFixture(TChatSettingsTests);
   TDUnitX.RegisterTestFixture(TApiKeyStoreTests);
 
 end.
