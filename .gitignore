@@ -68,15 +68,42 @@ __recovery/
 # Boss dependency manager vendor folder https://github.com/HashLoad/boss
 modules/
 New folder
-TranscribeAudio/Win64
-Translate/Win32
 Translate/ComponentDinosOffice-OpenOffice-versionOficial
-VoiceRecognition/Win32
 Libs/TextToSpeech/Unused
 Libs/ICS-beta
 TranscribeAudio/models
 FaceDetection/Win32/Debug/FaceDetection.ini
 ChatGPTAction/Projects
-ProcessInvoice/Win32
-ImageGenerationFMX/OSXARM64
-LLMLister/OSXARM64
+
+# Platform build-output directories (any project)
+Win32/
+Win64/
+OSX64/
+OSXARM64/
+Android/
+Android64/
+iOSDevice64/
+Linux64/
+Bin/
+
+# API keys must never be committed
+*apikey.inc
+
+# Test runner output
+dunitx-results.xml
+
+# Editor/IDE local artifacts
+*.delphilsp.json
+*.otares
+*.dprojx
+*.eof
+*.tmp
+
+# Local backup copies and archives
+MCP.old/
+MCP - Copy/
+MCP.zip
+
+# Local data stores created at runtime
+Data/embeddings.sqlite
+Data/invoice.ini
