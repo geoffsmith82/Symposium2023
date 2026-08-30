@@ -1,0 +1,617 @@
+unit Test.Intelligence;
+
+// Offline tests for the Intelligence component layer using the mock
+// providers. Async tests pump the main-thread queue with CheckSynchronize.
+// Events are classic 'of object' events, so the fixtures provide method
+// handlers that record into fields.
+
+interface
+
+uses
+  DUnitX.TestFramework,
+  System.SysUtils,
+  System.StrUtils,
+  System.Classes,
+  System.JSON,
+  System.Generics.Collections,
+  Intelligence.Types,
+  Intelligence.Providers,
+  Intelligence.Connection,
+  Intelligence.Chat,
+  Intelligence.Embeddings,
+  Test.Intelligence.Mock,
+  uSchemaModels,
+  uEmbeddings,
+  uLLM;
+
+type
+  [TestFixture]
+  TIntelligenceRegistryTests = class
+  public
+    [Test] procedure Builtin_Providers_Registered;
+    [Test] procedure Lookup_Is_Case_Insensitive;
+    [Test] procedure Duplicate_Registration_Raises;
+    [Test] procedure Embedding_Provider_Subset;
+  end;
+
+  [TestFixture]
+  TIntelligenceConnectionTests = class
+  private
+    FConnection: TIntelligenceConnection;
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure Empty_Provider_Raises_With_Names;
+    [Test] procedure Unknown_Provider_Raises_With_Names;
+    [Test] procedure Missing_Key_Names_The_Key;
+    [Test] procedure ApiKeyName_Override_Is_Used;
+    [Test] procedure Missing_Required_Param_Raises;
+    [Test] procedure Open_Creates_LLM_Once;
+    [Test] procedure Provider_Change_Closes;
+    [Test] procedure Default_Model_From_Registry;
+    [Test] procedure Embeddings_Unsupported_Provider_Raises;
+  end;
+
+  [TestFixture]
+  TIntelligenceChatTests = class
+  private
+    FConnection: TIntelligenceConnection;
+    FChat: TIntelligenceChat;
+    // recorded by the event handlers
+    FResponses: Integer;
+    FResponseContent: string;
+    FResponseThreadID: TThreadID;
+    FBusyChanges: Integer;
+    FChunks: TArray<string>;
+    FDoneChunks: Integer;
+    FErrors: TArray<string>;
+    FStructuredClass: string;
+    FStructuredName: string;
+    FStructuredSteps: Integer;
+    procedure HandleResponse(Sender: TObject; const AResponse: TChatResponse);
+    procedure HandleBusyChanged(Sender: TObject);
+    procedure HandleChunk(Sender: TObject; const AChunk: string; ADone: Boolean);
+    procedure HandleError(Sender: TObject; AException: Exception);
+    procedure HandleStructured(Sender: TObject; const AResponse: TChatResponse; AParsed: TObject);
+    procedure Pump;
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure Ask_Returns_Content_And_Builds_History;
+    [Test] procedure SystemPrompt_Is_First_Message;
+    [Test] procedure Settings_Reach_The_Provider;
+    [Test] procedure Model_Falls_Back_To_Provider_Default;
+    [Test] procedure Async_Send_Fires_Events_On_Main_Thread;
+    [Test] procedure Streaming_Chunks_Concatenate_To_Content;
+    [Test] procedure Error_Fires_OnError_And_Clears_Busy;
+    [Test] procedure Function_Registrations_Replay_Across_Providers;
+    [Test] procedure Structured_Response_Parses_Into_Schema_Class;
+    [Test] procedure Structured_Invalid_JSON_Fires_OnError;
+    [Test] procedure KeepHistory_False_Sends_Only_Current_Turn;
+    [Test] procedure Multi_Turn_History_Grows;
+    [Test] procedure Busy_Send_Raises;
+    [Test] procedure Close_While_Busy_Raises;
+    [Test] procedure Destroy_While_Busy_Is_Safe;
+  end;
+
+  [TestFixture]
+  TIntelligenceEmbeddingsTests = class
+  private
+    FConnection: TIntelligenceConnection;
+    FEmbeddings: TIntelligenceEmbeddings;
+    FReceived: TEmbeddings;
+    FReceivedTexts: TArray<string>;
+    FEventCount: Integer;
+    procedure HandleEmbeddings(Sender: TObject; const ATexts: TArray<string>; const AEmbeddings: TEmbeddings);
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure EmbedSync_Returns_Vectors;
+    [Test] procedure Async_Embed_Fires_OnEmbeddings;
+    [Test] procedure Model_Property_Reaches_Service;
+  end;
+
+implementation
+
+{ TIntelligenceRegistryTests }
+
+procedure TIntelligenceRegistryTests.Builtin_Providers_Registered;
+var
+  LNames: TArray<string>;
+  LName: string;
+  LFound: Integer;
+begin
+  LNames := TIntelligenceProviders.ProviderNames;
+  LFound := 0;
+  for LName in LNames do
+    if MatchText(LName, ['OpenAI', 'Anthropic', 'Gemini', 'Azure', 'Groq', 'XAI',
+      'OpenRouter', 'DeepSeek', 'HuggingFace', 'Mistral', 'Ollama']) then
+      Inc(LFound);
+  Assert.AreEqual(11, LFound, 'All built-in providers should be registered');
+end;
+
+procedure TIntelligenceRegistryTests.Lookup_Is_Case_Insensitive;
+var
+  LInfo: TIntelligenceProviderInfo;
+begin
+  Assert.IsTrue(TIntelligenceProviders.TryGetProvider('openai', LInfo));
+  Assert.AreEqual('OpenAI', LInfo.Name, 'Display casing should be preserved');
+end;
+
+procedure TIntelligenceRegistryTests.Duplicate_Registration_Raises;
+var
+  LInfo: TIntelligenceProviderInfo;
+begin
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'MOCK'; // case-insensitive clash with 'Mock'
+  Assert.WillRaise(
+    procedure
+    begin
+      TIntelligenceProviders.RegisterProvider(LInfo);
+    end,
+    EIntelligenceError);
+end;
+
+procedure TIntelligenceRegistryTests.Embedding_Provider_Subset;
+var
+  LNames: TArray<string>;
+begin
+  LNames := TIntelligenceProviders.EmbeddingProviderNames;
+  Assert.IsTrue(MatchText('OpenAI', LNames), 'OpenAI supports embeddings');
+  Assert.IsTrue(MatchText('Ollama', LNames), 'Ollama supports embeddings');
+  Assert.IsFalse(MatchText('Anthropic', LNames), 'Anthropic has no embedding service');
+end;
+
+{ TIntelligenceConnectionTests }
+
+procedure TIntelligenceConnectionTests.Setup;
+begin
+  FConnection := TIntelligenceConnection.Create(nil);
+end;
+
+procedure TIntelligenceConnectionTests.TearDown;
+begin
+  FreeAndNil(FConnection);
+end;
+
+procedure TIntelligenceConnectionTests.Empty_Provider_Raises_With_Names;
+begin
+  try
+    FConnection.Open;
+    Assert.Fail('Open with no provider should raise');
+  except
+    on E: EIntelligenceError do
+      Assert.IsTrue(E.Message.Contains('OpenAI'), 'Error should list available providers: ' + E.Message);
+  end;
+end;
+
+procedure TIntelligenceConnectionTests.Unknown_Provider_Raises_With_Names;
+begin
+  FConnection.Provider := 'NoSuchProvider';
+  try
+    FConnection.Open;
+    Assert.Fail('Open with unknown provider should raise');
+  except
+    on E: EIntelligenceError do
+    begin
+      Assert.IsTrue(E.Message.Contains('NoSuchProvider'));
+      Assert.IsTrue(E.Message.Contains('Ollama'), 'Error should list available providers');
+    end;
+  end;
+end;
+
+procedure TIntelligenceConnectionTests.Missing_Key_Names_The_Key;
+begin
+  FConnection.Provider := 'MockKeyRequired';
+  try
+    FConnection.Open;
+    Assert.Fail('Open without the key should raise');
+  except
+    on E: EIntelligenceError do
+      Assert.IsTrue(E.Message.Contains('__intelligence_test_missing_key__'),
+        'Error should name the missing key: ' + E.Message);
+  end;
+end;
+
+procedure TIntelligenceConnectionTests.ApiKeyName_Override_Is_Used;
+begin
+  FConnection.Provider := 'Mock'; // normally needs no key
+  FConnection.ApiKeyName := '__intelligence_test_other_missing_key__';
+  try
+    FConnection.Open;
+    Assert.Fail('Override key name should be resolved and fail');
+  except
+    on E: EIntelligenceError do
+      Assert.IsTrue(E.Message.Contains('__intelligence_test_other_missing_key__'), E.Message);
+  end;
+end;
+
+procedure TIntelligenceConnectionTests.Missing_Required_Param_Raises;
+begin
+  FConnection.Provider := 'MockParamRequired';
+  try
+    FConnection.Open;
+    Assert.Fail('Missing required param should raise');
+  except
+    on E: EIntelligenceError do
+      Assert.IsTrue(E.Message.Contains('Endpoint'), 'Error should name the parameter: ' + E.Message);
+  end;
+end;
+
+procedure TIntelligenceConnectionTests.Open_Creates_LLM_Once;
+var
+  LFirst: TBaseLLM;
+begin
+  FConnection.Provider := 'Mock';
+  FConnection.Open;
+  Assert.IsTrue(FConnection.Connected);
+  LFirst := FConnection.LLM;
+  Assert.AreSame(LFirst, FConnection.LLM, 'Repeated access returns the same instance');
+end;
+
+procedure TIntelligenceConnectionTests.Provider_Change_Closes;
+begin
+  FConnection.Provider := 'Mock';
+  FConnection.Open;
+  Assert.IsTrue(FConnection.Connected);
+  FConnection.Provider := 'Mock2';
+  Assert.IsFalse(FConnection.Connected, 'Changing provider should close the connection');
+end;
+
+procedure TIntelligenceConnectionTests.Default_Model_From_Registry;
+begin
+  FConnection.Provider := 'Mock';
+  Assert.AreEqual('mock-model', FConnection.DefaultModel);
+end;
+
+procedure TIntelligenceConnectionTests.Embeddings_Unsupported_Provider_Raises;
+begin
+  FConnection.Provider := 'Mock2'; // chat only
+  try
+    FConnection.CreateEmbeddingService;
+    Assert.Fail('Mock2 has no embedding factory');
+  except
+    on E: EIntelligenceError do
+      Assert.IsTrue(E.Message.Contains('does not support embeddings'), E.Message);
+  end;
+end;
+
+{ TIntelligenceChatTests }
+
+procedure TIntelligenceChatTests.Setup;
+begin
+  FConnection := TIntelligenceConnection.Create(nil);
+  FConnection.Provider := 'Mock';
+  FChat := TIntelligenceChat.Create(nil);
+  FChat.Connection := FConnection;
+  FChat.Asynchronous := False; // individual tests opt into async
+  FChat.OnResponse := HandleResponse;
+  FChat.OnBusyChanged := HandleBusyChanged;
+  FChat.OnChunk := HandleChunk;
+  FChat.OnError := HandleError;
+  FChat.OnStructuredResponse := HandleStructured;
+  FResponses := 0;
+  FResponseContent := '';
+  FResponseThreadID := 0;
+  FBusyChanges := 0;
+  FChunks := nil;
+  FDoneChunks := 0;
+  FErrors := nil;
+  FStructuredClass := '';
+  FStructuredName := '';
+  FStructuredSteps := 0;
+end;
+
+procedure TIntelligenceChatTests.TearDown;
+begin
+  FreeAndNil(FChat);
+  FreeAndNil(FConnection);
+  CheckSynchronize; // drain anything left queued
+end;
+
+procedure TIntelligenceChatTests.HandleResponse(Sender: TObject; const AResponse: TChatResponse);
+begin
+  Inc(FResponses);
+  FResponseContent := AResponse.Content;
+  FResponseThreadID := TThread.Current.ThreadID;
+end;
+
+procedure TIntelligenceChatTests.HandleBusyChanged(Sender: TObject);
+begin
+  Inc(FBusyChanges);
+end;
+
+procedure TIntelligenceChatTests.HandleChunk(Sender: TObject; const AChunk: string; ADone: Boolean);
+begin
+  if ADone then
+    Inc(FDoneChunks)
+  else
+    FChunks := FChunks + [AChunk];
+end;
+
+procedure TIntelligenceChatTests.HandleError(Sender: TObject; AException: Exception);
+begin
+  FErrors := FErrors + [AException.Message];
+end;
+
+procedure TIntelligenceChatTests.HandleStructured(Sender: TObject; const AResponse: TChatResponse; AParsed: TObject);
+begin
+  FStructuredClass := AParsed.ClassName;
+  if AParsed is TRecipe then
+  begin
+    FStructuredName := TRecipe(AParsed).Name;
+    if Assigned(TRecipe(AParsed).Steps) then
+      FStructuredSteps := TRecipe(AParsed).Steps.Count;
+  end;
+end;
+
+procedure TIntelligenceChatTests.Pump;
+var
+  LDeadline: TDateTime;
+begin
+  LDeadline := Now + (10 / SecsPerDay); // 10 second safety net
+  while FChat.Busy and (Now < LDeadline) do
+    CheckSynchronize(10);
+  CheckSynchronize;
+  Assert.IsFalse(FChat.Busy, 'Request should have completed within the timeout');
+end;
+
+procedure TIntelligenceChatTests.Ask_Returns_Content_And_Builds_History;
+var
+  LAnswer: string;
+begin
+  LAnswer := FChat.Ask('hello there');
+  Assert.AreEqual('ECHO:hello there', LAnswer);
+  Assert.AreEqual(2, FChat.History.Count, 'History should hold user + assistant');
+  Assert.AreEqual('user', FChat.History[0].Role);
+  Assert.AreEqual('assistant', FChat.History[1].Role);
+  Assert.AreEqual('ECHO:hello there', FChat.History[1].Content);
+  Assert.AreEqual(1, FResponses, 'OnResponse fires for Ask too');
+end;
+
+procedure TIntelligenceChatTests.SystemPrompt_Is_First_Message;
+begin
+  FChat.SystemPrompt.Text := 'You are HAL';
+  FChat.Ask('open the pod bay doors');
+  Assert.IsTrue(Length(LastMockLLM.LastRoles) >= 2);
+  Assert.AreEqual('system', LastMockLLM.LastRoles[0]);
+  Assert.AreEqual('You are HAL', LastMockLLM.LastContents[0]);
+end;
+
+procedure TIntelligenceChatTests.Settings_Reach_The_Provider;
+begin
+  FChat.Settings.Temperature := 0.5;
+  FChat.Settings.MaxTokens := 1234;
+  FChat.Model := 'my-model';
+  FChat.Ask('x');
+  Assert.AreEqual(0.5, LastMockLLM.LastSettings.temperature, 0.0001);
+  Assert.AreEqual(1234, LastMockLLM.LastSettings.max_tokens);
+  Assert.AreEqual('my-model', LastMockLLM.LastSettings.model);
+end;
+
+procedure TIntelligenceChatTests.Model_Falls_Back_To_Provider_Default;
+begin
+  FChat.Ask('x');
+  Assert.AreEqual('mock-model', LastMockLLM.LastSettings.model);
+end;
+
+procedure TIntelligenceChatTests.Async_Send_Fires_Events_On_Main_Thread;
+begin
+  FChat.Asynchronous := True;
+  FChat.Send('async hello');
+  Assert.IsTrue(FChat.Busy or (FResponses = 1), 'Send should return before completion (or already done)');
+  Pump;
+  Assert.AreEqual(1, FResponses);
+  Assert.AreEqual('ECHO:async hello', FResponseContent);
+  Assert.AreEqual(MainThreadID, FResponseThreadID, 'OnResponse must fire on the main thread');
+  Assert.AreNotEqual(MainThreadID, LastMockLLM.CallThreadID, 'The provider call must run on a worker thread');
+  Assert.AreEqual(2, FBusyChanges, 'Busy toggled on and off');
+end;
+
+procedure TIntelligenceChatTests.Streaming_Chunks_Concatenate_To_Content;
+var
+  LJoined: string;
+  LChunk: string;
+begin
+  FChat.Streaming := True;
+  FChat.Asynchronous := True;
+  FChat.Send('stream me');
+  Pump;
+  Assert.IsTrue(Length(FChunks) >= 2, 'Expected multiple chunks');
+  LJoined := '';
+  for LChunk in FChunks do
+    LJoined := LJoined + LChunk;
+  Assert.AreEqual('ECHO:stream me', LJoined, 'Chunks should concatenate to the full content');
+  Assert.AreEqual(1, FDoneChunks, 'Done chunk fires exactly once');
+  Assert.AreEqual(1, FResponses, 'OnResponse still fires after streaming');
+end;
+
+procedure TIntelligenceChatTests.Error_Fires_OnError_And_Clears_Busy;
+begin
+  FChat.Asynchronous := True;
+  FConnection.Open;
+  (FConnection.LLM as TMockLLM).FailWith := 'boom';
+  FChat.Send('x');
+  Pump;
+  Assert.AreEqual(1, Length(FErrors));
+  Assert.AreEqual('boom', FErrors[0]);
+  Assert.IsFalse(FChat.Busy);
+  Assert.AreEqual(0, FResponses, 'No OnResponse after an error');
+  Assert.AreEqual(1, FChat.History.Count, 'No assistant message appended on error');
+end;
+
+procedure TIntelligenceChatTests.Function_Registrations_Replay_Across_Providers;
+begin
+  FChat.RegisterFunction('get_x', 'gets x',
+    '{"type":"object","properties":{},"required":[]}',
+    function(const AArguments: TJSONObject): string
+    begin
+      Result := '42';
+    end);
+  FChat.Ask('a');
+  Assert.AreEqual(1, LastMockLLM.FunctionsCountAtCall, 'Function replayed onto the first provider');
+
+  FConnection.Provider := 'Mock2'; // closes + new LLM on next use
+  FChat.Ask('b');
+  Assert.AreEqual(1, LastMockLLM.FunctionsCountAtCall, 'Function replayed onto the new provider');
+end;
+
+procedure TIntelligenceChatTests.Structured_Response_Parses_Into_Schema_Class;
+begin
+  FConnection.Open;
+  (FConnection.LLM as TMockLLM).CannedContent :=
+    '{"Name":"Carbonara","Description":"Classic Roman pasta dish","Servings":4,' +
+    '"Steps":[{"StepNumber":1,"Instruction":"Boil the pasta"},' +
+    '{"StepNumber":2,"Instruction":"Mix eggs and cheese"}]}';
+  FChat.SendStructured('give me a recipe', TRecipe);
+  Assert.AreEqual('TRecipe', FStructuredClass);
+  Assert.AreEqual('Carbonara', FStructuredName);
+  Assert.AreEqual(2, FStructuredSteps);
+  Assert.IsTrue(LastMockLLM.LastSettings.ResponseSchema = TRecipe,
+    'The schema class should reach the provider settings');
+end;
+
+procedure TIntelligenceChatTests.Structured_Invalid_JSON_Fires_OnError;
+begin
+  FConnection.Open;
+  (FConnection.LLM as TMockLLM).CannedContent := 'this is not json';
+  FChat.SendStructured('x', TRecipe);
+  Assert.AreEqual(1, Length(FErrors), 'Unparseable structured response should surface via OnError');
+  Assert.AreEqual('', FStructuredClass, 'OnStructuredResponse must not fire');
+end;
+
+procedure TIntelligenceChatTests.KeepHistory_False_Sends_Only_Current_Turn;
+begin
+  FChat.KeepHistory := False;
+  FChat.Ask('one');
+  FChat.Ask('two');
+  Assert.AreEqual(1, Length(LastMockLLM.LastRoles), 'Only the current user turn is sent');
+  Assert.AreEqual('two', LastMockLLM.LastContents[0]);
+end;
+
+procedure TIntelligenceChatTests.Multi_Turn_History_Grows;
+begin
+  FChat.Ask('one');
+  FChat.Ask('two');
+  Assert.AreEqual(4, FChat.History.Count, 'user+assistant per turn');
+  Assert.AreEqual(3, Length(LastMockLLM.LastRoles), 'Second call carried the prior turn');
+end;
+
+procedure TIntelligenceChatTests.Busy_Send_Raises;
+begin
+  FChat.Asynchronous := True;
+  FConnection.Open;
+  (FConnection.LLM as TMockLLM).DelayMS := 200;
+  FChat.Send('slow');
+  try
+    Assert.WillRaise(
+      procedure
+      begin
+        FChat.Send('too soon');
+      end,
+      EIntelligenceBusy);
+  finally
+    Pump;
+  end;
+end;
+
+procedure TIntelligenceChatTests.Close_While_Busy_Raises;
+begin
+  FChat.Asynchronous := True;
+  FConnection.Open;
+  (FConnection.LLM as TMockLLM).DelayMS := 200;
+  FChat.Send('slow');
+  try
+    Assert.WillRaise(
+      procedure
+      begin
+        FConnection.Close;
+      end,
+      EIntelligenceBusy);
+  finally
+    Pump;
+  end;
+end;
+
+procedure TIntelligenceChatTests.Destroy_While_Busy_Is_Safe;
+begin
+  FChat.Asynchronous := True;
+  FConnection.Open;
+  (FConnection.LLM as TMockLLM).DelayMS := 200;
+  FChat.Send('slow');
+  Assert.IsTrue(FChat.Busy);
+  FreeAndNil(FChat); // waits out the worker, detaches queued events
+  CheckSynchronize;
+  CheckSynchronize;
+  Assert.AreEqual(0, FResponses, 'No events after destruction');
+end;
+
+{ TIntelligenceEmbeddingsTests }
+
+procedure TIntelligenceEmbeddingsTests.Setup;
+begin
+  FConnection := TIntelligenceConnection.Create(nil);
+  FConnection.Provider := 'Mock';
+  FEmbeddings := TIntelligenceEmbeddings.Create(nil);
+  FEmbeddings.Connection := FConnection;
+  FEmbeddings.Asynchronous := False;
+  FEmbeddings.OnEmbeddings := HandleEmbeddings;
+  FReceived := nil;
+  FReceivedTexts := nil;
+  FEventCount := 0;
+end;
+
+procedure TIntelligenceEmbeddingsTests.TearDown;
+begin
+  FreeAndNil(FEmbeddings);
+  FreeAndNil(FConnection);
+  CheckSynchronize;
+end;
+
+procedure TIntelligenceEmbeddingsTests.HandleEmbeddings(Sender: TObject; const ATexts: TArray<string>; const AEmbeddings: TEmbeddings);
+begin
+  Inc(FEventCount);
+  FReceivedTexts := Copy(ATexts);
+  FReceived := AEmbeddings;
+end;
+
+procedure TIntelligenceEmbeddingsTests.EmbedSync_Returns_Vectors;
+var
+  LResult: TEmbeddings;
+begin
+  LResult := FEmbeddings.EmbedSync(['alpha', 'beta']);
+  Assert.AreEqual(2, Length(LResult));
+  Assert.AreEqual(1.0, LResult[0][0], 0.0001);
+  Assert.AreEqual(2.0, LResult[1][0], 0.0001);
+end;
+
+procedure TIntelligenceEmbeddingsTests.Async_Embed_Fires_OnEmbeddings;
+var
+  LDeadline: TDateTime;
+begin
+  FEmbeddings.Asynchronous := True;
+  FEmbeddings.Embed(['gamma']);
+  LDeadline := Now + (10 / SecsPerDay);
+  while FEmbeddings.Busy and (Now < LDeadline) do
+    CheckSynchronize(10);
+  CheckSynchronize;
+  Assert.AreEqual(1, FEventCount);
+  Assert.AreEqual(1, Length(FReceivedTexts));
+  Assert.AreEqual('gamma', FReceivedTexts[0]);
+  Assert.AreEqual(1, Length(FReceived));
+end;
+
+procedure TIntelligenceEmbeddingsTests.Model_Property_Reaches_Service;
+begin
+  FEmbeddings.Model := 'my-embed-model';
+  FEmbeddings.EmbedSync(['x']);
+  Assert.AreEqual('my-embed-model', MockEmbedLastModel);
+end;
+
+initialization
+  TDUnitX.RegisterTestFixture(TIntelligenceRegistryTests);
+  TDUnitX.RegisterTestFixture(TIntelligenceConnectionTests);
+  TDUnitX.RegisterTestFixture(TIntelligenceChatTests);
+  TDUnitX.RegisterTestFixture(TIntelligenceEmbeddingsTests);
+
+end.

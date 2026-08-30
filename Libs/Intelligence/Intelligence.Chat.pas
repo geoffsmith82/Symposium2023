@@ -1,0 +1,698 @@
+unit Intelligence.Chat;
+
+// TIntelligenceChat - provider-agnostic chat component. Wire it to a
+// TIntelligenceConnection, call Send (async, events on the main thread) or
+// Ask (blocking), and handle OnChunk/OnResponse/OnStructuredResponse.
+// History is provider-neutral, so switching Connection.Provider mid-
+// conversation just works. Framework-neutral (VCL, FMX, console).
+
+interface
+
+uses
+  System.SysUtils,
+  System.Classes,
+  System.JSON,
+  System.Generics.Collections,
+  Intelligence.Types,
+  Intelligence.Connection,
+  uLLM,
+  uLLM.Functions;
+
+type
+  TIntelligenceAttachment = record
+    MimeType: string;
+    Data: string; // base64
+    Url: string;
+  end;
+
+  // Provider-neutral history entry (NOT a provider TChatMessage - those are
+  // materialized per request via the active provider's message classes).
+  TIntelligenceChatMessage = class
+  public
+    Role: string;
+    Content: string;
+    Attachments: TArray<TIntelligenceAttachment>;
+  end;
+
+  TIntelligenceChatSettings = class(TPersistent)
+  private
+    FTemperature: Double;
+    FTopP: Double;
+    FTopK: Double;
+    FSeed: Integer;
+    FN: Integer;
+    FMaxTokens: Integer;
+    FJsonMode: Boolean;
+    FStore: Boolean;
+    FUser: string;
+    function TemperatureStored: Boolean;
+    function TopPStored: Boolean;
+    function TopKStored: Boolean;
+  public
+    procedure Assign(Source: TPersistent); override;
+    procedure ApplyTo(var ASettings: TChatSettings);
+  published
+    property Temperature: Double read FTemperature write FTemperature stored TemperatureStored;
+    property TopP: Double read FTopP write FTopP stored TopPStored;
+    property TopK: Double read FTopK write FTopK stored TopKStored;
+    property Seed: Integer read FSeed write FSeed default 0;
+    property N: Integer read FN write FN default 0;
+    property MaxTokens: Integer read FMaxTokens write FMaxTokens default 0;
+    property JsonMode: Boolean read FJsonMode write FJsonMode default False;
+    property Store: Boolean read FStore write FStore default False;
+    property User: string read FUser write FUser;
+  end;
+
+  TIntelligenceChat = class(TIntelligenceComponent)
+  private type
+    TRecordedFunction = record
+      Instance: TObject;         // RegisterFunctions target (not owned)
+      Name: string;              // anonymous registration
+      Description: string;
+      SchemaJSON: string;        // cloned to a fresh TJSONObject per replay
+      Handler: TFunctionHandler;
+    end;
+  private
+    FModel: string;
+    FSystemPrompt: TStrings;
+    FSettings: TIntelligenceChatSettings;
+    FStreaming: Boolean;
+    FKeepHistory: Boolean;
+    FMaxToolCallDepth: Integer;
+    FHistory: TObjectList<TIntelligenceChatMessage>;
+    FPendingAttachments: TArray<TIntelligenceAttachment>;
+    FLastResponse: TChatResponse;
+    FRecordedFunctions: TList<TRecordedFunction>;
+    FFunctionsSyncedConnection: TObject;
+    FFunctionsSyncedGeneration: Integer;
+    FOnResponse: TIntelligenceResponseEvent;
+    FOnChunk: TIntelligenceChunkEvent;
+    FOnStructuredResponse: TIntelligenceStructuredEvent;
+    FOnFunctionCall: TIntelligenceFunctionCallEvent;
+    FOnLog: TIntelligenceLogEvent;
+    procedure SetSystemPrompt(AValue: TStrings);
+    procedure SetSettings(AValue: TIntelligenceChatSettings);
+    procedure SyncFunctions(ALLM: TBaseLLM);
+    procedure FreeParsedDeep(AObject: TObject);
+    function BuildChatSettings(ALLM: TBaseLLM; ASchemaClass: TClass; const ASchemaName: string): TChatSettings;
+    function MaterializeMessages(ALLM: TBaseLLM): TObjectList<TChatMessage>;
+    procedure AppendHistory(const ARole, AContent: string; const AAttachments: TArray<TIntelligenceAttachment>);
+    procedure DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string);
+    function ParseStructured(ASchemaClass: TClass; const AContent: string): TObject;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    // Sends a user message. Honors Asynchronous (default True: returns
+    // immediately, events fire on the main thread).
+    procedure Send(const AText: string);
+    // Blocking one-shot question; returns the assistant's reply text.
+    // Always synchronous regardless of Asynchronous.
+    function Ask(const AText: string): string;
+    // Sends a user message with a structured-output schema; the parsed
+    // instance of ASchemaClass arrives in OnStructuredResponse (freed after
+    // the event returns).
+    procedure SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string = '');
+    // Attaches an image (local file or URL) to the NEXT message sent.
+    procedure AddUserImage(const AFileNameOrURL: string; const AMimeType: string = '');
+    procedure ClearHistory;
+    // Function-calling: recorded here and replayed onto whichever provider
+    // instance is current, so provider switches keep the tools.
+    procedure RegisterFunctions(const AInstance: TObject);
+    procedure RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
+    property History: TObjectList<TIntelligenceChatMessage> read FHistory;
+    property LastResponse: TChatResponse read FLastResponse;
+    property Busy;
+  published
+    property Connection;
+    property Asynchronous;
+    // Model for requests; empty uses the provider's default model.
+    property Model: string read FModel write FModel;
+    property SystemPrompt: TStrings read FSystemPrompt write SetSystemPrompt;
+    property Settings: TIntelligenceChatSettings read FSettings write SetSettings;
+    property Streaming: Boolean read FStreaming write FStreaming default False;
+    property KeepHistory: Boolean read FKeepHistory write FKeepHistory default True;
+    // 0 = leave the provider default
+    property MaxToolCallDepth: Integer read FMaxToolCallDepth write FMaxToolCallDepth default 0;
+    property OnResponse: TIntelligenceResponseEvent read FOnResponse write FOnResponse;
+    property OnChunk: TIntelligenceChunkEvent read FOnChunk write FOnChunk;
+    property OnStructuredResponse: TIntelligenceStructuredEvent read FOnStructuredResponse write FOnStructuredResponse;
+    property OnFunctionCall: TIntelligenceFunctionCallEvent read FOnFunctionCall write FOnFunctionCall;
+    property OnLog: TIntelligenceLogEvent read FOnLog write FOnLog;
+    property OnError;
+    property OnBusyChanged;
+  end;
+
+implementation
+
+uses
+  System.Rtti,
+  System.IOUtils,
+  System.NetEncoding;
+
+{ TIntelligenceChatSettings }
+
+function TIntelligenceChatSettings.TemperatureStored: Boolean;
+begin
+  Result := FTemperature <> 0;
+end;
+
+function TIntelligenceChatSettings.TopPStored: Boolean;
+begin
+  Result := FTopP <> 0;
+end;
+
+function TIntelligenceChatSettings.TopKStored: Boolean;
+begin
+  Result := FTopK <> 0;
+end;
+
+procedure TIntelligenceChatSettings.Assign(Source: TPersistent);
+var
+  LSource: TIntelligenceChatSettings;
+begin
+  if Source is TIntelligenceChatSettings then
+  begin
+    LSource := TIntelligenceChatSettings(Source);
+    FTemperature := LSource.FTemperature;
+    FTopP := LSource.FTopP;
+    FTopK := LSource.FTopK;
+    FSeed := LSource.FSeed;
+    FN := LSource.FN;
+    FMaxTokens := LSource.FMaxTokens;
+    FJsonMode := LSource.FJsonMode;
+    FStore := LSource.FStore;
+    FUser := LSource.FUser;
+  end
+  else
+    inherited;
+end;
+
+procedure TIntelligenceChatSettings.ApplyTo(var ASettings: TChatSettings);
+begin
+  ASettings.temperature := FTemperature;
+  ASettings.top_p := FTopP;
+  ASettings.top_k := FTopK;
+  ASettings.seed := FSeed;
+  if FN > 0 then
+    ASettings.n := FN;
+  ASettings.max_tokens := FMaxTokens;
+  ASettings.json_mode := FJsonMode;
+  ASettings.store := FStore;
+  ASettings.user := FUser;
+end;
+
+{ TIntelligenceChat }
+
+constructor TIntelligenceChat.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FSystemPrompt := TStringList.Create;
+  FSettings := TIntelligenceChatSettings.Create;
+  FHistory := TObjectList<TIntelligenceChatMessage>.Create(True);
+  FRecordedFunctions := TList<TRecordedFunction>.Create;
+  FKeepHistory := True;
+end;
+
+destructor TIntelligenceChat.Destroy;
+begin
+  inherited; // waits out any in-flight request first
+  FreeAndNil(FRecordedFunctions);
+  FreeAndNil(FHistory);
+  FreeAndNil(FSettings);
+  FreeAndNil(FSystemPrompt);
+end;
+
+procedure TIntelligenceChat.SetSystemPrompt(AValue: TStrings);
+begin
+  FSystemPrompt.Assign(AValue);
+end;
+
+procedure TIntelligenceChat.SetSettings(AValue: TIntelligenceChatSettings);
+begin
+  FSettings.Assign(AValue);
+end;
+
+procedure TIntelligenceChat.ClearHistory;
+begin
+  FHistory.Clear;
+end;
+
+procedure TIntelligenceChat.RegisterFunctions(const AInstance: TObject);
+var
+  LRec: TRecordedFunction;
+begin
+  LRec := Default(TRecordedFunction);
+  LRec.Instance := AInstance;
+  FRecordedFunctions.Add(LRec);
+  FFunctionsSyncedConnection := nil; // force replay on next request
+end;
+
+procedure TIntelligenceChat.RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
+var
+  LRec: TRecordedFunction;
+begin
+  LRec := Default(TRecordedFunction);
+  LRec.Name := AName;
+  LRec.Description := ADescription;
+  LRec.SchemaJSON := ASchemaJSON;
+  LRec.Handler := AHandler;
+  FRecordedFunctions.Add(LRec);
+  FFunctionsSyncedConnection := nil;
+end;
+
+procedure TIntelligenceChat.SyncFunctions(ALLM: TBaseLLM);
+var
+  LRec: TRecordedFunction;
+  LSchema: TJSONObject;
+begin
+  // Generation-based: the LLM instance is replaced whenever the connection
+  // re-opens (pointer identity is unreliable after free/realloc)
+  if ((FFunctionsSyncedConnection = Connection) and
+      (FFunctionsSyncedGeneration = Connection.Generation)) or
+     (FRecordedFunctions.Count = 0) then
+  begin
+    FFunctionsSyncedConnection := Connection;
+    FFunctionsSyncedGeneration := Connection.Generation;
+    Exit;
+  end;
+
+  for LRec in FRecordedFunctions do
+  begin
+    if Assigned(LRec.Handler) then
+    begin
+      // TFunctionRegistry takes ownership of the schema - clone per replay
+      LSchema := TJSONObject.ParseJSONValue(LRec.SchemaJSON) as TJSONObject;
+      if not Assigned(LSchema) then
+        raise EIntelligenceError.CreateFmt('Invalid schema JSON for function "%s"', [LRec.Name]);
+      ALLM.Functions.RegisterFunction(LRec.Name, LRec.Description, LSchema, LRec.Handler);
+    end
+    else
+      ALLM.Functions.RegisterFunctions(LRec.Instance);
+  end;
+
+  // Route registry logs (tool-call payloads) through the component's events
+  ALLM.Functions.OnLog :=
+    procedure(const AMessage: string)
+    var
+      LDetail: string;
+    begin
+      LDetail := AMessage;
+      Deliver(
+        procedure
+        begin
+          if Assigned(FOnFunctionCall) then
+            FOnFunctionCall(Self, LDetail);
+          if Assigned(FOnLog) then
+            FOnLog(Self, LDetail);
+        end);
+    end;
+
+  FFunctionsSyncedConnection := Connection;
+  FFunctionsSyncedGeneration := Connection.Generation;
+end;
+
+function TIntelligenceChat.BuildChatSettings(ALLM: TBaseLLM; ASchemaClass: TClass; const ASchemaName: string): TChatSettings;
+begin
+  Result := Default(TChatSettings);
+  FSettings.ApplyTo(Result);
+  Result.model := FModel;
+  if Result.model.IsEmpty then
+    Result.model := Connection.DefaultModel;
+  if Assigned(ASchemaClass) then
+  begin
+    Result.ResponseSchema := ASchemaClass;
+    if ASchemaName.IsEmpty then
+      Result.ResponseSchemaName := ASchemaClass.ClassName.ToLower
+    else
+      Result.ResponseSchemaName := ASchemaName;
+  end;
+  if FMaxToolCallDepth > 0 then
+    ALLM.MaxToolCallDepth := FMaxToolCallDepth;
+end;
+
+function TIntelligenceChat.MaterializeMessages(ALLM: TBaseLLM): TObjectList<TChatMessage>;
+var
+  LEntry: TIntelligenceChatMessage;
+  LMsg: TChatMessage;
+  LVision: TChatVisionMessage;
+  LAttachment: TIntelligenceAttachment;
+  LBytes: TBytes;
+  LStream: TBytesStream;
+begin
+  Result := TObjectList<TChatMessage>.Create(True);
+  try
+    if FSystemPrompt.Text.Trim <> '' then
+    begin
+      LMsg := ALLM.CreateChatMessage;
+      LMsg.Role := 'system';
+      LMsg.Content := FSystemPrompt.Text.Trim;
+      Result.Add(LMsg);
+    end;
+
+    for LEntry in FHistory do
+    begin
+      if Length(LEntry.Attachments) > 0 then
+      begin
+        LVision := ALLM.CreateChatVisionMessage;
+        LVision.Role := LEntry.Role;
+        LVision.Content := LEntry.Content;
+        for LAttachment in LEntry.Attachments do
+        begin
+          if not LAttachment.Url.IsEmpty then
+            LVision.AddImageURL(LAttachment.Url)
+          else
+          begin
+            LBytes := TNetEncoding.Base64String.DecodeStringToBytes(LAttachment.Data);
+            LStream := TBytesStream.Create(LBytes);
+            try
+              LVision.AddImageStream(LStream, LAttachment.MimeType);
+            finally
+              LStream.Free;
+            end;
+          end;
+        end;
+        Result.Add(LVision);
+      end
+      else
+      begin
+        LMsg := ALLM.CreateChatMessage;
+        LMsg.Role := LEntry.Role;
+        LMsg.Content := LEntry.Content;
+        Result.Add(LMsg);
+      end;
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TIntelligenceChat.AppendHistory(const ARole, AContent: string; const AAttachments: TArray<TIntelligenceAttachment>);
+var
+  LEntry: TIntelligenceChatMessage;
+begin
+  LEntry := TIntelligenceChatMessage.Create;
+  LEntry.Role := ARole;
+  LEntry.Content := AContent;
+  LEntry.Attachments := AAttachments;
+  FHistory.Add(LEntry);
+end;
+
+procedure TIntelligenceChat.AddUserImage(const AFileNameOrURL: string; const AMimeType: string);
+var
+  LAttachment: TIntelligenceAttachment;
+  LBytes: TBytes;
+begin
+  LAttachment := Default(TIntelligenceAttachment);
+  if AFileNameOrURL.StartsWith('http://', True) or AFileNameOrURL.StartsWith('https://', True) then
+    LAttachment.Url := AFileNameOrURL
+  else
+  begin
+    LBytes := TFile.ReadAllBytes(AFileNameOrURL);
+    LAttachment.Data := TNetEncoding.Base64String.EncodeBytesToString(LBytes);
+    if AMimeType.IsEmpty then
+      LAttachment.MimeType := 'image/png'
+    else
+      LAttachment.MimeType := AMimeType;
+  end;
+  if not AMimeType.IsEmpty then
+    LAttachment.MimeType := AMimeType;
+  FPendingAttachments := FPendingAttachments + [LAttachment];
+end;
+
+function TIntelligenceChat.ParseStructured(ASchemaClass: TClass; const AContent: string): TObject;
+
+  function FindPair(AObj: TJSONObject; const AName: string): TJSONPair;
+  var
+    i: Integer;
+  begin
+    for i := 0 to AObj.Count - 1 do
+      if SameText(AObj.Pairs[i].JsonString.Value, AName) then
+        Exit(AObj.Pairs[i]);
+    Result := nil;
+  end;
+
+  procedure PopulateObject(AInstance: TObject; AJSON: TJSONObject);
+  var
+    LCtx: TRttiContext;
+    LType: TRttiType;
+    LField: TRttiField;
+    LPair: TJSONPair;
+    LArr: TJSONArray;
+    LListObj: TObject;
+    LAddMethod: TRttiMethod;
+    LInner: TRttiType;
+    LGenericName, LInnerName: string;
+    i: Integer;
+  begin
+    LCtx := TRttiContext.Create;
+    try
+      LType := LCtx.GetType(AInstance.ClassType);
+      for LField in LType.GetFields do
+      begin
+        LPair := FindPair(AJSON, LField.Name);
+        if (LPair = nil) or (LPair.JsonValue is TJSONNull) then
+          Continue;
+        case LField.FieldType.TypeKind of
+          tkString, tkUString, tkLString, tkWString:
+            LField.SetValue(AInstance, LPair.JsonValue.Value);
+          tkInteger:
+            LField.SetValue(AInstance, LPair.JsonValue.AsType<Integer>);
+          tkInt64:
+            LField.SetValue(AInstance, LPair.JsonValue.AsType<Int64>);
+          tkFloat:
+            LField.SetValue(AInstance, LPair.JsonValue.AsType<Double>);
+          tkEnumeration:
+            if LField.FieldType.Handle = TypeInfo(Boolean) then
+              LField.SetValue(AInstance, SameText(LPair.JsonValue.Value, 'true'));
+          tkClass:
+            if LField.FieldType.Name.StartsWith('TObjectList<') and (LPair.JsonValue is TJSONArray) then
+            begin
+              LGenericName := LField.FieldType.ToString;
+              LInnerName := Copy(LGenericName, Pos('<', LGenericName) + 1,
+                Length(LGenericName) - Pos('<', LGenericName) - 1);
+              LInner := LCtx.FindType(LInnerName);
+              if Assigned(LInner) and (LInner.TypeKind = tkClass) then
+              begin
+                LArr := TJSONArray(LPair.JsonValue);
+                LListObj := LField.GetValue(AInstance).AsObject;
+                if LListObj = nil then
+                begin
+                  // Construct the TObjectList via its (AOwnsObjects) constructor
+                  // so freeing the parsed object frees the items too
+                  var LCtor: TRttiMethod := nil;
+                  for var LMethod in LCtx.GetType(LField.FieldType.AsInstance.MetaclassType).GetMethods('Create') do
+                    if LMethod.IsConstructor and (Length(LMethod.GetParameters) = 1) and
+                       (LMethod.GetParameters[0].ParamType.Handle = TypeInfo(Boolean)) then
+                    begin
+                      LCtor := LMethod;
+                      Break;
+                    end;
+                  if Assigned(LCtor) then
+                    LListObj := LCtor.Invoke(LField.FieldType.AsInstance.MetaclassType,
+                      [TValue.From<Boolean>(True)]).AsObject
+                  else
+                    LListObj := LField.FieldType.AsInstance.MetaclassType.Create;
+                  LField.SetValue(AInstance, LListObj);
+                end;
+                LAddMethod := LCtx.GetType(LListObj.ClassType).GetMethod('Add');
+                if Assigned(LAddMethod) then
+                  for i := 0 to LArr.Count - 1 do
+                    if LArr.Items[i] is TJSONObject then
+                    begin
+                      var LItem := LInner.AsInstance.MetaclassType.Create;
+                      PopulateObject(LItem, TJSONObject(LArr.Items[i]));
+                      LAddMethod.Invoke(LListObj, [LItem]);
+                    end;
+              end;
+            end
+            else if LPair.JsonValue is TJSONObject then
+            begin
+              LListObj := LField.GetValue(AInstance).AsObject;
+              if LListObj = nil then
+              begin
+                LListObj := LField.FieldType.AsInstance.MetaclassType.Create;
+                LField.SetValue(AInstance, LListObj);
+              end;
+              PopulateObject(LListObj, TJSONObject(LPair.JsonValue));
+            end;
+        end;
+      end;
+    finally
+      LCtx.Free;
+    end;
+  end;
+
+var
+  LJSON: TJSONValue;
+  LText: string;
+  LStart, LEnd: Integer;
+begin
+  // Tolerate markdown fences / prose around the JSON object
+  LText := AContent;
+  LStart := Pos('{', LText);
+  LEnd := LText.LastIndexOf('}');
+  if (LStart > 0) and (LEnd >= LStart) then
+    LText := Copy(LText, LStart, LEnd - LStart + 2);
+  LJSON := TJSONObject.ParseJSONValue(LText);
+  if not (LJSON is TJSONObject) then
+  begin
+    LJSON.Free;
+    raise EIntelligenceError.Create('The response is not a valid JSON object for the requested schema');
+  end;
+  try
+    Result := ASchemaClass.Create;
+    try
+      PopulateObject(Result, TJSONObject(LJSON));
+    except
+      Result.Free;
+      raise;
+    end;
+  finally
+    LJSON.Free;
+  end;
+end;
+
+procedure TIntelligenceChat.FreeParsedDeep(AObject: TObject);
+var
+  LCtx: TRttiContext;
+  LField: TRttiField;
+  LChild: TObject;
+begin
+  if AObject = nil then
+    Exit;
+  // Schema classes have no destructors; free their class-typed fields.
+  // TObjectLists constructed by ParseStructured own their items.
+  LCtx := TRttiContext.Create;
+  try
+    for LField in LCtx.GetType(AObject.ClassType).GetFields do
+      if LField.FieldType.TypeKind = tkClass then
+      begin
+        LChild := LField.GetValue(AObject).AsObject;
+        if Assigned(LChild) then
+        begin
+          if not LField.FieldType.Name.StartsWith('TObjectList<') then
+            FreeParsedDeep(LChild)
+          else
+            LChild.Free;
+          if LField.GetValue(AObject).AsObject = LChild then
+            LField.SetValue(AObject, TValue.From<TObject>(nil));
+        end;
+      end;
+  finally
+    LCtx.Free;
+  end;
+  AObject.Free;
+end;
+
+procedure TIntelligenceChat.DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string);
+var
+  LLLM: TBaseLLM;
+  LSettings: TChatSettings;
+  LMessages: TObjectList<TChatMessage>;
+  LStreaming: Boolean;
+  LResponse: TChatResponse; // written by worker, read after completion
+  LKeepHistory: Boolean;
+begin
+  LLLM := RequireLLM;
+  SyncFunctions(LLLM);
+
+  if not FKeepHistory then
+    FHistory.Clear;
+  AppendHistory('user', AText, FPendingAttachments);
+  FPendingAttachments := nil;
+
+  // Copy everything the worker needs BEFORE capture
+  LSettings := BuildChatSettings(LLLM, ASchemaClass, ASchemaName);
+  LMessages := MaterializeMessages(LLLM);
+  LStreaming := FStreaming;
+  LKeepHistory := FKeepHistory;
+
+  RunRequest(
+    procedure // worker: only touches captured copies
+    begin
+      try
+        if LStreaming then
+          LResponse := LLLM.ChatCompletionStream(LSettings, LMessages,
+            procedure(const AChunk: string; ADone: Boolean)
+            var
+              LChunkCopy: string;
+              LDoneCopy: Boolean;
+            begin
+              // copy const params before queue-capture
+              LChunkCopy := AChunk;
+              LDoneCopy := ADone;
+              Deliver(
+                procedure
+                begin
+                  if Assigned(FOnChunk) then
+                    FOnChunk(Self, LChunkCopy, LDoneCopy);
+                end);
+            end)
+        else
+          LResponse := LLLM.ChatCompletion(LSettings, LMessages);
+      finally
+        LMessages.Free;
+      end;
+    end,
+    procedure(AError: Exception) // completion: main thread (async) / caller (sync)
+    var
+      LParsed: TObject;
+    begin
+      if Assigned(AError) then
+      begin
+        HandleError(AError);
+        Exit;
+      end;
+      FLastResponse := LResponse;
+      if LKeepHistory then
+        AppendHistory('assistant', LResponse.Content, nil);
+      if Assigned(FOnResponse) then
+        FOnResponse(Self, LResponse);
+      if Assigned(ASchemaClass) then
+      begin
+        try
+          LParsed := ParseStructured(ASchemaClass, LResponse.Content);
+        except
+          on E: Exception do
+          begin
+            HandleError(E);
+            Exit;
+          end;
+        end;
+        try
+          if Assigned(FOnStructuredResponse) then
+            FOnStructuredResponse(Self, LResponse, LParsed);
+        finally
+          // documented contract: freed (deeply) after the event returns
+          FreeParsedDeep(LParsed);
+        end;
+      end;
+    end);
+end;
+
+procedure TIntelligenceChat.Send(const AText: string);
+begin
+  DoExecute(AText, nil, '');
+end;
+
+procedure TIntelligenceChat.SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string);
+begin
+  DoExecute(AText, ASchemaClass, ASchemaName);
+end;
+
+function TIntelligenceChat.Ask(const AText: string): string;
+var
+  LWasAsync: Boolean;
+begin
+  LWasAsync := Asynchronous;
+  Asynchronous := False;
+  try
+    Send(AText);
+  finally
+    Asynchronous := LWasAsync;
+  end;
+  Result := FLastResponse.Content;
+end;
+
+end.

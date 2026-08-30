@@ -1,0 +1,257 @@
+unit Test.Intelligence.Mock;
+
+// Mock provider for offline Intelligence-component tests: a TBaseLLM that
+// records what it was called with and returns canned/echoed content, plus a
+// mock embedding service. Registered as providers 'Mock', 'Mock2',
+// 'MockKeyRequired' and 'MockParamRequired' from this unit's initialization.
+
+interface
+
+uses
+  System.SysUtils,
+  System.Classes,
+  System.Generics.Collections,
+  Intelligence.Types,
+  Intelligence.Providers,
+  uLLM,
+  uLLM.Functions,
+  uEmbeddings;
+
+type
+  TMockLLM = class(TBaseLLM)
+  public
+    // configure per test (fetch the instance via Connection.LLM as TMockLLM)
+    CannedContent: string;  // '' = echo mode: 'ECHO:' + last user content
+    ChunkCount: Integer;    // streaming pieces (default 3)
+    FailWith: string;       // non-empty: ChatCompletion raises ELLMException
+    DelayMS: Integer;
+    // captured on each call
+    LastSettings: TChatSettings;
+    LastRoles: TArray<string>;
+    LastContents: TArray<string>;
+    FunctionsCountAtCall: Integer;
+    CallThreadID: TThreadID;
+    CallCount: Integer;
+    constructor Create;
+    destructor Destroy; override;
+    function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
+    function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
+    function Completion(const AQuestion: string; const AModel: string): string; override;
+  protected
+    function GetModelInfo: TObjectList<uLLM.TBaseModelInfo>; override;
+  end;
+
+  TMockEmbeddingService = class(TEmbeddingService)
+  public
+    LastTexts: TArray<string>;
+    LastModel: string;
+    constructor Create;
+    function Embeddings(const Texts: TArray<string>): TEmbeddings; override;
+  protected
+    function GetModelInfo: TObjectList<uEmbeddings.TBaseModelInfo>; override;
+  end;
+
+// The most recently constructed LLM, for test inspection (kept alive by the
+// connection until it closes)
+var
+  LastMockLLM: TMockLLM;
+  // Embedding services are created per call and freed immediately, so their
+  // captures live at unit level
+  MockEmbedLastTexts: TArray<string>;
+  MockEmbedLastModel: string;
+
+procedure RegisterMockProviders;
+
+implementation
+
+{ TMockLLM }
+
+constructor TMockLLM.Create;
+begin
+  inherited Create('');
+  FFunctions := TFunctionRegistry.Create;
+  ChunkCount := 3;
+  LastMockLLM := Self;
+end;
+
+destructor TMockLLM.Destroy;
+begin
+  if LastMockLLM = Self then
+    LastMockLLM := nil;
+  FreeAndNil(FFunctions);
+  inherited;
+end;
+
+function TMockLLM.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse;
+var
+  LMsg: TChatMessage;
+begin
+  Inc(CallCount);
+  CallThreadID := TThread.Current.ThreadID;
+  FunctionsCountAtCall := Functions.Count;
+  LastSettings := ChatConfig;
+  LastRoles := nil;
+  LastContents := nil;
+  for LMsg in AMessages do
+  begin
+    LastRoles := LastRoles + [LMsg.Role];
+    LastContents := LastContents + [LMsg.Content];
+  end;
+
+  if DelayMS > 0 then
+    Sleep(DelayMS);
+  if FailWith <> '' then
+    raise ELLMException.Create(FailWith);
+
+  Result := Default(TChatResponse);
+  if CannedContent <> '' then
+    Result.Content := CannedContent
+  else if Length(LastContents) > 0 then
+    Result.Content := 'ECHO:' + LastContents[High(LastContents)]
+  else
+    Result.Content := 'ECHO:';
+  Result.Role := 'assistant';
+  Result.Model := ChatConfig.model;
+  Result.Finish_Reason := 'stop';
+  Result.Prompt_Tokens := 7;
+  Result.Completion_Tokens := 5;
+  Result.Total_Tokens := 12;
+end;
+
+function TMockLLM.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
+var
+  LPieceLen, i: Integer;
+  LContent: string;
+begin
+  Result := ChatCompletion(ChatConfig, AMessages);
+  LContent := Result.Content;
+  if Assigned(AOnChunk) then
+  begin
+    if ChunkCount < 1 then
+      ChunkCount := 1;
+    LPieceLen := (LContent.Length + ChunkCount - 1) div ChunkCount;
+    if LPieceLen < 1 then
+      LPieceLen := 1;
+    i := 0;
+    while i < LContent.Length do
+    begin
+      AOnChunk(LContent.Substring(i, LPieceLen), False);
+      Inc(i, LPieceLen);
+    end;
+    AOnChunk('', True);
+  end;
+end;
+
+function TMockLLM.Completion(const AQuestion, AModel: string): string;
+begin
+  Result := 'ECHO:' + AQuestion;
+end;
+
+function TMockLLM.GetModelInfo: TObjectList<uLLM.TBaseModelInfo>;
+var
+  LInfo: uLLM.TBaseModelInfo;
+begin
+  if FModelInfo.Count = 0 then
+  begin
+    LInfo := uLLM.TBaseModelInfo.Create;
+    LInfo.modelName := 'mock-model';
+    FModelInfo.Add(LInfo);
+  end;
+  Result := FModelInfo;
+end;
+
+{ TMockEmbeddingService }
+
+constructor TMockEmbeddingService.Create;
+begin
+  inherited Create('');
+end;
+
+function TMockEmbeddingService.Embeddings(const Texts: TArray<string>): TEmbeddings;
+var
+  i: Integer;
+begin
+  LastTexts := Copy(Texts);
+  LastModel := Model;
+  MockEmbedLastTexts := Copy(Texts);
+  MockEmbedLastModel := Model;
+  SetLength(Result, Length(Texts));
+  for i := 0 to High(Texts) do
+    Result[i] := [1.0 * (i + 1), 0.5];
+end;
+
+function TMockEmbeddingService.GetModelInfo: TObjectList<uEmbeddings.TBaseModelInfo>;
+begin
+  Result := FModelInfo;
+end;
+
+var
+  GRegistered: Boolean = False;
+
+procedure RegisterMockProviders;
+var
+  LInfo: TIntelligenceProviderInfo;
+begin
+  if GRegistered then
+    Exit;
+  GRegistered := True;
+
+  // Fully-featured mock (chat + embeddings, no key)
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'Mock';
+  LInfo.DefaultModel := 'mock-model';
+  LInfo.DefaultEmbeddingModel := 'mock-embed';
+  LInfo.Capabilities := [icChat, icStreaming, icStructuredOutput, icFunctions, icEmbeddings];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TMockLLM.Create;
+    end;
+  LInfo.EmbeddingFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TEmbeddingService
+    begin
+      Result := TMockEmbeddingService.Create;
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // Second mock for provider-switch tests (chat only)
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'Mock2';
+  LInfo.DefaultModel := 'mock2-model';
+  LInfo.Capabilities := [icChat, icStreaming, icFunctions];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TMockLLM.Create;
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // Requires a key that will never exist - failure-path tests
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'MockKeyRequired';
+  LInfo.ApiKeyName := '__intelligence_test_missing_key__';
+  LInfo.Capabilities := [icChat];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TMockLLM.Create;
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // Requires a param with no store setting and no default
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'MockParamRequired';
+  LInfo.Capabilities := [icChat];
+  LInfo.ParamDefs := [TIntelligenceParamDef.Create('Endpoint', '', '', True)];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TMockLLM.Create;
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+end;
+
+initialization
+  RegisterMockProviders;
+
+end.

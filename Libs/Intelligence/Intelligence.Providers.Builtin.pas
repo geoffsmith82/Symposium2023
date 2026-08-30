@@ -1,0 +1,197 @@
+unit Intelligence.Providers.Builtin;
+
+// Registers every shipped provider with the Intelligence registry. This is
+// the single table to update when a provider is added: name, ApiKeyStore key
+// name, defaults, parameters and construction. Apps that want a lean binary
+// (or tests that want only mocks) can use Intelligence.Providers without
+// this unit.
+
+interface
+
+procedure RegisterBuiltInProviders;
+
+implementation
+
+uses
+  System.SysUtils,
+  System.Classes,
+  Intelligence.Types,
+  Intelligence.Providers,
+  uLLM,
+  uLLM.OpenAI,
+  uLLM.Anthropic,
+  uLLM.Google.Gemini,
+  uLLM.Azure,
+  uLLM.Groq,
+  uLLM.X.Ai,
+  uLLM.OpenRouter,
+  uLLM.DeepSeek,
+  uLLM.HuggingFace,
+  uLLM.Mistral,
+  uLLM.Ollama,
+  uEmbeddings,
+  uEmbeddings.OpenAI,
+  uEmbeddings.Microsoft.OpenAI,
+  uEmbeddings.Ollama;
+
+var
+  GRegistered: Boolean = False;
+
+const
+  CHAT_CAPS = [icChat, icStreaming, icFunctions];
+
+procedure RegisterKeyOnlyProvider(const AName, AApiKeyName, ADefaultModel: string;
+  ACapabilities: TIntelligenceCapabilities; const AChatClass: TIntelligenceChatFactory);
+var
+  LInfo: TIntelligenceProviderInfo;
+begin
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := AName;
+  LInfo.ApiKeyName := AApiKeyName;
+  LInfo.DefaultModel := ADefaultModel;
+  LInfo.Capabilities := ACapabilities;
+  LInfo.ChatFactory := AChatClass;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+end;
+
+procedure RegisterBuiltInProviders;
+var
+  LInfo: TIntelligenceProviderInfo;
+begin
+  if GRegistered then
+    Exit;
+  GRegistered := True;
+
+  // --- OpenAI (chat + embeddings) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'OpenAI';
+  LInfo.ApiKeyName := 'chatgpt_apikey';
+  LInfo.DefaultModel := DEFAULT_MODEL_OPENAI;
+  LInfo.DefaultEmbeddingModel := DEFAULT_EMBEDDING_MODEL_OPENAI;
+  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TOpenAI.Create(AApiKey);
+    end;
+  LInfo.EmbeddingFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TEmbeddingService
+    begin
+      Result := TEmbeddingsOpenAI.Create(AApiKey);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- Anthropic ---
+  RegisterKeyOnlyProvider('Anthropic', 'Claude_APIKey', DEFAULT_MODEL_ANTHROPIC,
+    CHAT_CAPS + [icStructuredOutput, icVision],
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TAnthropic.Create(AApiKey);
+    end);
+
+  // --- Gemini ---
+  RegisterKeyOnlyProvider('Gemini', 'google_AI_APIKey', DEFAULT_MODEL_GEMINI,
+    CHAT_CAPS + [icStructuredOutput, icVision],
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TGemini.Create(AApiKey);
+    end);
+
+  // --- Azure OpenAI (chat + embeddings; needs Endpoint + DeploymentId) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'Azure';
+  LInfo.ApiKeyName := 'AzureAPIKey';
+  LInfo.DefaultModel := DEFAULT_MODEL_AZURE;
+  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings];
+  LInfo.ParamDefs := [
+    TIntelligenceParamDef.Create('Endpoint', 'AzureOpenAIEndpoint', '', True),
+    TIntelligenceParamDef.Create('DeploymentId', '', DEFAULT_MODEL_AZURE, False)
+  ];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TMicrosoftOpenAI.Create(AApiKey,
+        AResolvedParams.Values['Endpoint'], AResolvedParams.Values['DeploymentId']);
+    end;
+  LInfo.EmbeddingFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TEmbeddingService
+    begin
+      Result := TEmbeddingMicrosoftOpenAI.Create(AApiKey, AResolvedParams.Values['Endpoint']);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- Groq ---
+  RegisterKeyOnlyProvider('Groq', 'groq_apikey', DEFAULT_MODEL_GROQ,
+    CHAT_CAPS + [icStructuredOutput],
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TGroqLLM.Create(AApiKey);
+    end);
+
+  // --- xAI ---
+  RegisterKeyOnlyProvider('XAI', 'X_AI', DEFAULT_MODEL_XAI,
+    CHAT_CAPS + [icStructuredOutput, icVision],
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TXGrokAI.Create(AApiKey);
+    end);
+
+  // --- OpenRouter ---
+  RegisterKeyOnlyProvider('OpenRouter', 'OpenRouter_APIKey', DEFAULT_MODEL_OPENROUTER,
+    CHAT_CAPS + [icStructuredOutput, icVision],
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TOpenRouter.Create(AApiKey);
+    end);
+
+  // --- DeepSeek ---
+  RegisterKeyOnlyProvider('DeepSeek', 'Deepseek_Key', DEFAULT_MODEL_DEEPSEEK,
+    CHAT_CAPS,
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TDeepSeek.Create(AApiKey);
+    end);
+
+  // --- HuggingFace ---
+  RegisterKeyOnlyProvider('HuggingFace', 'HuggingFace_APIKey', DEFAULT_MODEL_HUGGINGFACE,
+    CHAT_CAPS,
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := THuggingFaceLLM.Create(AApiKey);
+    end);
+
+  // --- Mistral ---
+  RegisterKeyOnlyProvider('Mistral', 'Mistral_APIKey', DEFAULT_MODEL_MISTRAL,
+    CHAT_CAPS + [icStructuredOutput, icVision],
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TMistral.Create(AApiKey);
+    end);
+
+  // --- Ollama (local; no API key; chat + embeddings) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'Ollama';
+  LInfo.ApiKeyName := ''; // no key required
+  LInfo.DefaultModel := DEFAULT_MODEL_OLLAMA;
+  LInfo.DefaultEmbeddingModel := uEmbeddings.Ollama.DEFAULT_EMBEDDING_MODEL_OLLAMA;
+  LInfo.Capabilities := CHAT_CAPS + [icEmbeddings];
+  LInfo.ParamDefs := [
+    TIntelligenceParamDef.Create('Endpoint', 'OllamaEndpoint', DEFAULT_OLLAMA_ENDPOINT, False)
+  ];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TOllama.Create(AResolvedParams.Values['Endpoint']);
+    end;
+  LInfo.EmbeddingFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TEmbeddingService
+    begin
+      Result := TEmbeddingsOllama.Create(AResolvedParams.Values['Endpoint']);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+end;
+
+initialization
+  RegisterBuiltInProviders;
+
+end.
