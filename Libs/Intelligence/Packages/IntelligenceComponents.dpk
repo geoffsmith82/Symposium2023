@@ -1,0 +1,67 @@
+package IntelligenceComponents;
+
+{$R *.res}
+{$R 'IntelligenceComponents.dcr'}
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS OFF}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION ON}
+{$OVERFLOWCHECKS OFF}
+{$RANGECHECKS OFF}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$DEFINE RELEASE}
+{$ENDIF IMPLICITBUILDING}
+{$DESCRIPTION 'Intelligence AI non-visual components (runtime)'}
+{$LIBSUFFIX AUTO}
+{$RUNONLY}
+{$IMPLICITBUILD ON}
+
+requires
+  rtl,
+  RESTComponents;
+
+contains
+  Intelligence.Types in '..\Intelligence.Types.pas',
+  Intelligence.Providers in '..\Intelligence.Providers.pas',
+  Intelligence.Providers.Builtin in '..\Intelligence.Providers.Builtin.pas',
+  Intelligence.Connection in '..\Intelligence.Connection.pas',
+  Intelligence.Chat in '..\Intelligence.Chat.pas',
+  Intelligence.Embeddings in '..\Intelligence.Embeddings.pas',
+  uLLM in '..\..\LLM\uLLM.pas',
+  uLLM.Functions in '..\..\LLM\uLLM.Functions.pas',
+  uAttributes in '..\..\LLM\uAttributes.pas',
+  uLLM.OpenAICompatible in '..\..\LLM\uLLM.OpenAICompatible.pas',
+  uLLM.OpenAI in '..\..\LLM\uLLM.OpenAI.pas',
+  uLLM.Anthropic in '..\..\LLM\uLLM.Anthropic.pas',
+  uLLM.Azure in '..\..\LLM\uLLM.Azure.pas',
+  uLLM.Google.Gemini in '..\..\LLM\uLLM.Google.Gemini.pas',
+  uLLM.Groq in '..\..\LLM\uLLM.Groq.pas',
+  uLLM.X.Ai in '..\..\LLM\uLLM.X.Ai.pas',
+  uLLM.OpenRouter in '..\..\LLM\uLLM.OpenRouter.pas',
+  uLLM.DeepSeek in '..\..\LLM\uLLM.DeepSeek.pas',
+  uLLM.HuggingFace in '..\..\LLM\uLLM.HuggingFace.pas',
+  uLLM.Mistral in '..\..\LLM\uLLM.Mistral.pas',
+  uLLM.Ollama in '..\..\LLM\uLLM.Ollama.pas',
+  uEmbeddings in '..\..\Embeddings\uEmbeddings.pas',
+  uEmbeddings.OpenAI in '..\..\Embeddings\uEmbeddings.OpenAI.pas',
+  uEmbeddings.Microsoft.OpenAI in '..\..\Embeddings\uEmbeddings.Microsoft.OpenAI.pas',
+  uEmbeddings.Ollama in '..\..\Embeddings\uEmbeddings.Ollama.pas',
+  ApiKeyStore in '..\..\ApiKeyStore\ApiKeyStore.pas',
+  ApiKeyStore.Windows in '..\..\ApiKeyStore\ApiKeyStore.Windows.pas';
+
+end.

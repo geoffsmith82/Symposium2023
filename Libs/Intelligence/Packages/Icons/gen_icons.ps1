@@ -1,0 +1,81 @@
+# Generates the 24x24 component palette bitmaps for the Intelligence components.
+# The bottom-left pixel colour (fuchsia) is treated as transparent by the IDE.
+# Rebuild the .dcr afterwards with:
+#   brcc32 icons.rc  &&  move /Y icons.res ..\IntelligenceComponents.dcr
+
+Add-Type -AssemblyName System.Drawing
+
+$outDir = $PSScriptRoot
+$transparent = [System.Drawing.Color]::FromArgb(255, 0, 255)
+$ink        = [System.Drawing.Color]::FromArgb(38, 70, 83)     # dark slate
+$accent     = [System.Drawing.Color]::FromArgb(42, 157, 143)   # teal
+$accent2    = [System.Drawing.Color]::FromArgb(233, 196, 106)  # amber
+
+function New-Canvas {
+    $bmp = New-Object System.Drawing.Bitmap 24, 24, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::None
+    $g.Clear($transparent)
+    return @($bmp, $g)
+}
+
+function Save-Bmp([System.Drawing.Bitmap]$bmp, [string]$name) {
+    $path = Join-Path $outDir $name
+    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Bmp)
+    Write-Host "wrote $path"
+}
+
+# --- TIntelligenceConnection: power plug ---
+$bmp, $g = New-Canvas
+$inkBrush = New-Object System.Drawing.SolidBrush $ink
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$inkPen = New-Object System.Drawing.Pen $ink, 2
+# prongs
+$g.FillRectangle($inkBrush, 7, 1, 3, 6)
+$g.FillRectangle($inkBrush, 14, 1, 3, 6)
+# plug body
+$g.FillRectangle($accentBrush, 4, 7, 16, 8)
+$g.FillRectangle($accentBrush, 6, 15, 12, 3)
+# cable
+$g.DrawLine($inkPen, 12, 18, 12, 21)
+$g.DrawLine($inkPen, 12, 21, 18, 21)
+$g.Dispose(); Save-Bmp $bmp 'connection.bmp'; $bmp.Dispose()
+
+# --- TIntelligenceChat: speech bubble with dots ---
+$bmp, $g = New-Canvas
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$inkBrush = New-Object System.Drawing.SolidBrush $ink
+# bubble body (rounded-ish via overlapping rects)
+$g.FillRectangle($accentBrush, 2, 4, 20, 12)
+$g.FillRectangle($accentBrush, 4, 2, 16, 16)
+# tail
+$tail = [System.Drawing.Point[]]@(
+    (New-Object System.Drawing.Point 6, 17),
+    (New-Object System.Drawing.Point 12, 17),
+    (New-Object System.Drawing.Point 6, 22))
+$g.FillPolygon($accentBrush, $tail)
+# dots
+$g.FillRectangle($inkBrush, 6, 8, 3, 3)
+$g.FillRectangle($inkBrush, 11, 8, 3, 3)
+$g.FillRectangle($inkBrush, 16, 8, 3, 3)
+$g.Dispose(); Save-Bmp $bmp 'chat.bmp'; $bmp.Dispose()
+
+# --- TIntelligenceEmbeddings: vector dot grid ---
+$bmp, $g = New-Canvas
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$ambBrush = New-Object System.Drawing.SolidBrush $accent2
+$inkBrush = New-Object System.Drawing.SolidBrush $ink
+foreach ($row in 0..2) {
+    foreach ($col in 0..2) {
+        $x = 3 + $col * 7
+        $y = 3 + $row * 7
+        # vary the dots so it reads as a vector space, not a plain grid
+        if (($row + $col) % 3 -eq 0) { $b = $inkBrush; $s = 4 }
+        elseif (($row + $col) % 3 -eq 1) { $b = $accentBrush; $s = 5 }
+        else { $b = $ambBrush; $s = 3 }
+        $g.FillEllipse($b, $x, $y, $s, $s)
+    }
+}
+$g.Dispose(); Save-Bmp $bmp 'embeddings.bmp'; $bmp.Dispose()
+
+Write-Host 'done'
