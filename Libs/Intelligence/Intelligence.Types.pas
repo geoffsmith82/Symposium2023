@@ -38,6 +38,12 @@ type
   // it is freed by the component after the event returns.
   TIntelligenceStructuredEvent = procedure(Sender: TObject; const AResponse: TChatResponse; AParsed: TObject) of object;
   TIntelligenceFunctionCallEvent = procedure(Sender: TObject; const ADetail: string) of object;
+  // Runtime-only key sourcing. Fires at Open time with whatever the
+  // encrypted store held (often empty), letting the application supply a key
+  // from its own source - an environment variable, a vault, a prompt. The
+  // key exists only for this connection's lifetime: it is never written to
+  // Params, the DFM or any other persisted form.
+  TIntelligenceResolveKeyEvent = procedure(Sender: TObject; const AKeyName: string; var AKey: string) of object;
   TIntelligenceEmbeddingsEvent = procedure(Sender: TObject; const ATexts: TArray<string>; const AEmbeddings: TEmbeddings) of object;
   // AImages is freed by the component after the event returns; each entry's
   // url holds the generated image location (or base64 payload, per provider).

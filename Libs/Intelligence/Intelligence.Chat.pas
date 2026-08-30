@@ -122,6 +122,9 @@ type
     // Attaches an image (local file or URL) to the NEXT message sent.
     procedure AddUserImage(const AFileNameOrURL: string; const AMimeType: string = '');
     procedure ClearHistory;
+    // Seeds a prior turn into the history without sending anything - use it
+    // to restore a conversation persisted by the application.
+    procedure AddHistoryMessage(const ARole, AContent: string);
     // Function-calling: recorded here and replayed onto whichever provider
     // instance is current, so provider switches keep the tools.
     procedure RegisterFunctions(const AInstance: TObject);
@@ -257,6 +260,11 @@ procedure TIntelligenceChat.ClearHistory;
 begin
   FHistory.Clear;
   FServerConversationID := ''; // next send starts a fresh server-side thread
+end;
+
+procedure TIntelligenceChat.AddHistoryMessage(const ARole, AContent: string);
+begin
+  AppendHistory(ARole, AContent, nil);
 end;
 
 procedure TIntelligenceChat.RegisterFunctions(const AInstance: TObject);

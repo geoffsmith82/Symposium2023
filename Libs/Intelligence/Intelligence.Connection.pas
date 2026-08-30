@@ -106,6 +106,7 @@ type
     FOnBeforeConnect: TNotifyEvent;
     FOnAfterConnect: TNotifyEvent;
     FOnLog: TIntelligenceLogEvent;
+    FOnResolveApiKey: TIntelligenceResolveKeyEvent;
     procedure SetProvider(const AValue: string);
     procedure SetParams(AValue: TStrings);
     procedure SetApiKeyName(const AValue: string);
@@ -157,6 +158,9 @@ type
     property OnBeforeConnect: TNotifyEvent read FOnBeforeConnect write FOnBeforeConnect;
     property OnAfterConnect: TNotifyEvent read FOnAfterConnect write FOnAfterConnect;
     property OnLog: TIntelligenceLogEvent read FOnLog write FOnLog;
+    // Supply/override the API key at Open time from an application-owned
+    // source. Keys are still never stored in Params or the DFM.
+    property OnResolveApiKey: TIntelligenceResolveKeyEvent read FOnResolveApiKey write FOnResolveApiKey;
   end;
 
 implementation
@@ -524,6 +528,10 @@ begin
     Exit(''); // provider needs no key (e.g. Ollama)
 
   Result := TApiKeyStore.GetInstance.LoadApiKey(LKeyName);
+  // Let the application supply or override the key at runtime (env var,
+  // vault, prompt). Nothing is persisted - the value lives only in memory.
+  if Assigned(FOnResolveApiKey) then
+    FOnResolveApiKey(Self, LKeyName, Result);
   if Result.IsEmpty then
     raise EIntelligenceError.CreateFmt(
       'API key "%s" for provider %s is not configured. ' +
