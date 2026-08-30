@@ -18,6 +18,8 @@ uses
   uAttributes in '..\Libs\LLM\uAttributes.pas',
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
+  uLLM.OpenAI.Responses.Types in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas',
+  uLLM.OpenAI.Responses in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas',
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',
@@ -31,7 +33,13 @@ uses
   uEmbeddings in '..\Libs\Embeddings\uEmbeddings.pas',
   uEmbeddings.OpenAI in '..\Libs\Embeddings\uEmbeddings.OpenAI.pas',
   uEmbeddings.Microsoft.OpenAI in '..\Libs\Embeddings\uEmbeddings.Microsoft.OpenAI.pas',
-  uEmbeddings.Ollama in '..\Libs\Embeddings\uEmbeddings.Ollama.pas';
+  uEmbeddings.Ollama in '..\Libs\Embeddings\uEmbeddings.Ollama.pas',
+  uImageGeneration in '..\Libs\ImageGeneration\uImageGeneration.pas',
+  uDALLe2.DTO in '..\Libs\ImageGeneration\uDALLe2.DTO.pas',
+  uImageGeneration.OpenAI in '..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas',
+  uImageGeneration.XAI in '..\Libs\ImageGeneration\uImageGeneration.XAI.pas',
+  uImageGeneration.Replicate in '..\Libs\ImageGeneration\uImageGeneration.Replicate.pas',
+  Intelligence.Images in '..\Libs\Intelligence\Intelligence.Images.pas';
 
 {$R *.res}
 

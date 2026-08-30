@@ -79,6 +79,8 @@ type
     FSettings: TIntelligenceChatSettings;
     FStreaming: Boolean;
     FKeepHistory: Boolean;
+    FServerSideHistory: Boolean;
+    FServerConversationID: string;
     FMaxToolCallDepth: Integer;
     FHistory: TObjectList<TIntelligenceChatMessage>;
     FPendingAttachments: TArray<TIntelligenceAttachment>;
@@ -96,7 +98,7 @@ type
     procedure SyncFunctions(ALLM: TBaseLLM);
     procedure FreeParsedDeep(AObject: TObject);
     function BuildChatSettings(ALLM: TBaseLLM; ASchemaClass: TClass; const ASchemaName: string): TChatSettings;
-    function MaterializeMessages(ALLM: TBaseLLM): TObjectList<TChatMessage>;
+    function MaterializeMessages(ALLM: TBaseLLM; ANewestOnly: Boolean = False): TObjectList<TChatMessage>;
     procedure AppendHistory(const ARole, AContent: string; const AAttachments: TArray<TIntelligenceAttachment>);
     procedure DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
     function ParseStructured(ASchemaClass: TClass; const AContent: string): TObject;
@@ -126,6 +128,14 @@ type
     procedure RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
     property History: TObjectList<TIntelligenceChatMessage> read FHistory;
     property LastResponse: TChatResponse read FLastResponse;
+    // The server-side conversation handle (the provider's stored response
+    // id) once ServerSideHistory is active. Assign another chat's handle to
+    // FORK that conversation: any number of sessions can chain off the same
+    // stored context, each continuing independently from that point - the
+    // shared prefix is stored (and prompt-cached) server-side, never
+    // retransmitted. The seed turns live on the server, not in this
+    // component's local History.
+    property ConversationHandle: string read FServerConversationID write FServerConversationID;
     property Busy;
   published
     property Connection;
@@ -136,6 +146,13 @@ type
     property Settings: TIntelligenceChatSettings read FSettings write SetSettings;
     property Streaming: Boolean read FStreaming write FStreaming default False;
     property KeepHistory: Boolean read FKeepHistory write FKeepHistory default True;
+    // When True and the provider supports it (e.g. the OpenAIResponses
+    // provider), the conversation is stored server-side and only NEW
+    // messages are sent per request - prior turns are not re-transmitted.
+    // Requires KeepHistory=True; providers without support fall back to
+    // sending the full history. Local History is still recorded, so
+    // switching providers mid-conversation keeps working.
+    property ServerSideHistory: Boolean read FServerSideHistory write FServerSideHistory default False;
     // 0 = leave the provider default
     property MaxToolCallDepth: Integer read FMaxToolCallDepth write FMaxToolCallDepth default 0;
     property OnResponse: TIntelligenceResponseEvent read FOnResponse write FOnResponse;
@@ -239,6 +256,7 @@ end;
 procedure TIntelligenceChat.ClearHistory;
 begin
   FHistory.Clear;
+  FServerConversationID := ''; // next send starts a fresh server-side thread
 end;
 
 procedure TIntelligenceChat.RegisterFunctions(const AInstance: TObject);
@@ -334,7 +352,7 @@ begin
     ALLM.MaxToolCallDepth := FMaxToolCallDepth;
 end;
 
-function TIntelligenceChat.MaterializeMessages(ALLM: TBaseLLM): TObjectList<TChatMessage>;
+function TIntelligenceChat.MaterializeMessages(ALLM: TBaseLLM; ANewestOnly: Boolean): TObjectList<TChatMessage>;
 var
   LEntry: TIntelligenceChatMessage;
   LMsg: TChatMessage;
@@ -342,7 +360,14 @@ var
   LAttachment: TIntelligenceAttachment;
   LBytes: TBytes;
   LStream: TBytesStream;
+  LFirstIndex, LIndex: Integer;
 begin
+  // ANewestOnly: the server already holds the earlier turns (server-side
+  // history) - send just the system prompt and the newest entry
+  if ANewestOnly and (FHistory.Count > 0) then
+    LFirstIndex := FHistory.Count - 1
+  else
+    LFirstIndex := 0;
   Result := TObjectList<TChatMessage>.Create(True);
   try
     if FSystemPrompt.Text.Trim <> '' then
@@ -353,8 +378,9 @@ begin
       Result.Add(LMsg);
     end;
 
-    for LEntry in FHistory do
+    for LIndex := LFirstIndex to FHistory.Count - 1 do
     begin
+      LEntry := FHistory[LIndex];
       if Length(LEntry.Attachments) > 0 then
       begin
         LVision := ALLM.CreateChatVisionMessage;
@@ -597,6 +623,7 @@ var
   LStreaming: Boolean;
   LResponse: TChatResponse; // written by worker, read after completion
   LKeepHistory: Boolean;
+  LServerSide: Boolean;
 begin
   // A shared conversation history needs strict request ordering; stateless
   // one-shots (KeepHistory=False) may overlap freely.
@@ -608,6 +635,11 @@ begin
   LLLM := RequireLLM;
   SyncFunctions(LLLM);
 
+  // Server-side history: the provider stores the conversation; once a
+  // handle exists, only the newest turn is transmitted. Needs KeepHistory
+  // (the busy gate above then also protects the conversation handle).
+  LServerSide := FServerSideHistory and FKeepHistory and LLLM.SupportsServerSideHistory;
+
   if not FKeepHistory then
     FHistory.Clear;
   AppendHistory('user', AText, FPendingAttachments);
@@ -615,7 +647,12 @@ begin
 
   // Copy everything the worker needs BEFORE capture
   LSettings := BuildChatSettings(LLLM, ASchemaClass, ASchemaName);
-  LMessages := MaterializeMessages(LLLM);
+  if LServerSide then
+  begin
+    LSettings.store := True;
+    LSettings.PreviousResponseID := FServerConversationID;
+  end;
+  LMessages := MaterializeMessages(LLLM, LServerSide and (FServerConversationID <> ''));
   LStreaming := FStreaming;
   LKeepHistory := FKeepHistory;
 
@@ -657,6 +694,8 @@ begin
         Exit;
       end;
       FLastResponse := LResponse;
+      if LServerSide then
+        FServerConversationID := LResponse.Log_Id; // handle for the next turn (or a fork)
       if LKeepHistory then
         AppendHistory('assistant', LResponse.Content, nil);
       if Assigned(FOnResponse) then

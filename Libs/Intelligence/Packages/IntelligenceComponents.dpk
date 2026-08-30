@@ -48,6 +48,8 @@ contains
   uAttributes in '..\..\LLM\uAttributes.pas',
   uLLM.OpenAICompatible in '..\..\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\..\LLM\uLLM.OpenAI.pas',
+  uLLM.OpenAI.Responses.Types in '..\..\LLM\Responses\uLLM.OpenAI.Responses.Types.pas',
+  uLLM.OpenAI.Responses in '..\..\LLM\Responses\uLLM.OpenAI.Responses.pas',
   uLLM.Anthropic in '..\..\LLM\uLLM.Anthropic.pas',
   uLLM.Azure in '..\..\LLM\uLLM.Azure.pas',
   uLLM.Google.Gemini in '..\..\LLM\uLLM.Google.Gemini.pas',

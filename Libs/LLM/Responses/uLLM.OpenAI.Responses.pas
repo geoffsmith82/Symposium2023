@@ -58,6 +58,12 @@ type
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
     class function SupportsStructuredOutput: Boolean; override;
+    // Server-side conversation state: ChatCompletion honors
+    // TChatSettings.PreviousResponseID (chains onto that stored response,
+    // forcing store=true) and returns the new response id in Log_Id.
+    // Stateless here - callers own the id, so many sessions can fork off
+    // one stored context.
+    class function SupportsServerSideHistory: Boolean; override;
 
     property BaseURL: string read FBaseURL write FBaseURL;
   end;
@@ -107,6 +113,11 @@ begin
     end;
   end;
   Result := FModelInfo;
+end;
+
+class function TOpenAIResponses.SupportsServerSideHistory: Boolean;
+begin
+  Result := True;
 end;
 
 class function TOpenAIResponses.SupportsStructuredOutput: Boolean;
@@ -638,6 +649,13 @@ begin
       LParams.MaxOutputTokens := ChatConfig.max_tokens;
     if ChatConfig.store then
     begin
+      LParams.Store := True;
+      LParams.HasStore := True;
+    end;
+    if ChatConfig.PreviousResponseID <> '' then
+    begin
+      // Chain onto a stored response; the server supplies the earlier turns
+      LParams.PreviousResponseID := ChatConfig.PreviousResponseID;
       LParams.Store := True;
       LParams.HasStore := True;
     end;

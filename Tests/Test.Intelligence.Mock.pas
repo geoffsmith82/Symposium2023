@@ -39,6 +39,10 @@ type
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
     function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
     function Completion(const AQuestion: string; const AModel: string): string; override;
+    // Emulates server-side conversation state: honors
+    // ChatConfig.PreviousResponseID (asserted via LastSettings) and returns
+    // 'mock-resp-<n>' in Log_Id like TOpenAIResponses returns response ids.
+    class function SupportsServerSideHistory: Boolean; override;
   protected
     function GetModelInfo: TObjectList<uLLM.TBaseModelInfo>; override;
   end;
@@ -105,6 +109,7 @@ function TMockLLM.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectLi
 var
   LMsg: TChatMessage;
   LRoles, LContents: TArray<string>;
+  LCall: Integer;
 begin
   // Build capture data in locals first - concurrent requests may run this
   // on several worker threads at once; shared-field writes go under a lock
@@ -118,6 +123,7 @@ begin
   TMonitor.Enter(Self);
   try
     Inc(CallCount);
+    LCall := CallCount;
     CallThreadID := TThread.Current.ThreadID;
     FunctionsCountAtCall := Functions.Count;
     LastSettings := ChatConfig;
@@ -145,6 +151,12 @@ begin
   Result.Prompt_Tokens := 7;
   Result.Completion_Tokens := 5;
   Result.Total_Tokens := 12;
+  Result.Log_Id := 'mock-resp-' + LCall.ToString;
+end;
+
+class function TMockLLM.SupportsServerSideHistory: Boolean;
+begin
+  Result := True;
 end;
 
 function TMockLLM.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;

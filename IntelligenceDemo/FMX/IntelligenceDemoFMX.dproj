@@ -102,6 +102,8 @@
         <DCCReference Include="..\..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uLLM.OpenAICompatible.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uLLM.OpenAI.pas"/>
+        <DCCReference Include="..\..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas"/>
+        <DCCReference Include="..\..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uLLM.Anthropic.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uLLM.Azure.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uLLM.Google.Gemini.pas"/>
@@ -116,6 +118,12 @@
         <DCCReference Include="..\..\Libs\Embeddings\uEmbeddings.OpenAI.pas"/>
         <DCCReference Include="..\..\Libs\Embeddings\uEmbeddings.Microsoft.OpenAI.pas"/>
         <DCCReference Include="..\..\Libs\Embeddings\uEmbeddings.Ollama.pas"/>
+        <DCCReference Include="..\..\Libs\ImageGeneration\uImageGeneration.pas"/>
+        <DCCReference Include="..\..\Libs\ImageGeneration\uDALLe2.DTO.pas"/>
+        <DCCReference Include="..\..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas"/>
+        <DCCReference Include="..\..\Libs\ImageGeneration\uImageGeneration.XAI.pas"/>
+        <DCCReference Include="..\..\Libs\ImageGeneration\uImageGeneration.Replicate.pas"/>
+        <DCCReference Include="..\..\Libs\Intelligence\Intelligence.Images.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

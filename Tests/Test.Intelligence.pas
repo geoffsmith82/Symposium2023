@@ -98,6 +98,9 @@ type
     [Test] procedure Destroy_While_Busy_Is_Safe;
     [Test] procedure Context_Available_In_OnResponse;
     [Test] procedure Concurrent_OneShots_When_KeepHistory_False;
+    [Test] procedure ServerSideHistory_Sends_Only_Newest_Turn;
+    [Test] procedure ServerSideHistory_ClearHistory_Resets_Conversation;
+    [Test] procedure ServerSideHistory_Fork_Shares_Stored_Context;
   end;
 
   [TestFixture]
@@ -644,6 +647,84 @@ begin
   Assert.IsTrue(LFound1, 'req1 correlated to its response');
   Assert.IsTrue(LFound2, 'req2 correlated to its response');
   Assert.IsFalse(FChat.Busy);
+end;
+
+procedure TIntelligenceChatTests.ServerSideHistory_Sends_Only_Newest_Turn;
+var
+  LMock: TMockLLM;
+begin
+  FChat.ServerSideHistory := True;
+  FConnection.Open;
+  LMock := FConnection.LLM as TMockLLM;
+
+  // First turn: no handle yet - full (well, whole so far) history + store
+  FChat.Ask('one');
+  Assert.AreEqual(1, Length(LMock.LastContents));
+  Assert.AreEqual('one', LMock.LastContents[0]);
+  Assert.AreEqual('', LMock.LastSettings.PreviousResponseID);
+  Assert.IsTrue(LMock.LastSettings.store, 'first turn asks the server to store');
+  Assert.AreEqual('mock-resp-1', FChat.ConversationHandle, 'handle captured');
+
+  // Second turn: the server holds the earlier turns - only the newest user
+  // message goes over the wire, chained by previous response id
+  FChat.Ask('two');
+  Assert.AreEqual(4, FChat.History.Count, 'local history keeps every turn');
+  Assert.AreEqual(1, Length(LMock.LastContents), 'only the new turn was sent');
+  Assert.AreEqual('two', LMock.LastContents[0]);
+  Assert.AreEqual('mock-resp-1', LMock.LastSettings.PreviousResponseID);
+  Assert.AreEqual('mock-resp-2', FChat.ConversationHandle, 'handle advanced');
+
+  // Switching the mode off again resends the full conversation
+  FChat.ServerSideHistory := False;
+  FChat.Ask('three');
+  Assert.AreEqual(5, Length(LMock.LastContents), 'full history transmitted again');
+  Assert.AreEqual('', LMock.LastSettings.PreviousResponseID);
+end;
+
+procedure TIntelligenceChatTests.ServerSideHistory_ClearHistory_Resets_Conversation;
+begin
+  FChat.ServerSideHistory := True;
+  FChat.Ask('hello');
+  Assert.AreNotEqual('', FChat.ConversationHandle);
+  FChat.ClearHistory;
+  Assert.AreEqual('', FChat.ConversationHandle, 'ClearHistory starts a fresh server thread');
+end;
+
+procedure TIntelligenceChatTests.ServerSideHistory_Fork_Shares_Stored_Context;
+var
+  LMock: TMockLLM;
+  LSeedHandle: string;
+  LFork: TIntelligenceChat;
+begin
+  FChat.ServerSideHistory := True;
+  FConnection.Open;
+  LMock := FConnection.LLM as TMockLLM;
+
+  // Seed the shared context once
+  FChat.Ask('here is a large shared context');
+  LSeedHandle := FChat.ConversationHandle;
+
+  // A second session forks from the stored context: it never retransmits
+  // the seed, just chains its own turns off the same handle
+  LFork := TIntelligenceChat.Create(nil);
+  try
+    LFork.Connection := FConnection;
+    LFork.Asynchronous := False;
+    LFork.ServerSideHistory := True;
+    LFork.ConversationHandle := LSeedHandle;
+
+    LFork.Ask('branch question');
+    Assert.AreEqual(1, Length(LMock.LastContents), 'fork sent only its new turn');
+    Assert.AreEqual('branch question', LMock.LastContents[0]);
+    Assert.AreEqual(LSeedHandle, LMock.LastSettings.PreviousResponseID,
+      'fork chained off the seed handle');
+    Assert.AreNotEqual(LSeedHandle, LFork.ConversationHandle,
+      'fork continues on its own branch');
+    Assert.AreEqual(LSeedHandle, FChat.ConversationHandle,
+      'the original session''s handle is untouched');
+  finally
+    LFork.Free;
+  end;
 end;
 
 { TIntelligenceEmbeddingsTests }

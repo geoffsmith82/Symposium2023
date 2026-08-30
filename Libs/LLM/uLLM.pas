@@ -114,6 +114,11 @@ type
      frequency_penalty : Double;
      user : string;
      store : Boolean;
+     // Server-side conversation state (OpenAI Responses API): chain this
+     // request onto a stored response. Any number of requests may chain off
+     // the SAME id, so a stored context can be forked by several sessions
+     // (and shared prefixes hit the provider's prompt cache).
+     PreviousResponseID : string;
      ResponseSchema : TClass;
      ResponseSchemaName : string;
      class operator Initialize (out Dest: TChatSettings);
@@ -210,6 +215,12 @@ type
     class function CreateChatMessage: TChatMessage; virtual;
     class function CreateChatVisionMessage: TChatVisionMessage; virtual;
     class function SupportsStructuredOutput: Boolean; virtual;
+    // True when the provider honors TChatSettings.PreviousResponseID /
+    // store (server-side conversation state, e.g. the OpenAI Responses
+    // API) and returns the stored response id in TChatResponse.Log_Id.
+    // Callers keep the id themselves, so several independent sessions can
+    // chain off one stored context.
+    class function SupportsServerSideHistory: Boolean; virtual;
     class function SchemaFallbackPrompt(ASchema: TClass): string;
     procedure Log(const AMessage: string);
     property OnLog: TOnLog read FOnLog write FOnLog;
@@ -359,6 +370,11 @@ begin
 end;
 
 class function TBaseLLM.SupportsStructuredOutput: Boolean;
+begin
+  Result := False;
+end;
+
+class function TBaseLLM.SupportsServerSideHistory: Boolean;
 begin
   Result := False;
 end;

@@ -19,6 +19,7 @@ uses
   Intelligence.Providers,
   uLLM,
   uLLM.OpenAI,
+  uLLM.OpenAI.Responses,
   uLLM.Anthropic,
   uLLM.Google.Gemini,
   uLLM.Azure,
@@ -90,6 +91,16 @@ begin
       Result := TImageGenerationOpenAI.Create(AApiKey);
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- OpenAI Responses API (same key; supports server-side conversation
+  // state - enable via TIntelligenceChat.ServerSideHistory so only new
+  // messages are transmitted per turn). No SSE streaming yet ---
+  RegisterKeyOnlyProvider('OpenAIResponses', 'chatgpt_apikey', DEFAULT_MODEL_OPENAI,
+    [icChat, icFunctions, icStructuredOutput, icVision],
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TOpenAIResponses.Create(AApiKey);
+    end);
 
   // --- Anthropic ---
   RegisterKeyOnlyProvider('Anthropic', 'Claude_APIKey', DEFAULT_MODEL_ANTHROPIC,
