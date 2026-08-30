@@ -9,7 +9,8 @@ interface
 uses
   System.SysUtils,
   uLLM,
-  uEmbeddings;
+  uEmbeddings,
+  uDALLe2.DTO;
 
 type
   EIntelligenceError = class(Exception);
@@ -21,7 +22,8 @@ type
     icStructuredOutput,
     icFunctions,
     icVision,
-    icEmbeddings
+    icEmbeddings,
+    icImageGeneration
   );
   TIntelligenceCapabilities = set of TIntelligenceCapability;
 
@@ -37,6 +39,9 @@ type
   TIntelligenceStructuredEvent = procedure(Sender: TObject; const AResponse: TChatResponse; AParsed: TObject) of object;
   TIntelligenceFunctionCallEvent = procedure(Sender: TObject; const ADetail: string) of object;
   TIntelligenceEmbeddingsEvent = procedure(Sender: TObject; const ATexts: TArray<string>; const AEmbeddings: TEmbeddings) of object;
+  // AImages is freed by the component after the event returns; each entry's
+  // url holds the generated image location (or base64 payload, per provider).
+  TIntelligenceImagesEvent = procedure(Sender: TObject; const APrompt: string; AImages: TGeneratedImagesClass) of object;
 
 implementation
 

@@ -19,9 +19,12 @@ uses
   Intelligence.Connection,
   Intelligence.Chat,
   Intelligence.Embeddings,
+  Intelligence.Images,
   Test.Intelligence.Mock,
   uSchemaModels,
   uEmbeddings,
+  uImageGeneration,
+  uDALLe2.DTO,
   uLLM;
 
 type
@@ -109,6 +112,27 @@ type
     [Test] procedure EmbedSync_Returns_Vectors;
     [Test] procedure Async_Embed_Fires_OnEmbeddings;
     [Test] procedure Model_Property_Reaches_Service;
+  end;
+
+  [TestFixture]
+  TIntelligenceImageGenTests = class
+  private
+    FConnection: TIntelligenceConnection;
+    FImageGen: TIntelligenceImageGen;
+    FReceivedPrompt: string;
+    FReceivedUrls: TArray<string>;
+    FEventCount: Integer;
+    FErrors: TArray<string>;
+    procedure HandleImages(Sender: TObject; const APrompt: string; AImages: TGeneratedImagesClass);
+    procedure HandleError(Sender: TObject; AException: Exception);
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure GenerateSync_Returns_Images;
+    [Test] procedure Model_N_Size_Reach_Generator;
+    [Test] procedure Empty_Model_Uses_Provider_Default;
+    [Test] procedure Async_Generate_Fires_OnImages;
+    [Test] procedure Unsupported_Provider_Reports_Error;
   end;
 
 implementation
@@ -608,10 +632,118 @@ begin
   Assert.AreEqual('my-embed-model', MockEmbedLastModel);
 end;
 
+{ TIntelligenceImageGenTests }
+
+procedure TIntelligenceImageGenTests.Setup;
+begin
+  FConnection := TIntelligenceConnection.Create(nil);
+  FConnection.Provider := 'Mock';
+  FImageGen := TIntelligenceImageGen.Create(nil);
+  FImageGen.Connection := FConnection;
+  FImageGen.Asynchronous := False;
+  FImageGen.OnImages := HandleImages;
+  FImageGen.OnError := HandleError;
+  FReceivedPrompt := '';
+  FReceivedUrls := nil;
+  FEventCount := 0;
+  FErrors := nil;
+end;
+
+procedure TIntelligenceImageGenTests.TearDown;
+begin
+  FreeAndNil(FImageGen);
+  FreeAndNil(FConnection);
+  CheckSynchronize;
+end;
+
+procedure TIntelligenceImageGenTests.HandleImages(Sender: TObject; const APrompt: string; AImages: TGeneratedImagesClass);
+var
+  LData: TDataClass;
+begin
+  Inc(FEventCount);
+  FReceivedPrompt := APrompt;
+  // AImages is freed after the event returns - copy what we assert on
+  FReceivedUrls := nil;
+  for LData in AImages.data do
+    FReceivedUrls := FReceivedUrls + [LData.url];
+end;
+
+procedure TIntelligenceImageGenTests.HandleError(Sender: TObject; AException: Exception);
+begin
+  FErrors := FErrors + [AException.Message];
+end;
+
+procedure TIntelligenceImageGenTests.GenerateSync_Returns_Images;
+var
+  LImages: TGeneratedImagesClass;
+begin
+  FImageGen.N := 2;
+  LImages := FImageGen.GenerateSync('a delphi mascot');
+  try
+    Assert.AreEqual(2, Length(LImages.data));
+    Assert.AreEqual('mock://image/1', LImages.data[0].url);
+    Assert.AreEqual('mock://image/2', LImages.data[1].url);
+    Assert.AreEqual('a delphi mascot', MockImageLastPrompt);
+  finally
+    LImages.Free;
+  end;
+end;
+
+procedure TIntelligenceImageGenTests.Model_N_Size_Reach_Generator;
+var
+  LImages: TGeneratedImagesClass;
+begin
+  FImageGen.Model := 'my-image-model';
+  FImageGen.N := 3;
+  FImageGen.Size := DALLE512;
+  LImages := FImageGen.GenerateSync('x');
+  LImages.Free;
+  Assert.AreEqual('my-image-model', MockImageLastModel);
+  Assert.AreEqual(3, MockImageLastN);
+  Assert.IsTrue(MockImageLastSize = DALLE512, 'size reaches the generator');
+end;
+
+procedure TIntelligenceImageGenTests.Empty_Model_Uses_Provider_Default;
+var
+  LImages: TGeneratedImagesClass;
+begin
+  LImages := FImageGen.GenerateSync('x');
+  LImages.Free;
+  Assert.AreEqual('mock-image', MockImageLastModel);
+end;
+
+procedure TIntelligenceImageGenTests.Async_Generate_Fires_OnImages;
+var
+  LDeadline: TDateTime;
+begin
+  FImageGen.Asynchronous := True;
+  FImageGen.N := 2;
+  FImageGen.Generate('sunset over water');
+  LDeadline := Now + (10 / SecsPerDay);
+  while FImageGen.Busy and (Now < LDeadline) do
+    CheckSynchronize(10);
+  CheckSynchronize;
+  Assert.AreEqual(1, FEventCount);
+  Assert.AreEqual('sunset over water', FReceivedPrompt);
+  Assert.AreEqual(2, Length(FReceivedUrls));
+  Assert.AreEqual('mock://image/1', FReceivedUrls[0]);
+end;
+
+procedure TIntelligenceImageGenTests.Unsupported_Provider_Reports_Error;
+begin
+  FConnection.Provider := 'Mock2'; // chat-only mock
+  Assert.WillRaise(
+    procedure
+    begin
+      FImageGen.GenerateSync('x');
+    end, EIntelligenceError);
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TIntelligenceRegistryTests);
   TDUnitX.RegisterTestFixture(TIntelligenceConnectionTests);
   TDUnitX.RegisterTestFixture(TIntelligenceChatTests);
   TDUnitX.RegisterTestFixture(TIntelligenceEmbeddingsTests);
+  TDUnitX.RegisterTestFixture(TIntelligenceImageGenTests);
 
 end.

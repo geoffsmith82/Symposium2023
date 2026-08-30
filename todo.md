@@ -204,8 +204,9 @@ provider-agnostic. API keys are **only** resolved from the encrypted `ApiKeyStor
 - [x] Runtime package `IntelligenceComponents` (Win32+Win64, `{$RUNONLY}`, requires only rtl+RESTComponents — no VCL/FMX) + design package `dclIntelligenceComponents` (Win64) with palette icons and a Provider dropdown property editor
 - [x] VCL + FMX demos (`IntelligenceDemo/`) — zero provider-specific code; provider switchable mid-conversation
 - [x] Drive-by: LLMLister `'Deekseek_Key'` typo → `'Deepseek_Key'` (silently broke DeepSeek listing)
+- [x] **`TIntelligenceImageGen`** (2026-08-30) — image generation on the same base: `Generate` (async, `OnImages`, result freed after the event) / `GenerateSync` (caller owns); `Model`/`N`/`Size` published; providers OpenAI (`gpt-image-1`), XAI (`grok-2-image-1212`) and a new image-only Replicate entry (`Replicate_APIKey`; Model must name a catalog model). Imagen left out (its OAuth token retrieval is a stub). 5 new offline tests (suite 149 green)
 - [ ] Install `dclIntelligenceComponents.bpl` in the IDE (user step) to see the palette page "Intelligence"
-- [ ] Future components on the same base: TTS / STT / image generation
+- [ ] Future components on the same base: TTS / STT
 
 ## Architecture Strengths (Keep Doing)
 

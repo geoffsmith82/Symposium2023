@@ -23,7 +23,8 @@ uses
   Intelligence.Types,
   Intelligence.Providers,
   uLLM,
-  uEmbeddings;
+  uEmbeddings,
+  uImageGeneration;
 
 type
   TIntelligenceConnection = class;
@@ -112,6 +113,10 @@ type
     // Constructs an embedding service for the current provider; caller owns
     // it. Raises (naming the capable providers) when unsupported.
     function CreateEmbeddingService: TEmbeddingService;
+    // Constructs an image generator for the current provider; caller owns
+    // it. Raises (naming the capable providers) when unsupported.
+    function CreateImageGenerator: TBaseImageGeneration;
+    function DefaultImageModel: string;
     procedure RegisterClient(AClient: TIntelligenceComponent);
     procedure UnregisterClient(AClient: TIntelligenceComponent);
     // The underlying provider instance; auto-opens on first access.
@@ -612,6 +617,31 @@ begin
   finally
     LResolved.Free;
   end;
+end;
+
+function TIntelligenceConnection.CreateImageGenerator: TBaseImageGeneration;
+var
+  LInfo: TIntelligenceProviderInfo;
+  LKey: string;
+  LResolved: TStringList;
+begin
+  LInfo := RequireProviderInfo;
+  if not Assigned(LInfo.ImageFactory) then
+    raise EIntelligenceError.CreateFmt(
+      'Provider "%s" does not support image generation. Providers with image generation: %s',
+      [LInfo.Name, string.Join(', ', TIntelligenceProviders.ImageProviderNames)]);
+  LKey := ResolveApiKey(LInfo);
+  LResolved := BuildResolvedParams(LInfo);
+  try
+    Result := LInfo.ImageFactory(LKey, LResolved);
+  finally
+    LResolved.Free;
+  end;
+end;
+
+function TIntelligenceConnection.DefaultImageModel: string;
+begin
+  Result := RequireProviderInfo.DefaultImageModel;
 end;
 
 end.

@@ -15,13 +15,15 @@ uses
   System.Generics.Defaults,
   Intelligence.Types,
   uLLM,
-  uEmbeddings;
+  uEmbeddings,
+  uImageGeneration;
 
 type
   // AApiKey is already resolved (empty when the provider needs no key);
   // AResolvedParams holds Params merged with store settings and defaults.
   TIntelligenceChatFactory = reference to function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM;
   TIntelligenceEmbeddingFactory = reference to function(const AApiKey: string; AResolvedParams: TStrings): TEmbeddingService;
+  TIntelligenceImageFactory = reference to function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration;
 
   // Declarative parameter: Params value -> ApiKeyStore setting -> default.
   TIntelligenceParamDef = record
@@ -37,10 +39,12 @@ type
     ApiKeyName: string;         // default TApiKeyStore key name; '' = no key needed
     DefaultModel: string;
     DefaultEmbeddingModel: string;
+    DefaultImageModel: string;
     Capabilities: TIntelligenceCapabilities;
     ParamDefs: TArray<TIntelligenceParamDef>;
     ChatFactory: TIntelligenceChatFactory;           // nil = no chat support
     EmbeddingFactory: TIntelligenceEmbeddingFactory; // nil = no embeddings support
+    ImageFactory: TIntelligenceImageFactory;         // nil = no image generation
   end;
 
   TIntelligenceProviders = class
@@ -48,7 +52,7 @@ type
     class var FProviders: TDictionary<string, TIntelligenceProviderInfo>;
     class var FLock: TObject;
     class function Registry: TDictionary<string, TIntelligenceProviderInfo>;
-    class function NamesWhere(AChat, AEmbedding: Boolean): TArray<string>;
+    class function NamesWhere(AChat, AEmbedding, AImage: Boolean): TArray<string>;
     class destructor Destroy;
   public
     class procedure RegisterProvider(const AInfo: TIntelligenceProviderInfo);
@@ -59,6 +63,7 @@ type
     class function ProviderNames: TArray<string>;
     class function ChatProviderNames: TArray<string>;
     class function EmbeddingProviderNames: TArray<string>;
+    class function ImageProviderNames: TArray<string>;
   end;
 
 implementation
@@ -150,7 +155,7 @@ begin
   end;
 end;
 
-class function TIntelligenceProviders.NamesWhere(AChat, AEmbedding: Boolean): TArray<string>;
+class function TIntelligenceProviders.NamesWhere(AChat, AEmbedding, AImage: Boolean): TArray<string>;
 var
   LRegistry: TDictionary<string, TIntelligenceProviderInfo>;
   LList: TList<string>;
@@ -167,6 +172,8 @@ begin
           Continue;
         if AEmbedding and not Assigned(LInfo.EmbeddingFactory) then
           Continue;
+        if AImage and not Assigned(LInfo.ImageFactory) then
+          Continue;
         LList.Add(LInfo.Name);
       end;
     finally
@@ -181,17 +188,22 @@ end;
 
 class function TIntelligenceProviders.ProviderNames: TArray<string>;
 begin
-  Result := NamesWhere(False, False);
+  Result := NamesWhere(False, False, False);
 end;
 
 class function TIntelligenceProviders.ChatProviderNames: TArray<string>;
 begin
-  Result := NamesWhere(True, False);
+  Result := NamesWhere(True, False, False);
 end;
 
 class function TIntelligenceProviders.EmbeddingProviderNames: TArray<string>;
 begin
-  Result := NamesWhere(False, True);
+  Result := NamesWhere(False, True, False);
+end;
+
+class function TIntelligenceProviders.ImageProviderNames: TArray<string>;
+begin
+  Result := NamesWhere(False, False, True);
 end;
 
 end.

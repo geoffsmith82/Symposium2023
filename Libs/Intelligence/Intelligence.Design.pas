@@ -30,7 +30,8 @@ uses
   Intelligence.Providers.Builtin,
   Intelligence.Connection,
   Intelligence.Chat,
-  Intelligence.Embeddings;
+  Intelligence.Embeddings,
+  Intelligence.Images;
 
 { TIntelligenceProviderProperty }
 
@@ -55,7 +56,8 @@ begin
   // dropdown would be empty.
   RegisterBuiltInProviders;
   RegisterComponents('Intelligence',
-    [TIntelligenceConnection, TIntelligenceChat, TIntelligenceEmbeddings]);
+    [TIntelligenceConnection, TIntelligenceChat, TIntelligenceEmbeddings,
+     TIntelligenceImageGen]);
   RegisterPropertyEditor(TypeInfo(string), TIntelligenceConnection, 'Provider',
     TIntelligenceProviderProperty);
 end;

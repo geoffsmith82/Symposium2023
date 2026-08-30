@@ -1,0 +1,110 @@
+unit Intelligence.Images;
+
+// TIntelligenceImageGen - provider-agnostic image generation component
+// sharing the TIntelligenceConnection provider namespace. Async by default
+// with OnImages on the main thread (the result object is freed after the
+// event returns); GenerateSync hands ownership to the caller.
+
+interface
+
+uses
+  System.SysUtils,
+  System.Classes,
+  Intelligence.Types,
+  Intelligence.Connection,
+  uImageGeneration,
+  uDALLe2.DTO;
+
+type
+  TIntelligenceImageGen = class(TIntelligenceComponent)
+  private
+    FModel: string;
+    FN: Integer;
+    FSize: TDALLESize;
+    FOnImages: TIntelligenceImagesEvent;
+    function RunGenerate(const APrompt: string): TGeneratedImagesClass;
+  public
+    constructor Create(AOwner: TComponent); override;
+    // Async (honors Asynchronous): result arrives in OnImages and is freed
+    // by the component after the event returns.
+    procedure Generate(const APrompt: string);
+    // Blocking; the caller owns the returned object.
+    function GenerateSync(const APrompt: string): TGeneratedImagesClass;
+    property Busy;
+  published
+    property Connection;
+    property Asynchronous;
+    // Image model; empty uses the provider's default image model.
+    property Model: string read FModel write FModel;
+    // Number of images per request.
+    property N: Integer read FN write FN default 1;
+    property Size: TDALLESize read FSize write FSize default DALLE1024;
+    property OnImages: TIntelligenceImagesEvent read FOnImages write FOnImages;
+    property OnError;
+    property OnBusyChanged;
+  end;
+
+implementation
+
+{ TIntelligenceImageGen }
+
+constructor TIntelligenceImageGen.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  FN := 1;
+  FSize := DALLE1024;
+end;
+
+function TIntelligenceImageGen.RunGenerate(const APrompt: string): TGeneratedImagesClass;
+var
+  LGenerator: TBaseImageGeneration;
+  LModel: string;
+begin
+  LModel := FModel;
+  if LModel.IsEmpty then
+    LModel := RequireConnection.DefaultImageModel;
+  if LModel.IsEmpty then
+    raise EIntelligenceError.CreateFmt(
+      '%s: no image model - set Model (provider "%s" has no default)',
+      [Name, RequireConnection.Provider]);
+  LGenerator := RequireConnection.CreateImageGenerator;
+  try
+    Result := LGenerator.Generate(APrompt, FN, FSize, LModel);
+  finally
+    LGenerator.Free;
+  end;
+end;
+
+procedure TIntelligenceImageGen.Generate(const APrompt: string);
+var
+  LPrompt: string;
+  LResult: TGeneratedImagesClass;
+begin
+  LPrompt := APrompt; // copy the const string before capture
+  RunRequest(
+    procedure
+    begin
+      LResult := RunGenerate(LPrompt);
+    end,
+    procedure(AError: Exception)
+    begin
+      if Assigned(AError) then
+      begin
+        HandleError(AError);
+        Exit;
+      end;
+      try
+        if Assigned(FOnImages) then
+          FOnImages(Self, LPrompt, LResult);
+      finally
+        LResult.Free;
+      end;
+    end);
+end;
+
+function TIntelligenceImageGen.GenerateSync(const APrompt: string): TGeneratedImagesClass;
+begin
+  Result := RunGenerate(APrompt);
+end;
+
+end.

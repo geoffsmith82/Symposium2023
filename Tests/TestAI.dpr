@@ -69,6 +69,7 @@ uses
   Intelligence.Connection in '..\Libs\Intelligence\Intelligence.Connection.pas',
   Intelligence.Chat in '..\Libs\Intelligence\Intelligence.Chat.pas',
   Intelligence.Embeddings in '..\Libs\Intelligence\Intelligence.Embeddings.pas',
+  Intelligence.Images in '..\Libs\Intelligence\Intelligence.Images.pas',
   Test.Intelligence.Mock in 'Test.Intelligence.Mock.pas',
   Test.Intelligence in 'Test.Intelligence.pas',
   Test.Intelligence.Live in 'Test.Intelligence.Live.pas',

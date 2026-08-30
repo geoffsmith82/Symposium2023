@@ -78,4 +78,27 @@ foreach ($row in 0..2) {
 }
 $g.Dispose(); Save-Bmp $bmp 'embeddings.bmp'; $bmp.Dispose()
 
+# --- TIntelligenceImageGen: framed picture (mountains + sun) ---
+$bmp, $g = New-Canvas
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$ambBrush = New-Object System.Drawing.SolidBrush $accent2
+$inkBrush = New-Object System.Drawing.SolidBrush $ink
+$inkPen = New-Object System.Drawing.Pen $ink, 2
+# frame
+$g.DrawRectangle($inkPen, 2, 3, 20, 18)
+# sun
+$g.FillEllipse($ambBrush, 14, 6, 5, 5)
+# mountains
+$m1 = [System.Drawing.Point[]]@(
+    (New-Object System.Drawing.Point 3, 20),
+    (New-Object System.Drawing.Point 9, 11),
+    (New-Object System.Drawing.Point 15, 20))
+$g.FillPolygon($accentBrush, $m1)
+$m2 = [System.Drawing.Point[]]@(
+    (New-Object System.Drawing.Point 11, 20),
+    (New-Object System.Drawing.Point 16, 14),
+    (New-Object System.Drawing.Point 21, 20))
+$g.FillPolygon($inkBrush, $m2)
+$g.Dispose(); Save-Bmp $bmp 'images.bmp'; $bmp.Dispose()
+
 Write-Host 'done'

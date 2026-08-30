@@ -32,7 +32,11 @@ uses
   uEmbeddings,
   uEmbeddings.OpenAI,
   uEmbeddings.Microsoft.OpenAI,
-  uEmbeddings.Ollama;
+  uEmbeddings.Ollama,
+  uImageGeneration,
+  uImageGeneration.OpenAI,
+  uImageGeneration.XAI,
+  uImageGeneration.Replicate;
 
 var
   GRegistered: Boolean = False;
@@ -68,7 +72,8 @@ begin
   LInfo.ApiKeyName := 'chatgpt_apikey';
   LInfo.DefaultModel := DEFAULT_MODEL_OPENAI;
   LInfo.DefaultEmbeddingModel := DEFAULT_EMBEDDING_MODEL_OPENAI;
-  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings];
+  LInfo.DefaultImageModel := 'gpt-image-1';
+  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings, icImageGeneration];
   LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
@@ -78,6 +83,11 @@ begin
     function(const AApiKey: string; AResolvedParams: TStrings): TEmbeddingService
     begin
       Result := TEmbeddingsOpenAI.Create(AApiKey);
+    end;
+  LInfo.ImageFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration
+    begin
+      Result := TImageGenerationOpenAI.Create(AApiKey);
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 
@@ -128,13 +138,37 @@ begin
       Result := TGroqLLM.Create(AApiKey);
     end);
 
-  // --- xAI ---
-  RegisterKeyOnlyProvider('XAI', 'X_AI', DEFAULT_MODEL_XAI,
-    CHAT_CAPS + [icStructuredOutput, icVision],
+  // --- xAI (chat + image generation) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'XAI';
+  LInfo.ApiKeyName := 'X_AI';
+  LInfo.DefaultModel := DEFAULT_MODEL_XAI;
+  LInfo.DefaultImageModel := 'grok-2-image-1212';
+  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icImageGeneration];
+  LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
       Result := TXGrokAI.Create(AApiKey);
-    end);
+    end;
+  LInfo.ImageFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration
+    begin
+      Result := TImageGenerationXAI.Create(AApiKey);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- Replicate (image generation only; Model must name a model from the
+  // Replicate catalog - there is no stable default) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'Replicate';
+  LInfo.ApiKeyName := 'Replicate_APIKey';
+  LInfo.Capabilities := [icImageGeneration];
+  LInfo.ImageFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration
+    begin
+      Result := TImageGenerationReplicate.Create(AApiKey);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
 
   // --- OpenRouter ---
   RegisterKeyOnlyProvider('OpenRouter', 'OpenRouter_APIKey', DEFAULT_MODEL_OPENROUTER,

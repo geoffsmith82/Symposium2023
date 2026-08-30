@@ -15,7 +15,9 @@ uses
   Intelligence.Providers,
   uLLM,
   uLLM.Functions,
-  uEmbeddings;
+  uEmbeddings,
+  uImageGeneration,
+  uDALLe2.DTO;
 
 type
   TMockLLM = class(TBaseLLM)
@@ -51,6 +53,14 @@ type
     function GetModelInfo: TObjectList<uEmbeddings.TBaseModelInfo>; override;
   end;
 
+  TMockImageGen = class(TBaseImageGeneration)
+  public
+    constructor Create;
+    function Generate(const prompt: string; n: Integer; size: TDALLESize; const modelVersion: string): TGeneratedImagesClass; override;
+  protected
+    function GetModelInfo: TObjectList<TImageModelInfo>; override;
+  end;
+
 // The most recently constructed LLM, for test inspection (kept alive by the
 // connection until it closes)
 var
@@ -59,6 +69,11 @@ var
   // captures live at unit level
   MockEmbedLastTexts: TArray<string>;
   MockEmbedLastModel: string;
+  // Image generators likewise
+  MockImageLastPrompt: string;
+  MockImageLastModel: string;
+  MockImageLastN: Integer;
+  MockImageLastSize: TDALLESize;
 
 procedure RegisterMockProviders;
 
@@ -185,6 +200,37 @@ begin
   Result := FModelInfo;
 end;
 
+{ TMockImageGen }
+
+constructor TMockImageGen.Create;
+begin
+  inherited Create('');
+end;
+
+function TMockImageGen.Generate(const prompt: string; n: Integer; size: TDALLESize; const modelVersion: string): TGeneratedImagesClass;
+var
+  LData: TArray<TDataClass>;
+  i: Integer;
+begin
+  MockImageLastPrompt := prompt;
+  MockImageLastModel := modelVersion;
+  MockImageLastN := n;
+  MockImageLastSize := size;
+  Result := TGeneratedImagesClass.Create;
+  SetLength(LData, n);
+  for i := 0 to n - 1 do
+  begin
+    LData[i] := TDataClass.Create;
+    LData[i].url := 'mock://image/' + (i + 1).ToString;
+  end;
+  Result.data := LData;
+end;
+
+function TMockImageGen.GetModelInfo: TObjectList<TImageModelInfo>;
+begin
+  Result := FModelInfo;
+end;
+
 var
   GRegistered: Boolean = False;
 
@@ -201,7 +247,8 @@ begin
   LInfo.Name := 'Mock';
   LInfo.DefaultModel := 'mock-model';
   LInfo.DefaultEmbeddingModel := 'mock-embed';
-  LInfo.Capabilities := [icChat, icStreaming, icStructuredOutput, icFunctions, icEmbeddings];
+  LInfo.DefaultImageModel := 'mock-image';
+  LInfo.Capabilities := [icChat, icStreaming, icStructuredOutput, icFunctions, icEmbeddings, icImageGeneration];
   LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
@@ -211,6 +258,11 @@ begin
     function(const AApiKey: string; AResolvedParams: TStrings): TEmbeddingService
     begin
       Result := TMockEmbeddingService.Create;
+    end;
+  LInfo.ImageFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration
+    begin
+      Result := TMockImageGen.Create;
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 
