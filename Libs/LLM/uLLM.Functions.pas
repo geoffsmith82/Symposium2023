@@ -13,9 +13,15 @@ uses
   ;
 
 type
+  // Handler for anonymous-method tool registrations; receives the parsed
+  // argument object (owned by the registry) and returns the tool result.
+  TFunctionHandler = reference to function(const AArguments: TJSONObject): string;
+
   TFunctionDescription = class
-    Name: string;
+    Name: string;        // wire name presented to the model
+    MethodName: string;  // Delphi method name used for RTTI dispatch
     Method: System.TMethod;
+    Handler: TFunctionHandler; // set instead of Method for anonymous tools
     Description: string;
     Parameters: TJSONObject;
     constructor Create(const AName, ADescription: string; const AParameters: TJSONObject);
@@ -35,13 +41,25 @@ type
     function ExtractArguments(const AJSONObject: TJSONObject): TJSONObject; virtual;
     // Some providers (Gemini) reject additionalProperties in parameter schemas
     function EmitAdditionalProperties: Boolean; virtual;
-    procedure InvokeFunctionFromJSON(const Method: System.TMethod; const JSONObject: TJSONObject; out ReturnValue: string); virtual;
+    procedure InvokeFunctionFromJSON(const ADescription: TFunctionDescription; const JSONObject: TJSONObject; out ReturnValue: string); virtual;
     function GenerateParameterJSON(Method: TRttiMethod): TJSONObject; virtual;
     function GetJSONTypeFromRTTI(AType: TRttiType): string;
+    procedure AddDescription(ADescription: TFunctionDescription);
+    procedure RegisterRttiMethod(const AMethodRtti: TRttiMethod; const AInstance: TObject; ASkipIfRegistered: Boolean = False);
+    function JSONValueToTValue(AValue: TJSONValue; AType: TRttiType; AOwnedObjects: TObjectList<TObject>): TValue;
+    function DefaultTValueFor(AType: TRttiType): TValue;
   public
     constructor Create;
     destructor Destroy; override;
-    procedure RegisterFunction(const Func: Pointer; const Instance: TObject); virtual;
+    // Registers every method of AInstance that carries [FunctionDescription].
+    // The wire name is the method name, or [FunctionName('...')] if present.
+    procedure RegisterFunctions(const AInstance: TObject); virtual;
+    // Registers a single method by code pointer. Raises if the pointer does
+    // not match a method with RTTI on AInstance's class.
+    procedure RegisterFunction(const Func: Pointer; const Instance: TObject); overload; virtual;
+    // Registers an anonymous handler with an explicit JSON-schema parameters
+    // object (ownership of AParametersSchema transfers to the registry).
+    procedure RegisterFunction(const AName, ADescription: string; AParametersSchema: TJSONObject; const AHandler: TFunctionHandler); overload;
     procedure InvokeFunction(const JSONObject: TJSONObject; out ReturnValue: string); virtual;
     function GetAvailableFunctionsJSON(UseStrict: Boolean = True): TJSONArray; virtual;
     function Count: Integer;
@@ -51,7 +69,10 @@ type
 implementation
 
 uses
+  PasDantic.SchemaGenerator,
   uLLM;
+
+{ TFunctionDescription }
 
 constructor TFunctionDescription.Create(const AName, ADescription: string; const AParameters: TJSONObject);
 begin
@@ -59,6 +80,14 @@ begin
   Description := ADescription;
   Parameters := AParameters;
 end;
+
+destructor TFunctionDescription.Destroy;
+begin
+  FreeAndNil(Parameters);
+  inherited;
+end;
+
+{ TFunctionRegistry }
 
 function TFunctionRegistry.Count: Integer;
 begin
@@ -76,20 +105,80 @@ begin
   inherited;
 end;
 
-procedure TFunctionRegistry.RegisterFunction(const Func: Pointer; const Instance: TObject);
+procedure TFunctionRegistry.AddDescription(ADescription: TFunctionDescription);
+begin
+  if FMethods.ContainsKey(ADescription.Name) then
+  begin
+    var LName := ADescription.Name;
+    ADescription.Free;
+    raise ELLMFunctionError.CreateFmt('A function named "%s" is already registered', [LName]);
+  end;
+  FMethods.Add(ADescription.Name, ADescription);
+end;
+
+procedure TFunctionRegistry.RegisterRttiMethod(const AMethodRtti: TRttiMethod; const AInstance: TObject; ASkipIfRegistered: Boolean);
 var
-  Method: TMethod;
+  LName: string;
+  LDescription: string;
+  Attr: TCustomAttribute;
+  LInfo: TFunctionDescription;
+begin
+  LName := AMethodRtti.Name;
+  LDescription := '';
+  for Attr in AMethodRtti.GetAttributes do
+  begin
+    if Attr is FunctionDescriptionAttribute then
+      LDescription := FunctionDescriptionAttribute(Attr).Description;
+    if Attr is FunctionNameAttribute then
+      LName := FunctionNameAttribute(Attr).Name;
+  end;
+
+  // A scan can see the same method twice (override + inherited declaration);
+  // GetMethods lists the most-derived first, so keeping the first wins.
+  if ASkipIfRegistered and FMethods.ContainsKey(LName) then
+    Exit;
+
+  LInfo := TFunctionDescription.Create(LName, LDescription, GenerateParameterJSON(AMethodRtti));
+  LInfo.MethodName := AMethodRtti.Name;
+  LInfo.Method.Code := AMethodRtti.CodeAddress;
+  LInfo.Method.Data := AInstance;
+  AddDescription(LInfo);
+end;
+
+procedure TFunctionRegistry.RegisterFunctions(const AInstance: TObject);
+var
   Context: TRttiContext;
   Typ: TRttiType;
   MethodRtti: TRttiMethod;
-  Parameters: TJSONObject;
-  FunctionDescription: string;
   Attr: TCustomAttribute;
-  functionInfo: TFunctionDescription;
+  LFound: Boolean;
 begin
-  Method.Code := Func;
-  Method.Data := Instance;
+  Context := TRttiContext.Create;
+  try
+    Typ := Context.GetType(AInstance.ClassType);
+    for MethodRtti in Typ.GetMethods do
+    begin
+      LFound := False;
+      for Attr in MethodRtti.GetAttributes do
+        if Attr is FunctionDescriptionAttribute then
+        begin
+          LFound := True;
+          Break;
+        end;
+      if LFound then
+        RegisterRttiMethod(MethodRtti, AInstance, True);
+    end;
+  finally
+    Context.Free;
+  end;
+end;
 
+procedure TFunctionRegistry.RegisterFunction(const Func: Pointer; const Instance: TObject);
+var
+  Context: TRttiContext;
+  Typ: TRttiType;
+  MethodRtti: TRttiMethod;
+begin
   Context := TRttiContext.Create;
   try
     Typ := Context.GetType(Instance.ClassType);
@@ -97,26 +186,31 @@ begin
     begin
       if MethodRtti.CodeAddress = Func then
       begin
-        // Get the function description from the attribute
-        FunctionDescription := '';
-        for Attr in MethodRtti.GetAttributes do
-        begin
-          if Attr is FunctionDescriptionAttribute then
-          begin
-            FunctionDescription := FunctionDescriptionAttribute(Attr).Description;
-            Break;
-          end;
-        end;
-        Parameters := GenerateParameterJSON(MethodRtti);
-        functionInfo := TFunctionDescription.Create(MethodRtti.Name, FunctionDescription, Parameters);
-        functionInfo.Method := Method;
-        FMethods.Add(MethodRtti.Name, functionInfo);
-        Break;
+        RegisterRttiMethod(MethodRtti, Instance);
+        Exit;
       end;
     end;
   finally
     Context.Free;
   end;
+  raise ELLMFunctionError.CreateFmt(
+    'RegisterFunction: the method pointer was not found on %s. ' +
+    'Ensure the method is public or published (has RTTI), or use RegisterFunctions.',
+    [Instance.ClassName]);
+end;
+
+procedure TFunctionRegistry.RegisterFunction(const AName, ADescription: string; AParametersSchema: TJSONObject; const AHandler: TFunctionHandler);
+var
+  LInfo: TFunctionDescription;
+begin
+  if not Assigned(AHandler) then
+  begin
+    AParametersSchema.Free;
+    raise ELLMFunctionError.Create('RegisterFunction: a handler is required');
+  end;
+  LInfo := TFunctionDescription.Create(AName, ADescription, AParametersSchema);
+  LInfo.Handler := AHandler;
+  AddDescription(LInfo);
 end;
 
 function TFunctionRegistry.GenerateParameterJSON(Method: TRttiMethod): TJSONObject;
@@ -128,31 +222,69 @@ var
   Attr: TCustomAttribute;
   ParamDesc: string;
   ParamObj: TJSONObject;
-  ParamType: string;
+  LOptional: Boolean;
+  LElemType: TRttiType;
 begin
   Properties := TJSONObject.Create;
   RequiredArray := TJSONArray.Create;
   for Param in Method.GetParameters do
   begin
     ParamDesc := '';
+    LOptional := False;
     for Attr in Param.GetAttributes do
     begin
       if Attr is ParamDescriptionAttribute then
-      begin
         ParamDesc := ParamDescriptionAttribute(Attr).Description;
-        Break;
-      end;
+      if Attr is OptionalParamAttribute then
+        LOptional := True;
     end;
 
-    ParamType := GetJSONTypeFromRTTI(Param.ParamType);
+    case Param.ParamType.TypeKind of
+      tkEnumeration:
+        if Param.ParamType.Handle = TypeInfo(Boolean) then
+        begin
+          ParamObj := TJSONObject.Create;
+          ParamObj.AddPair('type', 'boolean');
+        end
+        else
+        begin
+          // Enums become string enums using the RTTI names
+          ParamObj := TJSONObject.Create;
+          ParamObj.AddPair('type', 'string');
+          var LEnumArr := TJSONArray.Create;
+          var LOrd := Param.ParamType.AsOrdinal;
+          for var i := LOrd.MinValue to LOrd.MaxValue do
+            LEnumArr.Add(GetEnumName(Param.ParamType.Handle, i));
+          ParamObj.AddPair('enum', LEnumArr);
+        end;
+      tkDynArray:
+        begin
+          ParamObj := TJSONObject.Create;
+          ParamObj.AddPair('type', 'array');
+          LElemType := TRttiDynamicArrayType(Param.ParamType).ElementType;
+          if Assigned(LElemType) then
+          begin
+            if LElemType.TypeKind = tkClass then
+              ParamObj.AddPair('items', GenerateJSONSchema(LElemType.AsInstance.MetaclassType))
+            else
+              ParamObj.AddPair('items',
+                TJSONObject.Create.AddPair('type', GetJSONTypeFromRTTI(LElemType)));
+          end;
+        end;
+      tkClass:
+        // Nested object parameters described via the PasDantic schema
+        ParamObj := GenerateJSONSchema(Param.ParamType.AsInstance.MetaclassType);
+    else
+      ParamObj := TJSONObject.Create;
+      ParamObj.AddPair('type', GetJSONTypeFromRTTI(Param.ParamType));
+    end;
 
-    ParamObj := TJSONObject.Create;
-    ParamObj.AddPair('type', ParamType);
-    ParamObj.AddPair('description', ParamDesc);
+    if ParamDesc <> '' then
+      ParamObj.AddPair('description', ParamDesc);
     Properties.AddPair(Param.Name, ParamObj);
 
-    // Add parameter name to required array
-    RequiredArray.AddElement(TJSONString.Create(Param.Name));
+    if not LOptional then
+      RequiredArray.AddElement(TJSONString.Create(Param.Name));
   end;
 
   Params := TJSONObject.Create;
@@ -198,29 +330,153 @@ begin
       if AType.Handle = TypeInfo(Boolean) then
         Result := 'boolean'
       else
-        Result := 'string'; // Handle other enumerations as strings for now
+        Result := 'string';
     else
       Result := 'string'; // Default to string for any other type
+  end;
+end;
+
+function TFunctionRegistry.DefaultTValueFor(AType: TRttiType): TValue;
+var
+  LNil: TObject;
+begin
+  case AType.TypeKind of
+    tkInteger: Result := 0;
+    tkInt64: Result := Int64(0);
+    tkFloat: Result := 0.0;
+    tkChar, tkWChar, tkString, tkLString, tkUString, tkWString: Result := '';
+    tkEnumeration: Result := TValue.FromOrdinal(AType.Handle, AType.AsOrdinal.MinValue);
+    tkDynArray: Result := TValue.FromArray(AType.Handle, []);
+    tkClass:
+      begin
+        LNil := nil;
+        TValue.Make(@LNil, AType.Handle, Result);
+      end;
+  else
+    Result := TValue.Empty;
+  end;
+end;
+
+function TFunctionRegistry.JSONValueToTValue(AValue: TJSONValue; AType: TRttiType; AOwnedObjects: TObjectList<TObject>): TValue;
+var
+  LArr: TJSONArray;
+  LValues: TArray<TValue>;
+  LElemType: TRttiType;
+  LObj: TObject;
+  LObjType: TRttiType;
+  LField: TRttiField;
+  LPair: TJSONPair;
+  LOrdValue: Integer;
+  i: Integer;
+  LContext: TRttiContext;
+begin
+  case AType.TypeKind of
+    tkInteger:
+      if AValue is TJSONNumber then
+        Result := TJSONNumber(AValue).AsInt
+      else
+        Result := StrToIntDef(AValue.Value, 0);
+    tkInt64:
+      if AValue is TJSONNumber then
+        Result := TJSONNumber(AValue).AsInt64
+      else
+        Result := StrToInt64Def(AValue.Value, 0);
+    tkFloat:
+      if AValue is TJSONNumber then
+        Result := TJSONNumber(AValue).AsDouble
+      else
+        Result := StrToFloatDef(AValue.Value, 0.0, TFormatSettings.Invariant);
+    tkChar, tkWChar:
+      begin
+        if AValue.Value <> '' then
+          Result := TValue.From<Char>(AValue.Value[1])
+        else
+          Result := TValue.From<Char>(#0);
+      end;
+    tkString, tkLString, tkUString, tkWString:
+      Result := AValue.Value;
+    tkEnumeration:
+      if AType.Handle = TypeInfo(Boolean) then
+        Result := SameText(AValue.Value, 'true')
+      else
+      begin
+        LOrdValue := GetEnumValue(AType.Handle, AValue.Value);
+        if LOrdValue < 0 then
+          raise ELLMFunctionError.CreateFmt('"%s" is not a valid value for %s',
+            [AValue.Value, AType.Name]);
+        Result := TValue.FromOrdinal(AType.Handle, LOrdValue);
+      end;
+    tkDynArray:
+      begin
+        if not (AValue is TJSONArray) then
+          raise ELLMFunctionError.CreateFmt('Expected a JSON array for %s', [AType.Name]);
+        LArr := TJSONArray(AValue);
+        LElemType := TRttiDynamicArrayType(AType).ElementType;
+        SetLength(LValues, LArr.Count);
+        for i := 0 to LArr.Count - 1 do
+          LValues[i] := JSONValueToTValue(LArr.Items[i], LElemType, AOwnedObjects);
+        Result := TValue.FromArray(AType.Handle, LValues);
+      end;
+    tkClass:
+      begin
+        if not (AValue is TJSONObject) then
+          raise ELLMFunctionError.CreateFmt('Expected a JSON object for %s', [AType.Name]);
+        LObj := AType.AsInstance.MetaclassType.Create;
+        AOwnedObjects.Add(LObj); // the registry owns arguments it constructs
+        LContext := TRttiContext.Create;
+        try
+          LObjType := LContext.GetType(LObj.ClassType);
+          for LField in LObjType.GetFields do
+          begin
+            LPair := nil;
+            for i := 0 to TJSONObject(AValue).Count - 1 do
+              if SameText(TJSONObject(AValue).Pairs[i].JsonString.Value, LField.Name) then
+              begin
+                LPair := TJSONObject(AValue).Pairs[i];
+                Break;
+              end;
+            if Assigned(LPair) and not (LPair.JsonValue is TJSONNull) then
+              LField.SetValue(LObj, JSONValueToTValue(LPair.JsonValue, LField.FieldType, AOwnedObjects));
+          end;
+        finally
+          LContext.Free;
+        end;
+        TValue.Make(@LObj, AType.Handle, Result);
+      end;
+  else
+    raise ELLMFunctionError.CreateFmt('Unsupported parameter type %s', [AType.Name]);
   end;
 end;
 
 procedure TFunctionRegistry.InvokeFunction(const JSONObject: TJSONObject; out ReturnValue: string);
 var
   FunctionName: string;
-  Method: TFunctionDescription;
+  LInfo: TFunctionDescription;
+  LArgs: TJSONObject;
 begin
   FunctionName := JSONObject.GetValue<string>('name');
-  if FMethods.TryGetValue(FunctionName, Method) then
+  if not FMethods.TryGetValue(FunctionName, LInfo) then
+    raise ELLMFunctionError.Create('Function not registered');
+
+  if Assigned(LInfo.Handler) then
   begin
-    InvokeFunctionFromJSON(Method.Method, JSONObject, ReturnValue);
+    if Assigned(FOnLog) then
+      FOnLog(JSONObject.ToJSON);
+    LArgs := ExtractArguments(JSONObject);
+    try
+      ReturnValue := LInfo.Handler(LArgs);
+    finally
+      LArgs.Free;
+    end;
   end
   else
-    raise ELLMFunctionError.Create('Function not registered');
+    InvokeFunctionFromJSON(LInfo, JSONObject, ReturnValue);
 end;
 
-procedure TFunctionRegistry.InvokeFunctionFromJSON(const Method: TMethod; const JSONObject: TJSONObject; out ReturnValue: string);
+procedure TFunctionRegistry.InvokeFunctionFromJSON(const ADescription: TFunctionDescription; const JSONObject: TJSONObject; out ReturnValue: string);
 var
   ArgsObject: TJSONObject;
+  OwnedObjects: TObjectList<TObject>;
   Context: TRttiContext;
   MethodType: TRttiMethod;
   Params: TArray<TRttiParameter>;
@@ -228,6 +484,8 @@ var
   ParamValue: TJSONValue;
   I: Integer;
   ResultValue: TValue;
+  LOptional: Boolean;
+  Attr: TCustomAttribute;
 begin
   if Assigned(FOnLog) then
     FOnLog(JSONObject.ToJSON);
@@ -235,55 +493,57 @@ begin
   // Provider-dialect hook: OpenAI-style string arguments by default;
   // Anthropic/Gemini override to read their "input" object instead.
   ArgsObject := ExtractArguments(JSONObject);
+  OwnedObjects := TObjectList<TObject>.Create(True);
   try
     Context := TRttiContext.Create;
     try
-      MethodType := Context.GetType(TObject(Method.Data).ClassType).GetMethod(JSONObject.GetValue<string>('name'));
+      MethodType := Context.GetType(TObject(ADescription.Method.Data).ClassType)
+        .GetMethod(ADescription.MethodName);
 
-      if Assigned(MethodType) then
-      begin
-        Params := MethodType.GetParameters;
-        SetLength(Args, Length(Params));
-
-        for I := 0 to High(Params) do
-        begin
-          ParamValue := ArgsObject.GetValue(Params[I].Name);
-
-          if ParamValue = nil then
-            raise ELLMFunctionError.CreateFmt('Missing required parameter: %s', [Params[I].Name]);
-
-          case Params[I].ParamType.TypeKind of
-            tkInteger: Args[I] := StrToIntDef(ParamValue.Value, 0);
-            tkFloat: Args[I] := StrToFloatDef(ParamValue.Value, 0.0);
-            tkString, tkLString, tkUString, tkWString: Args[I] := ParamValue.Value;
-            tkEnumeration:
-              if Params[I].ParamType.Handle = TypeInfo(Boolean) then
-                Args[I] := SameText(ParamValue.Value, 'true')
-              else
-                raise ELLMFunctionError.CreateFmt('Unsupported enumeration type for parameter %s', [Params[I].Name]);
-            tkClass: Args[I] := TObject(StrToIntDef(ParamValue.Value, 0));
-            tkChar: Args[I] := ParamValue.Value[1];
-          else
-            raise ELLMFunctionError.CreateFmt('Unsupported parameter type for %s', [Params[I].Name]);
-          end;
-        end;
-
-        ResultValue := MethodType.Invoke(TObject(Method.Data), Args);
-        if ResultValue.Kind = tkUString then
-          ReturnValue := ResultValue.AsString
-        else
-          ReturnValue := '';
-      end
-      else
+      if not Assigned(MethodType) then
         raise ELLMFunctionError.Create('Method not found');
+
+      Params := MethodType.GetParameters;
+      SetLength(Args, Length(Params));
+
+      for I := 0 to High(Params) do
+      begin
+        ParamValue := ArgsObject.GetValue(Params[I].Name);
+
+        if (ParamValue = nil) or (ParamValue is TJSONNull) then
+        begin
+          LOptional := False;
+          for Attr in Params[I].GetAttributes do
+            if Attr is OptionalParamAttribute then
+            begin
+              LOptional := True;
+              Break;
+            end;
+          if not LOptional then
+            raise ELLMFunctionError.CreateFmt('Missing required parameter: %s', [Params[I].Name]);
+          Args[I] := DefaultTValueFor(Params[I].ParamType);
+        end
+        else
+          Args[I] := JSONValueToTValue(ParamValue, Params[I].ParamType, OwnedObjects);
+      end;
+
+      ResultValue := MethodType.Invoke(TObject(ADescription.Method.Data), Args);
+      case ResultValue.Kind of
+        tkString, tkLString, tkUString, tkWString:
+          ReturnValue := ResultValue.AsString;
+        tkInteger, tkInt64, tkFloat, tkEnumeration:
+          ReturnValue := ResultValue.ToString;
+      else
+        ReturnValue := '';
+      end;
     finally
       Context.Free;
     end;
   finally
+    OwnedObjects.Free;
     ArgsObject.Free;
   end;
 end;
-
 
 function TFunctionRegistry.GetAvailableFunctionsJSON(UseStrict: Boolean): TJSONArray;
 var
@@ -328,11 +588,4 @@ begin
   Result := ToolsArray;
 end;
 
-destructor TFunctionDescription.Destroy;
-begin
-  FreeAndNil(Parameters);
-  inherited;
-end;
-
 end.
-
