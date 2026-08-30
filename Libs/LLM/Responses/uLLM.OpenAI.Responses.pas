@@ -32,6 +32,10 @@ type
     procedure HandleErrorResponse(AResponse: TRESTResponse);
     function ExecuteAndParse(ARequest: TRESTRequest; AResponse: TRESTResponse): TResponseObject;
     function InvokeFunctionCall(AItem: TResponseOutputItem): string;
+    // Translates the generic chat contract into Responses API params
+    // (shared by ChatCompletion and ChatCompletionStream); caller owns the
+    // result.
+    function BuildParamsFromChat(const ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TResponseCreateParams;
   public
     procedure PopulateToolsFromRegistry(AParams: TResponseCreateParams);
     constructor Create(const APIKey: string);
@@ -56,6 +60,10 @@ type
     function UploadFile(const AFilePath: string; const APurpose: string = 'user_data'): string;
 
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
+    // SSE streaming via TOpenAIResponsesStream. Falls back to the base
+    // single-chunk behaviour while functions are registered (the tool loop
+    // needs whole responses).
+    function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
     class function SupportsStructuredOutput: Boolean; override;
     // Server-side conversation state: ChatCompletion honors
@@ -69,6 +77,10 @@ type
   end;
 
 implementation
+
+uses
+  uLLM.OpenAI.Responses.Streaming; // implementation-level: Streaming's own
+                                   // implementation uses this unit back
 
 { TOpenAIResponses }
 
@@ -618,10 +630,9 @@ begin
   end;
 end;
 
-function TOpenAIResponses.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse;
+function TOpenAIResponses.BuildParamsFromChat(const ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TResponseCreateParams;
 var
   LParams: TResponseCreateParams;
-  LResponseObj: TResponseObject;
   LMsg: TChatMessage;
   LItem: TResponseInputItem;
   LVision: TChatVisionMessage;
@@ -630,7 +641,6 @@ var
   LInner: TJSONObject;
   LInnerSchema: TJSONObject;
 begin
-  Result := Default(TChatResponse);
   LParams := TResponseCreateParams.Create;
   try
     LParams.Model := ChatConfig.model;
@@ -720,7 +730,21 @@ begin
     begin
       LParams.TextFormat.Kind := rtfJSONObject;
     end;
+  except
+    LParams.Free;
+    raise;
+  end;
+  Result := LParams;
+end;
 
+function TOpenAIResponses.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse;
+var
+  LParams: TResponseCreateParams;
+  LResponseObj: TResponseObject;
+begin
+  Result := Default(TChatResponse);
+  LParams := BuildParamsFromChat(ChatConfig, AMessages);
+  try
     if (FFunctions <> nil) and (FFunctions.Count > 0) then
       LResponseObj := RunWithTools(LParams)
     else
@@ -741,6 +765,86 @@ begin
   finally
     LParams.Free;
   end;
+end;
+
+function TOpenAIResponses.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
+var
+  LParams: TResponseCreateParams;
+  LStream: TOpenAIResponsesStream;
+  LAccum: string;
+  LFinal: TChatResponse;
+  LErrorMsg: string;
+begin
+  // The tool loop needs whole responses - fall back to the base behaviour
+  // (a regular call delivered as one final chunk) while functions are
+  // registered.
+  if (FFunctions <> nil) and (FFunctions.Count > 0) then
+    Exit(inherited ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
+
+  LFinal := Default(TChatResponse);
+  LFinal.Role := 'assistant';
+  LAccum := '';
+  LErrorMsg := '';
+
+  LParams := BuildParamsFromChat(ChatConfig, AMessages);
+  try
+    LStream := TOpenAIResponsesStream.Create(FAPIKey);
+    try
+      LStream.BaseURL := FBaseURL;
+      LStream.OnEvent :=
+        procedure(const AEvent: TResponseStreamEvent)
+        var
+          LMsg: TJSONValue;
+        begin
+          case AEvent.Kind of
+            rseOutputTextDelta:
+              begin
+                LAccum := LAccum + AEvent.Delta;
+                if Assigned(AOnChunk) then
+                  AOnChunk(AEvent.Delta, False);
+              end;
+            rseCompleted, rseIncomplete:
+              if Assigned(AEvent.FinalResponse) then
+              begin
+                // Copy scalars now - FinalResponse is freed after the event
+                LFinal.Content := AEvent.FinalResponse.OutputText;
+                LFinal.Model := AEvent.FinalResponse.Model;
+                LFinal.Log_Id := AEvent.FinalResponse.ID;
+                LFinal.Finish_Reason := AEvent.FinalResponse.Status;
+                LFinal.Prompt_Tokens := AEvent.FinalResponse.Usage.InputTokens;
+                LFinal.Completion_Tokens := AEvent.FinalResponse.Usage.OutputTokens;
+                LFinal.Total_Tokens := AEvent.FinalResponse.Usage.TotalTokens;
+              end;
+            rseFailed, rseError:
+              if LErrorMsg = '' then
+              begin
+                LMsg := nil;
+                if Assigned(AEvent.Data) then
+                  LMsg := AEvent.Data.GetValue('message');
+                if (LMsg <> nil) and not (LMsg is TJSONNull) then
+                  LErrorMsg := LMsg.Value
+                else
+                  LErrorMsg := 'Responses stream reported ' + AEvent.EventName;
+              end;
+          end;
+        end;
+      LStream.Run(LParams);
+    finally
+      LStream.Free;
+    end;
+  finally
+    LParams.Free;
+  end;
+
+  if LErrorMsg <> '' then
+    raise EOpenAIResponsesError.Create(LErrorMsg);
+
+  if LFinal.Content = '' then
+    LFinal.Content := LAccum;
+  LFinal.ChatConfig := ChatConfig;
+  Result := LFinal;
+  if Assigned(AOnChunk) then
+    AOnChunk('', True);
 end;
 
 function TOpenAIResponses.Completion(const AQuestion, AModel: string): string;

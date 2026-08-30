@@ -98,6 +98,7 @@
         <DCCReference Include="..\..\LLM\uLLM.OpenAI.pas"/>
         <DCCReference Include="..\..\LLM\Responses\uLLM.OpenAI.Responses.Types.pas"/>
         <DCCReference Include="..\..\LLM\Responses\uLLM.OpenAI.Responses.pas"/>
+        <DCCReference Include="..\..\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas"/>
         <DCCReference Include="..\..\LLM\uLLM.Anthropic.pas"/>
         <DCCReference Include="..\..\LLM\uLLM.Azure.pas"/>
         <DCCReference Include="..\..\LLM\uLLM.Google.Gemini.pas"/>

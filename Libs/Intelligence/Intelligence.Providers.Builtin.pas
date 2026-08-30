@@ -94,9 +94,10 @@ begin
 
   // --- OpenAI Responses API (same key; supports server-side conversation
   // state - enable via TIntelligenceChat.ServerSideHistory so only new
-  // messages are transmitted per turn). No SSE streaming yet ---
+  // messages are transmitted per turn). SSE streaming (single-chunk
+  // fallback while functions are registered) ---
   RegisterKeyOnlyProvider('OpenAIResponses', 'chatgpt_apikey', DEFAULT_MODEL_OPENAI,
-    [icChat, icFunctions, icStructuredOutput, icVision],
+    [icChat, icStreaming, icFunctions, icStructuredOutput, icVision],
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
       Result := TOpenAIResponses.Create(AApiKey);

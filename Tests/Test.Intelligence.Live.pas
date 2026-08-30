@@ -16,11 +16,17 @@ uses
 type
   [TestFixture]
   TIntelligenceLiveTests = class(TBaseAITest)
+  private
+    FChunks: TArray<string>;
+    FDoneCount: Integer;
+    procedure HandleChunk(Sender: TObject; const AChunk: string; ADone: Boolean);
   public
     [Test]
     procedure OpenAI_Ask_And_GetModels_Smoke;
     [Test]
     procedure OpenAIResponses_ServerSideHistory_Remembers_Across_Turns;
+    [Test]
+    procedure OpenAIResponses_Streaming_Chunks_Concatenate;
   end;
 
 implementation
@@ -95,6 +101,52 @@ begin
     Assert.Contains(LAnswer, '7', 'forked session shares the stored context');
   finally
     LFork.Free;
+    LChat.Free;
+    LConnection.Free;
+  end;
+end;
+
+procedure TIntelligenceLiveTests.HandleChunk(Sender: TObject; const AChunk: string; ADone: Boolean);
+begin
+  if ADone then
+    Inc(FDoneCount)
+  else
+    FChunks := FChunks + [AChunk];
+end;
+
+procedure TIntelligenceLiveTests.OpenAIResponses_Streaming_Chunks_Concatenate;
+var
+  LConnection: TIntelligenceConnection;
+  LChat: TIntelligenceChat;
+  LAssembled, LChunk: string;
+begin
+  RequireLiveTests;
+  RequireApiKey('chatgpt_apikey');
+  FChunks := nil;
+  FDoneCount := 0;
+
+  LConnection := TIntelligenceConnection.Create(nil);
+  LChat := TIntelligenceChat.Create(nil);
+  try
+    LConnection.Provider := 'OpenAIResponses';
+    LChat.Connection := LConnection;
+    LChat.Streaming := True;
+    LChat.ServerSideHistory := True;
+    LChat.OnChunk := HandleChunk;
+
+    LChat.Ask('Count from 1 to 10 as words, comma separated.');
+
+    Assert.IsTrue(Length(FChunks) > 1, 'received multiple SSE chunks');
+    Assert.AreEqual(1, FDoneCount, 'done fired exactly once');
+    LAssembled := '';
+    for LChunk in FChunks do
+      LAssembled := LAssembled + LChunk;
+    Assert.AreEqual(LChat.LastResponse.Content, LAssembled,
+      'chunks concatenate to the final content');
+    Assert.AreNotEqual('', LChat.ConversationHandle,
+      'streaming still returns the stored response id for chaining');
+    Assert.IsTrue(LChat.LastResponse.Total_Tokens > 0, 'usage arrived from the completed event');
+  finally
     LChat.Free;
     LConnection.Free;
   end;
