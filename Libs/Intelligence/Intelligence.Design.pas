@@ -27,6 +27,7 @@ implementation
 
 uses
   Intelligence.Providers,
+  Intelligence.Providers.Builtin,
   Intelligence.Connection,
   Intelligence.Chat,
   Intelligence.Embeddings;
@@ -48,6 +49,11 @@ end;
 
 procedure Register;
 begin
+  // With runtime packages a unit's initialization only runs if the unit is
+  // referenced - nothing in the IDE uses Intelligence.Providers.Builtin, so
+  // register the shipped providers explicitly (idempotent) or the Provider
+  // dropdown would be empty.
+  RegisterBuiltInProviders;
   RegisterComponents('Intelligence',
     [TIntelligenceConnection, TIntelligenceChat, TIntelligenceEmbeddings]);
   RegisterPropertyEditor(TypeInfo(string), TIntelligenceConnection, 'Provider',
