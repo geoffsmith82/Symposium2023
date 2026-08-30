@@ -1,0 +1,43 @@
+program IntelligenceDemo;
+
+uses
+  Vcl.Forms,
+  ufrmIntelligenceDemo in 'ufrmIntelligenceDemo.pas' {frmIntelligenceDemo},
+  frmApiKeyStore in '..\Libs\ApiKeyStore\frmApiKeyStore.pas' {frmApiKeyStores},
+  ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
+  ApiKeyStore.Windows in '..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas',
+  uAPIKeyNameList in '..\Libs\ApiKeyStore\uAPIKeyNameList.pas',
+  Intelligence.Types in '..\Libs\Intelligence\Intelligence.Types.pas',
+  Intelligence.Providers in '..\Libs\Intelligence\Intelligence.Providers.pas',
+  Intelligence.Providers.Builtin in '..\Libs\Intelligence\Intelligence.Providers.Builtin.pas',
+  Intelligence.Connection in '..\Libs\Intelligence\Intelligence.Connection.pas',
+  Intelligence.Chat in '..\Libs\Intelligence\Intelligence.Chat.pas',
+  Intelligence.Embeddings in '..\Libs\Intelligence\Intelligence.Embeddings.pas',
+  uLLM in '..\Libs\LLM\uLLM.pas',
+  uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',
+  uAttributes in '..\Libs\LLM\uAttributes.pas',
+  uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
+  uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
+  uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
+  uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
+  uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',
+  uLLM.Groq in '..\Libs\LLM\uLLM.Groq.pas',
+  uLLM.X.Ai in '..\Libs\LLM\uLLM.X.Ai.pas',
+  uLLM.OpenRouter in '..\Libs\LLM\uLLM.OpenRouter.pas',
+  uLLM.DeepSeek in '..\Libs\LLM\uLLM.DeepSeek.pas',
+  uLLM.HuggingFace in '..\Libs\LLM\uLLM.HuggingFace.pas',
+  uLLM.Mistral in '..\Libs\LLM\uLLM.Mistral.pas',
+  uLLM.Ollama in '..\Libs\LLM\uLLM.Ollama.pas',
+  uEmbeddings in '..\Libs\Embeddings\uEmbeddings.pas',
+  uEmbeddings.OpenAI in '..\Libs\Embeddings\uEmbeddings.OpenAI.pas',
+  uEmbeddings.Microsoft.OpenAI in '..\Libs\Embeddings\uEmbeddings.Microsoft.OpenAI.pas',
+  uEmbeddings.Ollama in '..\Libs\Embeddings\uEmbeddings.Ollama.pas';
+
+{$R *.res}
+
+begin
+  Application.Initialize;
+  Application.MainFormOnTaskbar := True;
+  Application.CreateForm(TfrmIntelligenceDemo, frmIntelligenceDemo);
+  Application.Run;
+end.
