@@ -71,6 +71,7 @@ type
     FStructuredClass: string;
     FStructuredName: string;
     FStructuredSteps: Integer;
+    FPairs: TArray<string>; // 'context=content' per OnResponse with a context
     procedure HandleResponse(Sender: TObject; const AResponse: TChatResponse);
     procedure HandleBusyChanged(Sender: TObject);
     procedure HandleChunk(Sender: TObject; const AChunk: string; ADone: Boolean);
@@ -95,6 +96,8 @@ type
     [Test] procedure Busy_Send_Raises;
     [Test] procedure Close_While_Busy_Raises;
     [Test] procedure Destroy_While_Busy_Is_Safe;
+    [Test] procedure Context_Available_In_OnResponse;
+    [Test] procedure Concurrent_OneShots_When_KeepHistory_False;
   end;
 
   [TestFixture]
@@ -105,6 +108,7 @@ type
     FReceived: TEmbeddings;
     FReceivedTexts: TArray<string>;
     FEventCount: Integer;
+    FCtxPairs: TArray<string>; // 'text|context' per event
     procedure HandleEmbeddings(Sender: TObject; const ATexts: TArray<string>; const AEmbeddings: TEmbeddings);
   public
     [Setup] procedure Setup;
@@ -112,6 +116,29 @@ type
     [Test] procedure EmbedSync_Returns_Vectors;
     [Test] procedure Async_Embed_Fires_OnEmbeddings;
     [Test] procedure Model_Property_Reaches_Service;
+    [Test] procedure Concurrent_Embeds_Correlate_By_Context;
+  end;
+
+  // Demonstrates the chaining idiom: the context passed with a request is
+  // readable as Context inside its completion event, where the handler
+  // decides the next hop.
+  [TestFixture]
+  TIntelligenceChainTests = class
+  private
+    FConnection: TIntelligenceConnection;
+    FChat: TIntelligenceChat;
+    FImageGen: TIntelligenceImageGen;
+    FImageStage: string;
+    FImagePrompt: string;
+    FImageCount: Integer;
+    FErrors: TArray<string>;
+    procedure HandleChatResponse(Sender: TObject; const AResponse: TChatResponse);
+    procedure HandleImages(Sender: TObject; const APrompt: string; AImages: TGeneratedImagesClass);
+    procedure HandleError(Sender: TObject; AException: Exception);
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure Chat_Response_Chains_Into_Image_Generation;
   end;
 
   [TestFixture]
@@ -324,6 +351,7 @@ begin
   FStructuredClass := '';
   FStructuredName := '';
   FStructuredSteps := 0;
+  FPairs := nil;
 end;
 
 procedure TIntelligenceChatTests.TearDown;
@@ -338,6 +366,8 @@ begin
   Inc(FResponses);
   FResponseContent := AResponse.Content;
   FResponseThreadID := TThread.Current.ThreadID;
+  if not FChat.Context.IsEmpty then
+    FPairs := FPairs + [FChat.Context.AsString + '=' + AResponse.Content];
 end;
 
 procedure TIntelligenceChatTests.HandleBusyChanged(Sender: TObject);
@@ -570,6 +600,52 @@ begin
   Assert.AreEqual(0, FResponses, 'No events after destruction');
 end;
 
+procedure TIntelligenceChatTests.Context_Available_In_OnResponse;
+begin
+  FChat.Asynchronous := True;
+  FChat.Send('hello', 'step-one');
+  Pump;
+  Assert.AreEqual(1, FResponses);
+  Assert.AreEqual(1, Length(FPairs));
+  Assert.AreEqual('step-one=ECHO:hello', FPairs[0]);
+end;
+
+procedure TIntelligenceChatTests.Concurrent_OneShots_When_KeepHistory_False;
+var
+  LDeadline: TDateTime;
+  LFound1, LFound2: Boolean;
+  LPair: string;
+begin
+  FChat.Asynchronous := True;
+  FChat.KeepHistory := False; // stateless one-shots may overlap
+  FConnection.Open;
+  (FConnection.LLM as TMockLLM).DelayMS := 100;
+
+  FChat.Send('first', 'req1');
+  FChat.Send('second', 'req2'); // starts while req1 is still in flight
+  Assert.IsTrue(FChat.Busy);
+
+  LDeadline := Now + (10 / SecsPerDay);
+  while (FResponses < 2) and (Now < LDeadline) do
+    CheckSynchronize(10);
+  CheckSynchronize;
+
+  Assert.AreEqual(2, FResponses, 'both overlapping requests completed');
+  // Each completion saw its own context, regardless of completion order
+  LFound1 := False;
+  LFound2 := False;
+  for LPair in FPairs do
+  begin
+    if LPair = 'req1=ECHO:first' then
+      LFound1 := True;
+    if LPair = 'req2=ECHO:second' then
+      LFound2 := True;
+  end;
+  Assert.IsTrue(LFound1, 'req1 correlated to its response');
+  Assert.IsTrue(LFound2, 'req2 correlated to its response');
+  Assert.IsFalse(FChat.Busy);
+end;
+
 { TIntelligenceEmbeddingsTests }
 
 procedure TIntelligenceEmbeddingsTests.Setup;
@@ -583,6 +659,7 @@ begin
   FReceived := nil;
   FReceivedTexts := nil;
   FEventCount := 0;
+  FCtxPairs := nil;
 end;
 
 procedure TIntelligenceEmbeddingsTests.TearDown;
@@ -593,10 +670,16 @@ begin
 end;
 
 procedure TIntelligenceEmbeddingsTests.HandleEmbeddings(Sender: TObject; const ATexts: TArray<string>; const AEmbeddings: TEmbeddings);
+var
+  LCtx: string;
 begin
   Inc(FEventCount);
   FReceivedTexts := Copy(ATexts);
   FReceived := AEmbeddings;
+  if not FEmbeddings.Context.IsEmpty then
+    LCtx := FEmbeddings.Context.AsString;
+  if Length(ATexts) > 0 then
+    FCtxPairs := FCtxPairs + [ATexts[0] + '|' + LCtx];
 end;
 
 procedure TIntelligenceEmbeddingsTests.EmbedSync_Returns_Vectors;
@@ -630,6 +713,106 @@ begin
   FEmbeddings.Model := 'my-embed-model';
   FEmbeddings.EmbedSync(['x']);
   Assert.AreEqual('my-embed-model', MockEmbedLastModel);
+end;
+
+procedure TIntelligenceEmbeddingsTests.Concurrent_Embeds_Correlate_By_Context;
+var
+  LDeadline: TDateTime;
+  LFoundA, LFoundB: Boolean;
+  LPair: string;
+begin
+  FEmbeddings.Asynchronous := True;
+  MockEmbedDelayMS := 100;
+  try
+    FEmbeddings.Embed(TArray<string>.Create('alpha'), 'ctx-a');
+    FEmbeddings.Embed(TArray<string>.Create('beta'), 'ctx-b'); // overlaps
+    Assert.IsTrue(FEmbeddings.Busy);
+
+    LDeadline := Now + (10 / SecsPerDay);
+    while (FEventCount < 2) and (Now < LDeadline) do
+      CheckSynchronize(10);
+    CheckSynchronize;
+  finally
+    MockEmbedDelayMS := 0;
+  end;
+
+  Assert.AreEqual(2, FEventCount, 'both overlapping embeds completed');
+  LFoundA := False;
+  LFoundB := False;
+  for LPair in FCtxPairs do
+  begin
+    if LPair = 'alpha|ctx-a' then
+      LFoundA := True;
+    if LPair = 'beta|ctx-b' then
+      LFoundB := True;
+  end;
+  Assert.IsTrue(LFoundA, 'first embed correlated to its context');
+  Assert.IsTrue(LFoundB, 'second embed correlated to its context');
+  Assert.IsFalse(FEmbeddings.Busy);
+end;
+
+{ TIntelligenceChainTests }
+
+procedure TIntelligenceChainTests.Setup;
+begin
+  FConnection := TIntelligenceConnection.Create(nil);
+  FConnection.Provider := 'Mock';
+  FChat := TIntelligenceChat.Create(nil);
+  FChat.Connection := FConnection;
+  FChat.OnResponse := HandleChatResponse;
+  FChat.OnError := HandleError;
+  FImageGen := TIntelligenceImageGen.Create(nil);
+  FImageGen.Connection := FConnection;
+  FImageGen.OnImages := HandleImages;
+  FImageGen.OnError := HandleError;
+  FImageStage := '';
+  FImagePrompt := '';
+  FImageCount := 0;
+  FErrors := nil;
+end;
+
+procedure TIntelligenceChainTests.TearDown;
+begin
+  FreeAndNil(FImageGen);
+  FreeAndNil(FChat);
+  FreeAndNil(FConnection);
+  CheckSynchronize;
+end;
+
+procedure TIntelligenceChainTests.HandleChatResponse(Sender: TObject; const AResponse: TChatResponse);
+begin
+  // The context tells the handler where it is in the flow and what's next
+  if FChat.Context.AsString = 'make-prompt' then
+    FImageGen.Generate(AResponse.Content, 'make-image');
+end;
+
+procedure TIntelligenceChainTests.HandleImages(Sender: TObject; const APrompt: string; AImages: TGeneratedImagesClass);
+begin
+  FImageStage := FImageGen.Context.AsString;
+  FImagePrompt := APrompt;
+  FImageCount := Length(AImages.data);
+end;
+
+procedure TIntelligenceChainTests.HandleError(Sender: TObject; AException: Exception);
+begin
+  FErrors := FErrors + [AException.Message];
+end;
+
+procedure TIntelligenceChainTests.Chat_Response_Chains_Into_Image_Generation;
+var
+  LDeadline: TDateTime;
+begin
+  FChat.Send('describe a picture', 'make-prompt');
+  LDeadline := Now + (10 / SecsPerDay);
+  while (FImageCount = 0) and (Length(FErrors) = 0) and (Now < LDeadline) do
+    CheckSynchronize(10);
+  CheckSynchronize;
+
+  Assert.AreEqual(0, Length(FErrors), 'no errors in the chain');
+  Assert.AreEqual('make-image', FImageStage, 'image step saw its own context');
+  Assert.AreEqual('ECHO:describe a picture', FImagePrompt,
+    'the chat reply became the image prompt');
+  Assert.AreEqual(1, FImageCount);
 end;
 
 { TIntelligenceImageGenTests }
@@ -745,5 +928,6 @@ initialization
   TDUnitX.RegisterTestFixture(TIntelligenceChatTests);
   TDUnitX.RegisterTestFixture(TIntelligenceEmbeddingsTests);
   TDUnitX.RegisterTestFixture(TIntelligenceImageGenTests);
+  TDUnitX.RegisterTestFixture(TIntelligenceChainTests);
 
 end.

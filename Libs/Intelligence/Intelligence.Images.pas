@@ -10,6 +10,7 @@ interface
 uses
   System.SysUtils,
   System.Classes,
+  System.Rtti,
   Intelligence.Types,
   Intelligence.Connection,
   uImageGeneration,
@@ -26,8 +27,10 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     // Async (honors Asynchronous): result arrives in OnImages and is freed
-    // by the component after the event returns.
-    procedure Generate(const APrompt: string);
+    // by the component after the event returns. Requests may overlap;
+    // AContext is readable as Context inside the events to correlate them.
+    procedure Generate(const APrompt: string); overload;
+    procedure Generate(const APrompt: string; const AContext: TValue); overload;
     // Blocking; the caller owns the returned object.
     function GenerateSync(const APrompt: string): TGeneratedImagesClass;
     property Busy;
@@ -76,6 +79,11 @@ begin
 end;
 
 procedure TIntelligenceImageGen.Generate(const APrompt: string);
+begin
+  Generate(APrompt, TValue.Empty);
+end;
+
+procedure TIntelligenceImageGen.Generate(const APrompt: string; const AContext: TValue);
 var
   LPrompt: string;
   LResult: TGeneratedImagesClass;
@@ -99,7 +107,8 @@ begin
       finally
         LResult.Free;
       end;
-    end);
+    end,
+    AContext);
 end;
 
 function TIntelligenceImageGen.GenerateSync(const APrompt: string): TGeneratedImagesClass;

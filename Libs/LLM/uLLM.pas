@@ -316,18 +316,23 @@ begin
   FMaxToolCallDepth := 10;
 end;
 
+// Atomic: an LLM instance may serve concurrent requests (the Intelligence
+// components allow overlapping calls). The depth budget is shared across
+// concurrent tool loops on the same instance.
 procedure TBaseLLM.EnterToolCall;
 begin
-  if FToolCallDepth >= FMaxToolCallDepth then
+  if AtomicIncrement(FToolCallDepth) > FMaxToolCallDepth then
+  begin
+    AtomicDecrement(FToolCallDepth);
     raise ELLMFunctionError.CreateFmt('tool_call_depth_exceeded', 0,
       Format('Tool-call loop exceeded MaxToolCallDepth (%d) iterations', [FMaxToolCallDepth]));
-  Inc(FToolCallDepth);
+  end;
 end;
 
 procedure TBaseLLM.LeaveToolCall;
 begin
-  if FToolCallDepth > 0 then
-    Dec(FToolCallDepth);
+  if AtomicDecrement(FToolCallDepth) < 0 then
+    AtomicIncrement(FToolCallDepth);
 end;
 
 function TBaseLLM.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;

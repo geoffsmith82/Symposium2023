@@ -69,6 +69,7 @@ var
   // captures live at unit level
   MockEmbedLastTexts: TArray<string>;
   MockEmbedLastModel: string;
+  MockEmbedDelayMS: Integer; // reset after concurrent-request tests
   // Image generators likewise
   MockImageLastPrompt: string;
   MockImageLastModel: string;
@@ -78,6 +79,9 @@ var
 procedure RegisterMockProviders;
 
 implementation
+
+var
+  GMockCaptureLock: TObject;
 
 { TMockLLM }
 
@@ -100,17 +104,27 @@ end;
 function TMockLLM.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse;
 var
   LMsg: TChatMessage;
+  LRoles, LContents: TArray<string>;
 begin
-  Inc(CallCount);
-  CallThreadID := TThread.Current.ThreadID;
-  FunctionsCountAtCall := Functions.Count;
-  LastSettings := ChatConfig;
-  LastRoles := nil;
-  LastContents := nil;
+  // Build capture data in locals first - concurrent requests may run this
+  // on several worker threads at once; shared-field writes go under a lock
+  LRoles := nil;
+  LContents := nil;
   for LMsg in AMessages do
   begin
-    LastRoles := LastRoles + [LMsg.Role];
-    LastContents := LastContents + [LMsg.Content];
+    LRoles := LRoles + [LMsg.Role];
+    LContents := LContents + [LMsg.Content];
+  end;
+  TMonitor.Enter(Self);
+  try
+    Inc(CallCount);
+    CallThreadID := TThread.Current.ThreadID;
+    FunctionsCountAtCall := Functions.Count;
+    LastSettings := ChatConfig;
+    LastRoles := LRoles;
+    LastContents := LContents;
+  finally
+    TMonitor.Exit(Self);
   end;
 
   if DelayMS > 0 then
@@ -121,8 +135,8 @@ begin
   Result := Default(TChatResponse);
   if CannedContent <> '' then
     Result.Content := CannedContent
-  else if Length(LastContents) > 0 then
-    Result.Content := 'ECHO:' + LastContents[High(LastContents)]
+  else if Length(LContents) > 0 then
+    Result.Content := 'ECHO:' + LContents[High(LContents)]
   else
     Result.Content := 'ECHO:';
   Result.Role := 'assistant';
@@ -186,10 +200,18 @@ function TMockEmbeddingService.Embeddings(const Texts: TArray<string>): TEmbeddi
 var
   i: Integer;
 begin
+  if MockEmbedDelayMS > 0 then
+    Sleep(MockEmbedDelayMS);
   LastTexts := Copy(Texts);
   LastModel := Model;
-  MockEmbedLastTexts := Copy(Texts);
-  MockEmbedLastModel := Model;
+  // Unit-level captures can be written from concurrent workers
+  TMonitor.Enter(GMockCaptureLock);
+  try
+    MockEmbedLastTexts := Copy(Texts);
+    MockEmbedLastModel := Model;
+  finally
+    TMonitor.Exit(GMockCaptureLock);
+  end;
   SetLength(Result, Length(Texts));
   for i := 0 to High(Texts) do
     Result[i] := [1.0 * (i + 1), 0.5];
@@ -304,6 +326,10 @@ begin
 end;
 
 initialization
+  GMockCaptureLock := TObject.Create;
   RegisterMockProviders;
+
+finalization
+  FreeAndNil(GMockCaptureLock);
 
 end.

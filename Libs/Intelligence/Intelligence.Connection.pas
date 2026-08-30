@@ -20,6 +20,7 @@ uses
   System.Classes,
   System.Generics.Collections,
   System.Threading,
+  System.Rtti,
   Intelligence.Types,
   Intelligence.Providers,
   uLLM,
@@ -41,26 +42,39 @@ type
   private
     FConnection: TIntelligenceConnection;
     FAsynchronous: Boolean;
-    FBusy: Boolean;
+    FPendingCount: Integer;
     FOnError: TIntelligenceErrorEvent;
     FOnBusyChanged: TNotifyEvent;
     FActiveContexts: TList<IIntelligenceRequestContext>;
-    FCurrentTask: ITask;
+    FTasks: TList<ITask>;
+    FUserContext: TValue;
     procedure SetConnection(AValue: TIntelligenceConnection);
+    function GetBusy: Boolean;
   protected
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     function RequireConnection: TIntelligenceConnection;
     function RequireLLM: TBaseLLM;
-    procedure SetBusy(AValue: Boolean);
+    // Pending-request counter; OnBusyChanged fires on the 0<->1 transitions.
+    procedure BeginPending;
+    procedure EndPending;
     procedure HandleError(AException: Exception); virtual;
     // Runs AWork on a background task (Asynchronous) or inline (sync).
-    // AWork must only touch state copied before the call. ADone is delivered
-    // on the main thread (async) / calling thread (sync) with nil on success
-    // or the exception; Busy is cleared before ADone fires.
-    procedure RunRequest(const AWork: TProc; const ADone: TProc<Exception>);
+    // Multiple requests may be in flight at once - AWork must only touch
+    // state copied before the call. ADone is delivered on the main thread
+    // (async) / calling thread (sync) with nil on success or the exception;
+    // the pending count is decremented before ADone fires. Completions are
+    // delivered one at a time on the main thread.
+    procedure RunRequest(const AWork: TProc; const ADone: TProc<Exception>); overload;
+    // AContext is the caller-supplied correlation value: it is re-asserted
+    // into the Context property immediately before this request's events
+    // fire, so handlers always read the value their request was started
+    // with, even with several requests in flight.
+    procedure RunRequest(const AWork: TProc; const ADone: TProc<Exception>; const AContext: TValue); overload;
     // Delivers AProc to the main thread when asynchronous, inline when not.
-    // Safe to call from the worker (e.g. per streaming chunk).
-    procedure Deliver(const AProc: TProc);
+    // Safe to call from the worker (e.g. per streaming chunk). The AContext
+    // overload asserts the request's Context before AProc runs.
+    procedure Deliver(const AProc: TProc); overload;
+    procedure Deliver(const AProc: TProc; const AContext: TValue); overload;
     property Connection: TIntelligenceConnection read FConnection write SetConnection;
     property Asynchronous: Boolean read FAsynchronous write FAsynchronous default True;
     property OnError: TIntelligenceErrorEvent read FOnError write FOnError;
@@ -68,7 +82,16 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    property Busy: Boolean read FBusy;
+    // True while any request is in flight.
+    property Busy: Boolean read GetBusy;
+    // The context value of the request whose event is currently firing.
+    // Read it INSIDE OnResponse/OnChunk/OnImages/OnEmbeddings/OnError to
+    // correlate responses and chain the next request - event deliveries are
+    // serialized on the main thread, so it is always the firing request's
+    // value there. Outside a handler (with several requests in flight) it is
+    // simply the most recently asserted value. Objects stored here are NOT
+    // owned by the component.
+    property Context: TValue read FUserContext;
   end;
 
   TIntelligenceConnection = class(TComponent)
@@ -177,24 +200,28 @@ begin
   inherited Create(AOwner);
   FAsynchronous := True;
   FActiveContexts := TList<IIntelligenceRequestContext>.Create;
+  FTasks := TList<ITask>.Create;
 end;
 
 destructor TIntelligenceComponent.Destroy;
 var
   LContext: IIntelligenceRequestContext;
+  LTask: ITask;
 begin
-  // Detach queued closures, then wait out any in-flight worker so nothing
+  // Detach queued closures, then wait out all in-flight workers so nothing
   // touches a freed component.
   if Assigned(FActiveContexts) then
     for LContext in FActiveContexts do
       LContext.Detach;
-  if Assigned(FCurrentTask) then
-  try
-    FCurrentTask.Wait;
-  except
-    // the worker's exception was already routed via ADone; ignore here
-  end;
+  if Assigned(FTasks) then
+    for LTask in FTasks do
+    try
+      LTask.Wait;
+    except
+      // the worker's exception was already routed via ADone; ignore here
+    end;
   Connection := nil; // unregisters the client
+  FreeAndNil(FTasks);
   FreeAndNil(FActiveContexts);
   inherited;
 end;
@@ -235,12 +262,23 @@ begin
   Result := RequireConnection.LLM;
 end;
 
-procedure TIntelligenceComponent.SetBusy(AValue: Boolean);
+function TIntelligenceComponent.GetBusy: Boolean;
 begin
-  if FBusy = AValue then
-    Exit;
-  FBusy := AValue;
-  if Assigned(FOnBusyChanged) then
+  Result := FPendingCount > 0;
+end;
+
+procedure TIntelligenceComponent.BeginPending;
+begin
+  Inc(FPendingCount);
+  if (FPendingCount = 1) and Assigned(FOnBusyChanged) then
+    FOnBusyChanged(Self);
+end;
+
+procedure TIntelligenceComponent.EndPending;
+begin
+  if FPendingCount > 0 then
+    Dec(FPendingCount);
+  if (FPendingCount = 0) and Assigned(FOnBusyChanged) then
     FOnBusyChanged(Self);
 end;
 
@@ -264,7 +302,8 @@ begin
     AProc();
     Exit;
   end;
-  // Capture the newest context so a destroyed component silences the closure
+  // Capture a live per-request context so a destroyed component silences
+  // the closure (the destructor detaches every context in the list)
   if FActiveContexts.Count > 0 then
     LContext := FActiveContexts.Last
   else
@@ -277,38 +316,50 @@ begin
     end);
 end;
 
+procedure TIntelligenceComponent.Deliver(const AProc: TProc; const AContext: TValue);
+begin
+  Deliver(
+    procedure
+    begin
+      FUserContext := AContext;
+      AProc();
+    end);
+end;
+
 procedure TIntelligenceComponent.RunRequest(const AWork: TProc; const ADone: TProc<Exception>);
+begin
+  RunRequest(AWork, ADone, TValue.Empty);
+end;
+
+procedure TIntelligenceComponent.RunRequest(const AWork: TProc; const ADone: TProc<Exception>; const AContext: TValue);
 var
   LContext: IIntelligenceRequestContext;
+  LTask: ITask;
 begin
-  if FBusy then
-    raise EIntelligenceBusy.CreateFmt('%s is busy with a previous request', [Name]);
+  FUserContext := AContext;
 
   if not FAsynchronous then
   begin
-    SetBusy(True);
+    BeginPending;
     try
-      try
-        AWork();
-        SetBusy(False);
-        ADone(nil);
-      except
-        on E: Exception do
-        begin
-          SetBusy(False);
-          ADone(E);
-        end;
+      AWork();
+    except
+      on E: Exception do
+      begin
+        EndPending;
+        ADone(E);
+        Exit;
       end;
-    finally
-      FBusy := False;
     end;
+    EndPending;
+    ADone(nil);
     Exit;
   end;
 
-  SetBusy(True);
+  BeginPending;
   LContext := TIntelligenceRequestContext.Create;
   FActiveContexts.Add(LContext);
-  FCurrentTask := TTask.Run(
+  LTask := TTask.Run(
     procedure
     var
       LError: Exception;
@@ -326,8 +377,13 @@ begin
           try
             if LContext.IsAttached then
             begin
-              SetBusy(False);
+              // Re-assert the context so completion events read the value
+              // this request was started with (deliveries are serialized on
+              // the main thread, so this is race-free)
+              FUserContext := AContext;
+              EndPending;
               FActiveContexts.Remove(LContext);
+              FTasks.Remove(LTask);
               ADone(LError);
             end;
           finally
@@ -335,6 +391,7 @@ begin
           end;
         end);
     end);
+  FTasks.Add(LTask);
 end;
 
 { TIntelligenceConnection }

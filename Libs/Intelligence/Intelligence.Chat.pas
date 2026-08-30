@@ -12,6 +12,7 @@ uses
   System.SysUtils,
   System.Classes,
   System.JSON,
+  System.Rtti,
   System.Generics.Collections,
   Intelligence.Types,
   Intelligence.Connection,
@@ -97,21 +98,25 @@ type
     function BuildChatSettings(ALLM: TBaseLLM; ASchemaClass: TClass; const ASchemaName: string): TChatSettings;
     function MaterializeMessages(ALLM: TBaseLLM): TObjectList<TChatMessage>;
     procedure AppendHistory(const ARole, AContent: string; const AAttachments: TArray<TIntelligenceAttachment>);
-    procedure DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string);
+    procedure DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
     function ParseStructured(ASchemaClass: TClass; const AContent: string): TObject;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     // Sends a user message. Honors Asynchronous (default True: returns
-    // immediately, events fire on the main thread).
-    procedure Send(const AText: string);
+    // immediately, events fire on the main thread). AContext is a
+    // caller-supplied correlation value readable as Context inside the
+    // completion events - the natural way to chain requests.
+    procedure Send(const AText: string); overload;
+    procedure Send(const AText: string; const AContext: TValue); overload;
     // Blocking one-shot question; returns the assistant's reply text.
     // Always synchronous regardless of Asynchronous.
     function Ask(const AText: string): string;
     // Sends a user message with a structured-output schema; the parsed
     // instance of ASchemaClass arrives in OnStructuredResponse (freed after
     // the event returns).
-    procedure SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string = '');
+    procedure SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string = ''); overload;
+    procedure SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue); overload;
     // Attaches an image (local file or URL) to the NEXT message sent.
     procedure AddUserImage(const AFileNameOrURL: string; const AMimeType: string = '');
     procedure ClearHistory;
@@ -145,7 +150,6 @@ type
 implementation
 
 uses
-  System.Rtti,
   System.IOUtils,
   System.NetEncoding;
 
@@ -585,7 +589,7 @@ begin
   AObject.Free;
 end;
 
-procedure TIntelligenceChat.DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string);
+procedure TIntelligenceChat.DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
 var
   LLLM: TBaseLLM;
   LSettings: TChatSettings;
@@ -594,6 +598,13 @@ var
   LResponse: TChatResponse; // written by worker, read after completion
   LKeepHistory: Boolean;
 begin
+  // A shared conversation history needs strict request ordering; stateless
+  // one-shots (KeepHistory=False) may overlap freely.
+  if FKeepHistory and Busy then
+    raise EIntelligenceBusy.CreateFmt(
+      '%s is busy (KeepHistory=True serializes requests; set KeepHistory=False for concurrent one-shots)',
+      [Name]);
+
   LLLM := RequireLLM;
   SyncFunctions(LLLM);
 
@@ -627,7 +638,8 @@ begin
                 begin
                   if Assigned(FOnChunk) then
                     FOnChunk(Self, LChunkCopy, LDoneCopy);
-                end);
+                end,
+                AContext); // Context reads correctly per chunk even with overlapping streams
             end)
         else
           LResponse := LLLM.ChatCompletion(LSettings, LMessages);
@@ -668,17 +680,28 @@ begin
           FreeParsedDeep(LParsed);
         end;
       end;
-    end);
+    end,
+    AContext);
 end;
 
 procedure TIntelligenceChat.Send(const AText: string);
 begin
-  DoExecute(AText, nil, '');
+  DoExecute(AText, nil, '', TValue.Empty);
+end;
+
+procedure TIntelligenceChat.Send(const AText: string; const AContext: TValue);
+begin
+  DoExecute(AText, nil, '', AContext);
 end;
 
 procedure TIntelligenceChat.SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string);
 begin
-  DoExecute(AText, ASchemaClass, ASchemaName);
+  DoExecute(AText, ASchemaClass, ASchemaName, TValue.Empty);
+end;
+
+procedure TIntelligenceChat.SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
+begin
+  DoExecute(AText, ASchemaClass, ASchemaName, AContext);
 end;
 
 function TIntelligenceChat.Ask(const AText: string): string;

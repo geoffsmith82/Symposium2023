@@ -9,6 +9,7 @@ interface
 uses
   System.SysUtils,
   System.Classes,
+  System.Rtti,
   Intelligence.Types,
   Intelligence.Connection,
   uEmbeddings;
@@ -20,9 +21,13 @@ type
     FOnEmbeddings: TIntelligenceEmbeddingsEvent;
     function RunEmbed(const ATexts: TArray<string>): TEmbeddings;
   public
-    // Async (honors Asynchronous): result arrives in OnEmbeddings.
+    // Async (honors Asynchronous): result arrives in OnEmbeddings. Requests
+    // may overlap; AContext is readable as Context inside the events to
+    // correlate them.
     procedure Embed(const ATexts: TArray<string>); overload;
     procedure Embed(const AText: string); overload;
+    procedure Embed(const ATexts: TArray<string>; const AContext: TValue); overload;
+    procedure Embed(const AText: string; const AContext: TValue); overload;
     // Blocking; returns the vectors directly.
     function EmbedSync(const ATexts: TArray<string>): TEmbeddings;
     property Busy;
@@ -55,6 +60,16 @@ begin
 end;
 
 procedure TIntelligenceEmbeddings.Embed(const ATexts: TArray<string>);
+begin
+  Embed(ATexts, TValue.Empty);
+end;
+
+procedure TIntelligenceEmbeddings.Embed(const AText: string);
+begin
+  Embed(TArray<string>.Create(AText), TValue.Empty);
+end;
+
+procedure TIntelligenceEmbeddings.Embed(const ATexts: TArray<string>; const AContext: TValue);
 var
   LTexts: TArray<string>;
   LResult: TEmbeddings;
@@ -74,12 +89,13 @@ begin
       end;
       if Assigned(FOnEmbeddings) then
         FOnEmbeddings(Self, LTexts, LResult);
-    end);
+    end,
+    AContext);
 end;
 
-procedure TIntelligenceEmbeddings.Embed(const AText: string);
+procedure TIntelligenceEmbeddings.Embed(const AText: string; const AContext: TValue);
 begin
-  Embed(TArray<string>.Create(AText));
+  Embed(TArray<string>.Create(AText), AContext);
 end;
 
 function TIntelligenceEmbeddings.EmbedSync(const ATexts: TArray<string>): TEmbeddings;
