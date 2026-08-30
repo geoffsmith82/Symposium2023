@@ -129,9 +129,9 @@ begin
     AddModelsToList(FClaudeAI, 6);
   end;
 
-  if not FKeyStore.LoadApiKey('Deekseek_Key').IsEmpty then
+  if not FKeyStore.LoadApiKey('Deepseek_Key').IsEmpty then
   begin
-    FDeepSeek := TDeepSeek.Create(FKeyStore.LoadApiKey('Deekseek_Key'));
+    FDeepSeek := TDeepSeek.Create(FKeyStore.LoadApiKey('Deepseek_Key'));
     AddModelsToList(FDeepSeek, 12);
   end;
 

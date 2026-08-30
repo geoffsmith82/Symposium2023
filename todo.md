@@ -134,7 +134,7 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 - [ ] `ExecuteWithRetry` with exponential backoff in the base class; zero 429/`Retry-After` handling exists anywhere
 - [ ] Configurable timeout in `TChatSettings` (currently hardcoded 80s/60s/180s/unset per provider)
 - [ ] Null-check JSON access: unguarded `GetValue<...>('usage')` in OpenAI/Anthropic, `Items[0]` without count check in OpenAI (:181), unguarded `model`/`finish_reason` in Mistral (:251-252)
-- [ ] **Async surface** — no `ChatCompletionAsync`; every demo blocks the UI thread (~35 sync call sites in TestAPIs alone) or rolls its own TTask
+- [x] **Async surface** (2026-08-30) — the `TIntelligence*` component layer (below) runs requests on `TTask` with events marshalled to the main thread via `TThread.Queue`; sync mode (`Asynchronous := False` / `Ask` / `EmbedSync`) remains for console use. `TBaseLLM` itself stays synchronous by design (the components own the threading)
 
 ### FMX Log dependency (partially fixed)
 
@@ -149,7 +149,7 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 
 - [x] **`TOpenAICompatibleLLM` extracted** (2026-08-29) — new `Libs/LLM/uLLM.OpenAICompatible.pas` holds the REST plumbing, request body, tool loop, response parsing, error handling and model listing once, with virtual knobs (`BaseURL`, `DefaultModel`, `ErrorClass`, resources, `MaxTokensParamName`, `SupportsStoreParam`, `UseStrictFunctionSchema`). OpenAI/Groq/X.AI/OpenRouter/DeepSeek/HuggingFace are now ~50-line subclasses: 2,416 lines → 701 (**−1,715 lines**). The redundant `TDeepSeekFunctionRegistry` is gone (base registry already parses string-encoded `arguments`), and the function registry's `OnLog` is now wired to the LLM's `Log`. Added to all 12 consuming `.dpr` files; 11 build clean + 55/55 tests green (VoiceRecognition fails on a pre-existing ICS/AssemblyAI-v3 work-in-progress unrelated to this)
 - [x] **Azure and Mistral folded into `TOpenAICompatibleLLM`** (2026-08-29) — Mistral is a thin subclass (its wire format matches the base, including string-encoded tool arguments; custom registry/message classes deleted; **function calling live-verified**); Azure overrides the REST setup (deployment URL, `api-key` header, api-version query) plus a new `ConfigureStreamRequest` hook, keeping its model DTOs. Both gain SSE streaming — Mistral's **live-verified**
-- [ ] **Provider factory** (name→class registry) — every demo re-implements `case ProviderIndex of` construction
+- [x] **Provider factory** (2026-08-30) — `TIntelligenceProviders` registry (`Libs/Intelligence/Intelligence.Providers.pas`) maps provider name → factory closure + metadata (key name, default models, capabilities, param definitions); all 11 chat providers + 3 embedding providers registered in `Intelligence.Providers.Builtin.pas`. Demos can drop their `case ProviderIndex of` blocks
 - [ ] Unify the three unrelated log callback types (`TOnLog`, `TFunctionLogProc`, `TAgentLogProc`) — partially improved: function-registry logs now flow into `TBaseLLM.OnLog` for OpenAI-family providers
 
 ### Vision / audio
@@ -188,6 +188,24 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 - [ ] Token counting / cost tracking / response caching / conversation manager
 
 ---
+
+## Intelligence component layer (new 2026-08-30)
+
+FireDAC-style non-visual components in `Libs/Intelligence/` — a `TIntelligenceConnection` that can be
+any registered provider, with `TIntelligenceChat` / `TIntelligenceEmbeddings` clients that stay fully
+provider-agnostic. API keys are **only** resolved from the encrypted `ApiKeyStore` (never stored in
+`Params`/DFM). Async by default with events on the main thread; sync path for console apps.
+
+- [x] Registry + built-in provider table (11 chat / 3 embedding providers, capabilities, param defs with ApiKeyStore-setting fallbacks)
+- [x] `TIntelligenceConnection` — `Provider`/`Params`/`ApiKeyName`/`Connected`, lazy `Open`, `GetModels`, `CreateEmbeddingService`, busy-guarded `Close`
+- [x] `TIntelligenceChat` — provider-neutral history (survives provider switches), streaming chunks, structured output (`SendStructured` + RTTI-populated schema object), function replay across provider switches (generation-counter based), vision attachments, `Ask` sync helper
+- [x] `TIntelligenceEmbeddings` — `Embed`/`EmbedSync` + `OnEmbeddings`
+- [x] 31 offline component tests on mock providers (suite now 144 green incl. async pump, destroy-while-busy, leak checks) + 1 gated live smoke test (**live-verified against OpenAI**)
+- [x] Runtime package `IntelligenceComponents` (Win32+Win64, `{$RUNONLY}`, requires only rtl+RESTComponents — no VCL/FMX) + design package `dclIntelligenceComponents` (Win64) with palette icons and a Provider dropdown property editor
+- [x] VCL + FMX demos (`IntelligenceDemo/`) — zero provider-specific code; provider switchable mid-conversation
+- [x] Drive-by: LLMLister `'Deekseek_Key'` typo → `'Deepseek_Key'` (silently broke DeepSeek listing)
+- [ ] Install `dclIntelligenceComponents.bpl` in the IDE (user step) to see the palette page "Intelligence"
+- [ ] Future components on the same base: TTS / STT / image generation
 
 ## Architecture Strengths (Keep Doing)
 
