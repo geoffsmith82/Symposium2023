@@ -82,6 +82,14 @@ uses
   uLLM.OpenAI.Responses.Streaming; // implementation-level: Streaming's own
                                    // implementation uses this unit back
 
+type
+  // A function_call accumulated from streaming deltas.
+  TResponsesPendingCall = record
+    CallID: string;
+    Name: string;
+    Args: string;
+  end;
+
 { TOpenAIResponses }
 
 constructor TOpenAIResponses.Create(const APIKey: string);
@@ -757,6 +765,7 @@ begin
       Result.Finish_Reason := LResponseObj.Status;
       Result.Prompt_Tokens := LResponseObj.Usage.InputTokens;
       Result.Completion_Tokens := LResponseObj.Usage.OutputTokens;
+      Result.Cached_Tokens := LResponseObj.Usage.CachedTokens;
       Result.Total_Tokens := LResponseObj.Usage.TotalTokens;
       Result.ChatConfig := ChatConfig;
     finally
@@ -771,76 +780,156 @@ function TOpenAIResponses.ChatCompletionStream(ChatConfig: TChatSettings; AMessa
 var
   LParams: TResponseCreateParams;
   LStream: TOpenAIResponsesStream;
-  LAccum: string;
+  LPending: TList<TResponsesPendingCall>;
+  LCurrent: TResponsesPendingCall;
+  LText: string;
   LFinal: TChatResponse;
   LErrorMsg: string;
+  LHasCalls: Boolean;
+  LIteration, LMaxIterations, i: Integer;
+  LCallObj: TJSONObject;
+  LResultText: string;
 begin
-  // The tool loop needs whole responses - fall back to the base behaviour
-  // (a regular call delivered as one final chunk) while functions are
-  // registered.
-  if (FFunctions <> nil) and (FFunctions.Count > 0) then
-    Exit(inherited ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
-
   LFinal := Default(TChatResponse);
   LFinal.Role := 'assistant';
-  LAccum := '';
-  LErrorMsg := '';
 
-  LParams := BuildParamsFromChat(ChatConfig, AMessages);
+  LMaxIterations := MaxToolCallDepth;
+  if LMaxIterations < 1 then
+    LMaxIterations := 1;
+
+  LPending := TList<TResponsesPendingCall>.Create;
   try
-    LStream := TOpenAIResponsesStream.Create(FAPIKey);
+    LParams := BuildParamsFromChat(ChatConfig, AMessages);
     try
-      LStream.BaseURL := FBaseURL;
-      LStream.OnEvent :=
-        procedure(const AEvent: TResponseStreamEvent)
-        var
-          LMsg: TJSONValue;
+      if (FFunctions <> nil) and (FFunctions.Count > 0) then
+        PopulateToolsFromRegistry(LParams);
+
+      for LIteration := 1 to LMaxIterations do
+      begin
+        // Per-iteration state: the text of the LAST turn is the reply, and
+        // usage/id always come from that turn's completed event.
+        LText := '';
+        LErrorMsg := '';
+        LHasCalls := False;
+        LCurrent := Default(TResponsesPendingCall);
+        LPending.Clear;
+
+        LStream := TOpenAIResponsesStream.Create(FAPIKey);
+        try
+          LStream.BaseURL := FBaseURL;
+          LStream.OnEvent :=
+            procedure(const AEvent: TResponseStreamEvent)
+            var
+              LItem: TJSONValue;
+              LObj: TJSONObject;
+              LType, LName, LCallID, LMsg: TJSONValue;
+            begin
+              case AEvent.Kind of
+                rseOutputTextDelta:
+                  begin
+                    LText := LText + AEvent.Delta;
+                    if Assigned(AOnChunk) then
+                      AOnChunk(AEvent.Delta, False);
+                  end;
+                rseOutputItemAdded:
+                  if Assigned(AEvent.Data) then
+                  begin
+                    LItem := AEvent.Data.GetValue('item');
+                    if LItem is TJSONObject then
+                    begin
+                      LObj := TJSONObject(LItem);
+                      LType := LObj.GetValue('type');
+                      if (LType <> nil) and (LType.Value = 'function_call') then
+                      begin
+                        LHasCalls := True;
+                        LCurrent := Default(TResponsesPendingCall);
+                        LName := LObj.GetValue('name');
+                        LCallID := LObj.GetValue('call_id');
+                        if LName <> nil then
+                          LCurrent.Name := LName.Value;
+                        if LCallID <> nil then
+                          LCurrent.CallID := LCallID.Value;
+                      end;
+                    end;
+                  end;
+                rseFunctionCallArgumentsDelta:
+                  LCurrent.Args := LCurrent.Args + AEvent.Delta;
+                rseFunctionCallArgumentsDone:
+                  begin
+                    if LCurrent.CallID <> '' then
+                      LPending.Add(LCurrent);
+                    LCurrent := Default(TResponsesPendingCall);
+                  end;
+                rseCompleted, rseIncomplete, rseFailed:
+                  begin
+                    if Assigned(AEvent.FinalResponse) then
+                    begin
+                      // Copy scalars now - FinalResponse is freed after the event
+                      LFinal.Log_Id := AEvent.FinalResponse.ID;
+                      if AEvent.FinalResponse.Model <> '' then
+                        LFinal.Model := AEvent.FinalResponse.Model;
+                      LFinal.Finish_Reason := AEvent.FinalResponse.Status;
+                      LFinal.Prompt_Tokens := AEvent.FinalResponse.Usage.InputTokens;
+                      LFinal.Completion_Tokens := AEvent.FinalResponse.Usage.OutputTokens;
+                      LFinal.Cached_Tokens := AEvent.FinalResponse.Usage.CachedTokens;
+                      LFinal.Total_Tokens := AEvent.FinalResponse.Usage.TotalTokens;
+                    end;
+                    if (AEvent.Kind = rseFailed) and (LErrorMsg = '') then
+                      LErrorMsg := 'Responses stream failed';
+                  end;
+                rseError:
+                  if LErrorMsg = '' then
+                  begin
+                    LMsg := nil;
+                    if Assigned(AEvent.Data) then
+                      LMsg := AEvent.Data.GetValue('message');
+                    if (LMsg <> nil) and not (LMsg is TJSONNull) then
+                      LErrorMsg := LMsg.Value
+                    else
+                      LErrorMsg := 'Responses stream reported ' + AEvent.EventName;
+                  end;
+              end;
+            end;
+          LStream.Run(LParams);
+        finally
+          LStream.Free;
+        end;
+
+        if LErrorMsg <> '' then
+          raise EOpenAIResponsesError.Create(LErrorMsg);
+
+        // No tool calls: this turn's text is the reply.
+        if not LHasCalls or (LPending.Count = 0) then
+          Break;
+
+        // Invoke the tools and chain a follow-up turn carrying their output.
+        // previous_response_id supplies the conversation, so the input is
+        // reset to just the function results.
+        LParams.ClearInput;
+        LParams.Instructions := '';
+        LParams.PreviousResponseID := LFinal.Log_Id;
+        for i := 0 to LPending.Count - 1 do
         begin
-          case AEvent.Kind of
-            rseOutputTextDelta:
-              begin
-                LAccum := LAccum + AEvent.Delta;
-                if Assigned(AOnChunk) then
-                  AOnChunk(AEvent.Delta, False);
-              end;
-            rseCompleted, rseIncomplete:
-              if Assigned(AEvent.FinalResponse) then
-              begin
-                // Copy scalars now - FinalResponse is freed after the event
-                LFinal.Content := AEvent.FinalResponse.OutputText;
-                LFinal.Model := AEvent.FinalResponse.Model;
-                LFinal.Log_Id := AEvent.FinalResponse.ID;
-                LFinal.Finish_Reason := AEvent.FinalResponse.Status;
-                LFinal.Prompt_Tokens := AEvent.FinalResponse.Usage.InputTokens;
-                LFinal.Completion_Tokens := AEvent.FinalResponse.Usage.OutputTokens;
-                LFinal.Total_Tokens := AEvent.FinalResponse.Usage.TotalTokens;
-              end;
-            rseFailed, rseError:
-              if LErrorMsg = '' then
-              begin
-                LMsg := nil;
-                if Assigned(AEvent.Data) then
-                  LMsg := AEvent.Data.GetValue('message');
-                if (LMsg <> nil) and not (LMsg is TJSONNull) then
-                  LErrorMsg := LMsg.Value
-                else
-                  LErrorMsg := 'Responses stream reported ' + AEvent.EventName;
-              end;
+          LCallObj := TJSONObject.Create;
+          try
+            LCallObj.AddPair('name', LPending[i].Name);
+            LCallObj.AddPair('arguments', LPending[i].Args);
+            LResultText := '';
+            FFunctions.InvokeFunction(LCallObj, LResultText);
+            LParams.AddFunctionCallOutput(LPending[i].CallID, LResultText);
+          finally
+            LCallObj.Free;
           end;
         end;
-      LStream.Run(LParams);
+      end;
     finally
-      LStream.Free;
+      LParams.Free;
     end;
   finally
-    LParams.Free;
+    LPending.Free;
   end;
 
-  if LErrorMsg <> '' then
-    raise EOpenAIResponsesError.Create(LErrorMsg);
-
-  if LFinal.Content = '' then
-    LFinal.Content := LAccum;
+  LFinal.Content := LText;
   LFinal.ChatConfig := ChatConfig;
   Result := LFinal;
   if Assigned(AOnChunk) then

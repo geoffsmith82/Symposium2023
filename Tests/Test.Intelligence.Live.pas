@@ -11,6 +11,7 @@ uses
   DUnitX.TestFramework,
   System.SysUtils,
   System.Classes,
+  System.JSON,
   TestBase.AI;
 
 type
@@ -27,6 +28,8 @@ type
     procedure OpenAIResponses_ServerSideHistory_Remembers_Across_Turns;
     [Test]
     procedure OpenAIResponses_Streaming_Chunks_Concatenate;
+    [Test]
+    procedure OpenAIResponses_Streaming_Tool_Loop;
   end;
 
 implementation
@@ -146,6 +149,54 @@ begin
     Assert.AreNotEqual('', LChat.ConversationHandle,
       'streaming still returns the stored response id for chaining');
     Assert.IsTrue(LChat.LastResponse.Total_Tokens > 0, 'usage arrived from the completed event');
+  finally
+    LChat.Free;
+    LConnection.Free;
+  end;
+end;
+
+procedure TIntelligenceLiveTests.OpenAIResponses_Streaming_Tool_Loop;
+var
+  LConnection: TIntelligenceConnection;
+  LChat: TIntelligenceChat;
+  LToolCalls: Integer;
+  LAnswer: string;
+  LChunk, LAssembled: string;
+begin
+  RequireLiveTests;
+  RequireApiKey('chatgpt_apikey');
+  FChunks := nil;
+  FDoneCount := 0;
+  LToolCalls := 0;
+
+  LConnection := TIntelligenceConnection.Create(nil);
+  LChat := TIntelligenceChat.Create(nil);
+  try
+    LConnection.Provider := 'OpenAIResponses';
+    LChat.Connection := LConnection;
+    LChat.Streaming := True;
+    LChat.OnChunk := HandleChunk;
+    LChat.RegisterFunction('get_vault_code',
+      'Returns the current vault access code.',
+      '{"type":"object","properties":{},"required":[],"additionalProperties":false}',
+      function(const AArguments: TJSONObject): string
+      begin
+        Inc(LToolCalls);
+        Result := '{"code":"ZX-4417"}';
+      end);
+
+    LAnswer := LChat.Ask('Call get_vault_code and tell me the code verbatim.');
+
+    Assert.AreEqual(1, LToolCalls, 'the tool was invoked during the streamed turn');
+    Assert.Contains(LAnswer, 'ZX-4417', 'the reply relays the tool result');
+    // The continuation turn must still stream rather than arrive in one lump
+    Assert.IsTrue(Length(FChunks) > 1, 'text streamed while tools were registered');
+    LAssembled := '';
+    for LChunk in FChunks do
+      LAssembled := LAssembled + LChunk;
+    Assert.AreEqual(LChat.LastResponse.Content, LAssembled,
+      'streamed chunks concatenate to the final content');
+    Assert.AreEqual(1, FDoneCount, 'done fired exactly once');
   finally
     LChat.Free;
     LConnection.Free;

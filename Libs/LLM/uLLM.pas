@@ -132,6 +132,9 @@ type
     Finish_Reason: string;
     System_Fingerprint: string;
     Prompt_Tokens : Cardinal;
+    // Prompt tokens served from the provider's cache (billed at a reduced
+    // rate). 0 when the provider does not report it.
+    Cached_Tokens : Cardinal;
     Total_Tokens : Cardinal;
     Tool_Calls : TArray<TChatToolCall>;
     Usage: TGeminiUsageMetadata;
