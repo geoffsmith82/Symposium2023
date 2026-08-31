@@ -12,6 +12,7 @@ uses
   System.SysUtils,
   System.Classes,
   System.JSON,
+  System.IOUtils,
   TestBase.AI;
 
 type
@@ -30,13 +31,16 @@ type
     procedure OpenAIResponses_Streaming_Chunks_Concatenate;
     [Test]
     procedure OpenAIResponses_Streaming_Tool_Loop;
+    [Test]
+    procedure Speech_RoundTrip_TTS_Then_STT;
   end;
 
 implementation
 
 uses
   Intelligence.Connection,
-  Intelligence.Chat;
+  Intelligence.Chat,
+  Intelligence.Speech;
 
 procedure TIntelligenceLiveTests.OpenAI_Ask_And_GetModels_Smoke;
 var
@@ -200,6 +204,49 @@ begin
   finally
     LChat.Free;
     LConnection.Free;
+  end;
+end;
+
+procedure TIntelligenceLiveTests.Speech_RoundTrip_TTS_Then_STT;
+const
+  SPOKEN = 'The quick brown fox jumps over the lazy dog.';
+var
+  LConnection: TIntelligenceConnection;
+  LTTS: TIntelligenceTextToSpeech;
+  LSTT: TIntelligenceSpeechToText;
+  LPath, LTranscript: string;
+begin
+  RequireLiveTests;
+  RequireApiKey('chatgpt_apikey');
+
+  LPath := TPath.Combine(TPath.GetTempPath, 'intelligence_live_speech');
+  LConnection := TIntelligenceConnection.Create(nil);
+  LTTS := TIntelligenceTextToSpeech.Create(nil);
+  LSTT := TIntelligenceSpeechToText.Create(nil);
+  try
+    LConnection.Provider := 'OpenAI';
+    LTTS.Connection := LConnection;
+    LTTS.Asynchronous := False;
+    LTTS.AutoPlay := False; // a test run should stay silent
+    LTTS.SaveToFile := LPath;
+    LSTT.Connection := LConnection;
+    LSTT.Asynchronous := False;
+
+    // Synthesise to a file...
+    LTTS.Speak(SPOKEN);
+    LPath := LPath + '.mp3';
+    Assert.IsTrue(TFile.Exists(LPath), 'speech written to disk');
+    Assert.IsTrue(TFile.GetSize(LPath) > 1000, 'audio file has content');
+
+    // ...then read it back with Whisper and check the words survived
+    LTranscript := LSTT.TranscribeSync(LPath).ToLower;
+    Assert.Contains(LTranscript, 'quick brown fox', 'round trip preserved the words');
+  finally
+    LSTT.Free;
+    LTTS.Free;
+    LConnection.Free;
+    if TFile.Exists(LPath) then
+      TFile.Delete(LPath);
   end;
 end;
 

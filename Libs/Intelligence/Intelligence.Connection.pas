@@ -25,7 +25,9 @@ uses
   Intelligence.Providers,
   uLLM,
   uEmbeddings,
-  uImageGeneration;
+  uImageGeneration,
+  uTTS,
+  uSTT;
 
 type
   TIntelligenceConnection = class;
@@ -141,6 +143,12 @@ type
     // it. Raises (naming the capable providers) when unsupported.
     function CreateImageGenerator: TBaseImageGeneration;
     function DefaultImageModel: string;
+    // Speech services for the current provider; caller owns the result.
+    // Each raises (naming the capable providers) when unsupported.
+    function CreateTextToSpeech: TBaseTextToSpeech;
+    function CreateSpeechToText: TBaseSpeechToText;
+    function DefaultVoice: string;
+    function DefaultTranscribeModel: string;
     procedure RegisterClient(AClient: TIntelligenceComponent);
     procedure UnregisterClient(AClient: TIntelligenceComponent);
     // The underlying provider instance; auto-opens on first access.
@@ -707,6 +715,56 @@ end;
 function TIntelligenceConnection.DefaultImageModel: string;
 begin
   Result := RequireProviderInfo.DefaultImageModel;
+end;
+
+function TIntelligenceConnection.CreateTextToSpeech: TBaseTextToSpeech;
+var
+  LInfo: TIntelligenceProviderInfo;
+  LKey: string;
+  LResolved: TStringList;
+begin
+  LInfo := RequireProviderInfo;
+  if not Assigned(LInfo.TTSFactory) then
+    raise EIntelligenceError.CreateFmt(
+      'Provider "%s" does not support text to speech. Providers with text to speech: %s',
+      [LInfo.Name, string.Join(', ', TIntelligenceProviders.TextToSpeechProviderNames)]);
+  LKey := ResolveApiKey(LInfo);
+  LResolved := BuildResolvedParams(LInfo);
+  try
+    Result := LInfo.TTSFactory(LKey, LResolved);
+  finally
+    LResolved.Free;
+  end;
+end;
+
+function TIntelligenceConnection.CreateSpeechToText: TBaseSpeechToText;
+var
+  LInfo: TIntelligenceProviderInfo;
+  LKey: string;
+  LResolved: TStringList;
+begin
+  LInfo := RequireProviderInfo;
+  if not Assigned(LInfo.STTFactory) then
+    raise EIntelligenceError.CreateFmt(
+      'Provider "%s" does not support speech to text. Providers with speech to text: %s',
+      [LInfo.Name, string.Join(', ', TIntelligenceProviders.SpeechToTextProviderNames)]);
+  LKey := ResolveApiKey(LInfo);
+  LResolved := BuildResolvedParams(LInfo);
+  try
+    Result := LInfo.STTFactory(LKey, LResolved);
+  finally
+    LResolved.Free;
+  end;
+end;
+
+function TIntelligenceConnection.DefaultVoice: string;
+begin
+  Result := RequireProviderInfo.DefaultVoice;
+end;
+
+function TIntelligenceConnection.DefaultTranscribeModel: string;
+begin
+  Result := RequireProviderInfo.DefaultTranscribeModel;
 end;
 
 end.

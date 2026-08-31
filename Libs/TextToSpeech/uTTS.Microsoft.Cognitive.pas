@@ -6,7 +6,6 @@ uses
   System.SysUtils,
   System.Classes,
   System.Generics.Collections,
-  Vcl.Controls,
   REST.Client,
   REST.Types,
   uTTS,

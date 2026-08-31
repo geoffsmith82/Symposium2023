@@ -8,6 +8,7 @@ interface
 
 uses
   System.SysUtils,
+  System.Classes,
   uLLM,
   uEmbeddings,
   uDALLe2.DTO;
@@ -23,7 +24,9 @@ type
     icFunctions,
     icVision,
     icEmbeddings,
-    icImageGeneration
+    icImageGeneration,
+    icTextToSpeech,
+    icSpeechToText
   );
   TIntelligenceCapabilities = set of TIntelligenceCapability;
 
@@ -48,6 +51,12 @@ type
   // AImages is freed by the component after the event returns; each entry's
   // url holds the generated image location (or base64 payload, per provider).
   TIntelligenceImagesEvent = procedure(Sender: TObject; const APrompt: string; AImages: TGeneratedImagesClass) of object;
+  // ASpeech holds the synthesised audio and is freed by the component after
+  // the event returns; AFileName is '' unless the audio was saved.
+  TIntelligenceSpeechEvent = procedure(Sender: TObject; const AText: string;
+    ASpeech: TMemoryStream; const AFileName: string) of object;
+  TIntelligenceTranscriptionEvent = procedure(Sender: TObject;
+    const AFileName, ATranscript: string) of object;
 
 implementation
 

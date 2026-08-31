@@ -7,11 +7,7 @@ uses
   System.SysUtils,
   System.IOUtils,
   System.Threading,
-  System.Generics.Collections,
-  System.Win.ComObj,
-  Winapi.ActiveX,
-  Winapi.Windows,
-  DirectShow9
+  System.Generics.Collections
   ;
 
 type
@@ -27,8 +23,6 @@ type
   strict protected
     FVoicesInfo : TObjectList<TVoiceInfo>;
     function GetVoices: TObjectList<TVoiceInfo>; virtual; abstract;
-  private
-    procedure PlayMP3(const FileName: string);
   protected
     FDefaultVoice: String;
     FFormatExt : string;
@@ -44,9 +38,14 @@ type
   public
     property Voices: TObjectList<TVoiceInfo> read GetVoices;
     property DefaultVoice: String read FDefaultVoice;
+    // File extension of the audio this service produces, e.g. '.mp3'
+    property FormatExt: string read FFormatExt;
   end;
 
 implementation
+
+uses
+  uAudioPlayer;
 
 { TBaseSpeech }
 
@@ -56,62 +55,30 @@ begin
   FreeAndNil(FVoicesInfo);
 end;
 
-procedure TBaseTextToSpeech.PlayMP3(const FileName: string);
-var
-  GraphBuilder: IGraphBuilder;
-  MediaControl: IMediaControl;
-  MediaEventEx: IMediaEventEx;
-  EventCode: LongInt;
-begin
-  CoInitialize(nil);
-  // Create the Filter Graph Manager
-  CoCreateInstance(CLSID_FilterGraph, nil, CLSCTX_INPROC_SERVER, IID_IGraphBuilder, GraphBuilder);
-
-  if GraphBuilder.RenderFile(PWideChar(WideString(FileName)), nil) = S_OK then
-  begin
-    // Get the IMediaControl interface
-    MediaControl := GraphBuilder as IMediaControl;
-
-    // Start playback
-    MediaControl.Run;
-
-    // Wait for completion using IMediaEventEx
-    MediaEventEx := GraphBuilder as IMediaEventEx;
-    MediaEventEx.WaitForCompletion(INFINITE, EventCode);
-
-    TThread.Queue(nil, procedure ()
-    begin
-      if Assigned(OnFinishedPlaying) then
-        OnFinishedPlaying(nil);
-          OutputDebugString(PChar('Played'));
-    end);
-
-    // Stop playback
-    MediaControl.Stop;
-  end;
-end;
-
 procedure TBaseTextToSpeech.PlayText(const text:string; const VoiceName: string = '');
 var
-  LFileName: string;
   LTask : ITask;
 begin
+  // Playback goes through the pluggable player (Windows MCI by default, or
+  // FMX.Media on any platform when uAudioPlayer.FMX is in the project), so
+  // this class no longer depends on DirectShow.
   LTask := TTask.Create(procedure ()
              var
                Stream: TMemoryStream;
              begin
-               Stream := nil;
+               Stream := TextToSpeech(text, VoiceName);
+               if not Assigned(Stream) then
+                 Exit;
                try
-                 Stream := TextToSpeech(text, VoiceName);
-                 if not Assigned(Stream) then
-                   Exit;
-                 LFileName := TPath.GetTempFileName + FFormatExt;
-                 Stream.Position := 0;
-                 Stream.SaveToFile(LFileName);
+                 TAudioPlayer.PlayStream(Stream, FFormatExt);
                finally
                  FreeAndNil(Stream);
                end;
-               PlayMP3(LFileName);
+               TThread.Queue(nil, procedure ()
+                 begin
+                   if Assigned(OnFinishedPlaying) then
+                     OnFinishedPlaying(nil);
+                 end);
              end).Start;
 end;
 

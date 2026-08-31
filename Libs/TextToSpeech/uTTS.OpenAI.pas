@@ -7,7 +7,6 @@ uses
   System.Classes,
   System.JSON,
   System.Generics.Collections,
-  Vcl.Controls,
   REST.Client,
   REST.Types,
   uTTS

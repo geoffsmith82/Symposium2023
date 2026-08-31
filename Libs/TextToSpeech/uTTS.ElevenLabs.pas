@@ -5,7 +5,6 @@ interface
 uses
   REST.Client,
   REST.Types,
-  Vcl.Controls,
   System.SysUtils,
   System.Generics.Collections,
   System.Classes,

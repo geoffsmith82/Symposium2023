@@ -10,6 +10,7 @@ interface
 uses
   System.SysUtils,
   System.Classes,
+  System.IOUtils,
   System.Generics.Collections,
   Intelligence.Types,
   Intelligence.Providers,
@@ -17,7 +18,9 @@ uses
   uLLM.Functions,
   uEmbeddings,
   uImageGeneration,
-  uDALLe2.DTO;
+  uDALLe2.DTO,
+  uTTS,
+  uSTT;
 
 type
   TMockLLM = class(TBaseLLM)
@@ -57,6 +60,21 @@ type
     function GetModelInfo: TObjectList<uEmbeddings.TBaseModelInfo>; override;
   end;
 
+  TMockTextToSpeech = class(TBaseTextToSpeech)
+  protected
+    function GetVoices: TObjectList<TVoiceInfo>; override;
+  public
+    constructor Create;
+    function TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream; override;
+  end;
+
+  TMockSpeechToText = class(TBaseSpeechToText)
+  public
+    constructor Create;
+    function SupportedFormats: TArray<string>; override;
+    function TranscribeAudio(const FilePath, ModelName: string): string; override;
+  end;
+
   TMockImageGen = class(TBaseImageGeneration)
   public
     constructor Create;
@@ -79,6 +97,11 @@ var
   MockImageLastModel: string;
   MockImageLastN: Integer;
   MockImageLastSize: TDALLESize;
+  // Speech services are likewise created per call
+  MockTTSLastText: string;
+  MockTTSLastVoice: string;
+  MockSTTLastFile: string;
+  MockSTTLastModel: string;
 
 procedure RegisterMockProviders;
 
@@ -234,6 +257,74 @@ begin
   Result := FModelInfo;
 end;
 
+{ TMockTextToSpeech }
+
+constructor TMockTextToSpeech.Create;
+begin
+  inherited Create('', '');
+  FFormatExt := '.wav';
+  FDefaultVoice := 'mock-voice';
+end;
+
+function TMockTextToSpeech.GetVoices: TObjectList<TVoiceInfo>;
+var
+  LVoice: TVoiceInfo;
+begin
+  if FVoicesInfo.Count = 0 then
+  begin
+    LVoice := TVoiceInfo.Create;
+    LVoice.VoiceName := 'mock-voice';
+    FVoicesInfo.Add(LVoice);
+  end;
+  Result := FVoicesInfo;
+end;
+
+function TMockTextToSpeech.TextToSpeech(text: string; VoiceName: string): TMemoryStream;
+const
+  // Smallest valid RIFF/WAVE header with no samples, so the bytes are at
+  // least shaped like audio.
+  WAV_HEADER: array[0..43] of Byte = (
+    $52, $49, $46, $46, $24, $00, $00, $00, $57, $41, $56, $45,
+    $66, $6D, $74, $20, $10, $00, $00, $00, $01, $00, $01, $00,
+    $44, $AC, $00, $00, $88, $58, $01, $00, $02, $00, $10, $00,
+    $64, $61, $74, $61, $00, $00, $00, $00);
+begin
+  TMonitor.Enter(GMockCaptureLock);
+  try
+    MockTTSLastText := text;
+    MockTTSLastVoice := VoiceName;
+  finally
+    TMonitor.Exit(GMockCaptureLock);
+  end;
+  Result := TMemoryStream.Create;
+  Result.WriteBuffer(WAV_HEADER, SizeOf(WAV_HEADER));
+  Result.Position := 0;
+end;
+
+{ TMockSpeechToText }
+
+constructor TMockSpeechToText.Create;
+begin
+  inherited Create('', '', '');
+end;
+
+function TMockSpeechToText.SupportedFormats: TArray<string>;
+begin
+  Result := ['wav', 'mp3'];
+end;
+
+function TMockSpeechToText.TranscribeAudio(const FilePath, ModelName: string): string;
+begin
+  TMonitor.Enter(GMockCaptureLock);
+  try
+    MockSTTLastFile := FilePath;
+    MockSTTLastModel := ModelName;
+  finally
+    TMonitor.Exit(GMockCaptureLock);
+  end;
+  Result := 'TRANSCRIPT:' + TPath.GetFileName(FilePath);
+end;
+
 { TMockImageGen }
 
 constructor TMockImageGen.Create;
@@ -282,7 +373,10 @@ begin
   LInfo.DefaultModel := 'mock-model';
   LInfo.DefaultEmbeddingModel := 'mock-embed';
   LInfo.DefaultImageModel := 'mock-image';
-  LInfo.Capabilities := [icChat, icStreaming, icStructuredOutput, icFunctions, icEmbeddings, icImageGeneration];
+  LInfo.DefaultVoice := 'mock-voice';
+  LInfo.DefaultTranscribeModel := 'mock-transcribe';
+  LInfo.Capabilities := [icChat, icStreaming, icStructuredOutput, icFunctions,
+    icEmbeddings, icImageGeneration, icTextToSpeech, icSpeechToText];
   LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
@@ -297,6 +391,16 @@ begin
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration
     begin
       Result := TMockImageGen.Create;
+    end;
+  LInfo.TTSFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech
+    begin
+      Result := TMockTextToSpeech.Create;
+    end;
+  LInfo.STTFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseSpeechToText
+    begin
+      Result := TMockSpeechToText.Create;
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 

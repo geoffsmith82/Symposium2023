@@ -16,7 +16,9 @@ uses
   Intelligence.Types,
   uLLM,
   uEmbeddings,
-  uImageGeneration;
+  uImageGeneration,
+  uTTS,
+  uSTT;
 
 type
   // AApiKey is already resolved (empty when the provider needs no key);
@@ -24,6 +26,8 @@ type
   TIntelligenceChatFactory = reference to function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM;
   TIntelligenceEmbeddingFactory = reference to function(const AApiKey: string; AResolvedParams: TStrings): TEmbeddingService;
   TIntelligenceImageFactory = reference to function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration;
+  TIntelligenceTTSFactory = reference to function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech;
+  TIntelligenceSTTFactory = reference to function(const AApiKey: string; AResolvedParams: TStrings): TBaseSpeechToText;
 
   // Declarative parameter: Params value -> ApiKeyStore setting -> default.
   TIntelligenceParamDef = record
@@ -40,11 +44,15 @@ type
     DefaultModel: string;
     DefaultEmbeddingModel: string;
     DefaultImageModel: string;
+    DefaultVoice: string;             // TTS
+    DefaultTranscribeModel: string;   // STT
     Capabilities: TIntelligenceCapabilities;
     ParamDefs: TArray<TIntelligenceParamDef>;
     ChatFactory: TIntelligenceChatFactory;           // nil = no chat support
     EmbeddingFactory: TIntelligenceEmbeddingFactory; // nil = no embeddings support
     ImageFactory: TIntelligenceImageFactory;         // nil = no image generation
+    TTSFactory: TIntelligenceTTSFactory;             // nil = no text to speech
+    STTFactory: TIntelligenceSTTFactory;             // nil = no speech to text
   end;
 
   TIntelligenceProviders = class
@@ -52,7 +60,7 @@ type
     class var FProviders: TDictionary<string, TIntelligenceProviderInfo>;
     class var FLock: TObject;
     class function Registry: TDictionary<string, TIntelligenceProviderInfo>;
-    class function NamesWhere(AChat, AEmbedding, AImage: Boolean): TArray<string>;
+    class function NamesWhere(AChat, AEmbedding, AImage, ATTS, ASTT: Boolean): TArray<string>;
     class destructor Destroy;
   public
     class procedure RegisterProvider(const AInfo: TIntelligenceProviderInfo);
@@ -64,6 +72,8 @@ type
     class function ChatProviderNames: TArray<string>;
     class function EmbeddingProviderNames: TArray<string>;
     class function ImageProviderNames: TArray<string>;
+    class function TextToSpeechProviderNames: TArray<string>;
+    class function SpeechToTextProviderNames: TArray<string>;
   end;
 
 implementation
@@ -155,7 +165,7 @@ begin
   end;
 end;
 
-class function TIntelligenceProviders.NamesWhere(AChat, AEmbedding, AImage: Boolean): TArray<string>;
+class function TIntelligenceProviders.NamesWhere(AChat, AEmbedding, AImage, ATTS, ASTT: Boolean): TArray<string>;
 var
   LRegistry: TDictionary<string, TIntelligenceProviderInfo>;
   LList: TList<string>;
@@ -174,6 +184,10 @@ begin
           Continue;
         if AImage and not Assigned(LInfo.ImageFactory) then
           Continue;
+        if ATTS and not Assigned(LInfo.TTSFactory) then
+          Continue;
+        if ASTT and not Assigned(LInfo.STTFactory) then
+          Continue;
         LList.Add(LInfo.Name);
       end;
     finally
@@ -188,22 +202,32 @@ end;
 
 class function TIntelligenceProviders.ProviderNames: TArray<string>;
 begin
-  Result := NamesWhere(False, False, False);
+  Result := NamesWhere(False, False, False, False, False);
 end;
 
 class function TIntelligenceProviders.ChatProviderNames: TArray<string>;
 begin
-  Result := NamesWhere(True, False, False);
+  Result := NamesWhere(True, False, False, False, False);
 end;
 
 class function TIntelligenceProviders.EmbeddingProviderNames: TArray<string>;
 begin
-  Result := NamesWhere(False, True, False);
+  Result := NamesWhere(False, True, False, False, False);
 end;
 
 class function TIntelligenceProviders.ImageProviderNames: TArray<string>;
 begin
-  Result := NamesWhere(False, False, True);
+  Result := NamesWhere(False, False, True, False, False);
+end;
+
+class function TIntelligenceProviders.TextToSpeechProviderNames: TArray<string>;
+begin
+  Result := NamesWhere(False, False, False, True, False);
+end;
+
+class function TIntelligenceProviders.SpeechToTextProviderNames: TArray<string>;
+begin
+  Result := NamesWhere(False, False, False, False, True);
 end;
 
 end.

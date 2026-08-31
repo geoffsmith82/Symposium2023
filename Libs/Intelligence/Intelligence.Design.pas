@@ -31,7 +31,8 @@ uses
   Intelligence.Connection,
   Intelligence.Chat,
   Intelligence.Embeddings,
-  Intelligence.Images;
+  Intelligence.Images,
+  Intelligence.Speech;
 
 { TIntelligenceProviderProperty }
 
@@ -57,7 +58,7 @@ begin
   RegisterBuiltInProviders;
   RegisterComponents('Intelligence',
     [TIntelligenceConnection, TIntelligenceChat, TIntelligenceEmbeddings,
-     TIntelligenceImageGen]);
+     TIntelligenceImageGen, TIntelligenceTextToSpeech, TIntelligenceSpeechToText]);
   RegisterPropertyEditor(TypeInfo(string), TIntelligenceConnection, 'Provider',
     TIntelligenceProviderProperty);
 end;

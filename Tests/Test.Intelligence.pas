@@ -12,6 +12,7 @@ uses
   System.SysUtils,
   System.StrUtils,
   System.Classes,
+  System.IOUtils,
   System.JSON,
   System.Generics.Collections,
   Intelligence.Types,
@@ -20,6 +21,7 @@ uses
   Intelligence.Chat,
   Intelligence.Embeddings,
   Intelligence.Images,
+  Intelligence.Speech,
   Test.Intelligence.Mock,
   uSchemaModels,
   uEmbeddings,
@@ -120,6 +122,36 @@ type
     [Test] procedure Async_Embed_Fires_OnEmbeddings;
     [Test] procedure Model_Property_Reaches_Service;
     [Test] procedure Concurrent_Embeds_Correlate_By_Context;
+  end;
+
+  [TestFixture]
+  TIntelligenceSpeechTests = class
+  private
+    FConnection: TIntelligenceConnection;
+    FTTS: TIntelligenceTextToSpeech;
+    FSTT: TIntelligenceSpeechToText;
+    FSpeechEvents: Integer;
+    FSpeechBytes: Int64;
+    FSpeechFile: string;
+    FTranscripts: TArray<string>;
+    FErrors: TArray<string>;
+    procedure HandleSpeech(Sender: TObject; const AText: string;
+      ASpeech: TMemoryStream; const AFileName: string);
+    procedure HandleTranscription(Sender: TObject; const AFileName, ATranscript: string);
+    procedure HandleError(Sender: TObject; AException: Exception);
+    function WriteTempAudio: string;
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure SpeakSync_Returns_Audio;
+    [Test] procedure Voice_Falls_Back_To_Provider_Default;
+    [Test] procedure Speak_Saves_To_File;
+    [Test] procedure Async_Speak_Fires_OnSpeech;
+    [Test] procedure TranscribeSync_Returns_Text;
+    [Test] procedure Transcribe_Model_Falls_Back_To_Default;
+    [Test] procedure Async_Transcribe_Fires_OnTranscription;
+    [Test] procedure Transcribe_Missing_File_Raises;
+    [Test] procedure Unsupported_Provider_Raises;
   end;
 
   // Demonstrates the chaining idiom: the context passed with a request is
@@ -832,6 +864,204 @@ begin
   Assert.IsFalse(FEmbeddings.Busy);
 end;
 
+{ TIntelligenceSpeechTests }
+
+procedure TIntelligenceSpeechTests.Setup;
+begin
+  FConnection := TIntelligenceConnection.Create(nil);
+  FConnection.Provider := 'Mock';
+  FTTS := TIntelligenceTextToSpeech.Create(nil);
+  FTTS.Connection := FConnection;
+  FTTS.Asynchronous := False;
+  FTTS.AutoPlay := False; // tests must not make noise or block on a device
+  FTTS.OnSpeech := HandleSpeech;
+  FTTS.OnError := HandleError;
+  FSTT := TIntelligenceSpeechToText.Create(nil);
+  FSTT.Connection := FConnection;
+  FSTT.Asynchronous := False;
+  FSTT.OnTranscription := HandleTranscription;
+  FSTT.OnError := HandleError;
+  FSpeechEvents := 0;
+  FSpeechBytes := 0;
+  FSpeechFile := '';
+  FTranscripts := nil;
+  FErrors := nil;
+  MockTTSLastText := '';
+  MockTTSLastVoice := '';
+  MockSTTLastFile := '';
+  MockSTTLastModel := '';
+end;
+
+procedure TIntelligenceSpeechTests.TearDown;
+begin
+  FreeAndNil(FTTS);
+  FreeAndNil(FSTT);
+  FreeAndNil(FConnection);
+  CheckSynchronize;
+end;
+
+procedure TIntelligenceSpeechTests.HandleSpeech(Sender: TObject; const AText: string;
+  ASpeech: TMemoryStream; const AFileName: string);
+begin
+  Inc(FSpeechEvents);
+  if Assigned(ASpeech) then
+    FSpeechBytes := ASpeech.Size;
+  FSpeechFile := AFileName;
+end;
+
+procedure TIntelligenceSpeechTests.HandleTranscription(Sender: TObject;
+  const AFileName, ATranscript: string);
+begin
+  FTranscripts := FTranscripts + [ATranscript];
+end;
+
+procedure TIntelligenceSpeechTests.HandleError(Sender: TObject; AException: Exception);
+begin
+  FErrors := FErrors + [AException.Message];
+end;
+
+function TIntelligenceSpeechTests.WriteTempAudio: string;
+begin
+  Result := TPath.Combine(TPath.GetTempPath, 'intelligence_test_audio.wav');
+  TFile.WriteAllText(Result, 'not really audio, the mock never reads it');
+end;
+
+procedure TIntelligenceSpeechTests.SpeakSync_Returns_Audio;
+var
+  LStream: TMemoryStream;
+begin
+  LStream := FTTS.SpeakSync('hello there');
+  try
+    Assert.IsTrue(LStream.Size > 0, 'audio came back');
+    Assert.AreEqual('hello there', MockTTSLastText);
+  finally
+    LStream.Free;
+  end;
+end;
+
+procedure TIntelligenceSpeechTests.Voice_Falls_Back_To_Provider_Default;
+var
+  LStream: TMemoryStream;
+begin
+  LStream := FTTS.SpeakSync('x');
+  LStream.Free;
+  Assert.AreEqual('mock-voice', MockTTSLastVoice, 'provider default voice used');
+
+  FTTS.Voice := 'chosen-voice';
+  LStream := FTTS.SpeakSync('x');
+  LStream.Free;
+  Assert.AreEqual('chosen-voice', MockTTSLastVoice, 'explicit voice wins');
+end;
+
+procedure TIntelligenceSpeechTests.Speak_Saves_To_File;
+var
+  LPath: string;
+begin
+  LPath := TPath.Combine(TPath.GetTempPath, 'intelligence_test_speech');
+  FTTS.SaveToFile := LPath;
+  try
+    FTTS.Speak('save me'); // synchronous in this fixture
+    Assert.AreEqual(1, FSpeechEvents);
+    // the provider's extension is appended when the path has none
+    Assert.AreEqual(LPath + '.wav', FSpeechFile);
+    Assert.IsTrue(TFile.Exists(FSpeechFile), 'audio written to disk');
+    Assert.IsTrue(FSpeechBytes > 0, 'stream still readable in the event');
+  finally
+    if TFile.Exists(LPath + '.wav') then
+      TFile.Delete(LPath + '.wav');
+  end;
+end;
+
+procedure TIntelligenceSpeechTests.Async_Speak_Fires_OnSpeech;
+var
+  LDeadline: TDateTime;
+begin
+  FTTS.Asynchronous := True;
+  FTTS.Speak('async words');
+  LDeadline := Now + (10 / SecsPerDay);
+  while FTTS.Busy and (Now < LDeadline) do
+    CheckSynchronize(10);
+  CheckSynchronize;
+  Assert.AreEqual(0, Length(FErrors), 'no errors');
+  Assert.AreEqual(1, FSpeechEvents);
+  Assert.AreEqual('async words', MockTTSLastText);
+end;
+
+procedure TIntelligenceSpeechTests.TranscribeSync_Returns_Text;
+var
+  LFile, LText: string;
+begin
+  LFile := WriteTempAudio;
+  try
+    LText := FSTT.TranscribeSync(LFile);
+    Assert.AreEqual('TRANSCRIPT:intelligence_test_audio.wav', LText);
+    Assert.AreEqual(LText, FSTT.LastTranscript);
+  finally
+    TFile.Delete(LFile);
+  end;
+end;
+
+procedure TIntelligenceSpeechTests.Transcribe_Model_Falls_Back_To_Default;
+var
+  LFile: string;
+begin
+  LFile := WriteTempAudio;
+  try
+    FSTT.TranscribeSync(LFile);
+    Assert.AreEqual('mock-transcribe', MockSTTLastModel, 'provider default model used');
+    FSTT.Model := 'my-model';
+    FSTT.TranscribeSync(LFile);
+    Assert.AreEqual('my-model', MockSTTLastModel, 'explicit model wins');
+  finally
+    TFile.Delete(LFile);
+  end;
+end;
+
+procedure TIntelligenceSpeechTests.Async_Transcribe_Fires_OnTranscription;
+var
+  LFile: string;
+  LDeadline: TDateTime;
+begin
+  LFile := WriteTempAudio;
+  try
+    FSTT.Asynchronous := True;
+    FSTT.Transcribe(LFile);
+    LDeadline := Now + (10 / SecsPerDay);
+    while FSTT.Busy and (Now < LDeadline) do
+      CheckSynchronize(10);
+    CheckSynchronize;
+    Assert.AreEqual(0, Length(FErrors), 'no errors');
+    Assert.AreEqual(1, Length(FTranscripts));
+    Assert.AreEqual('TRANSCRIPT:intelligence_test_audio.wav', FTranscripts[0]);
+  finally
+    TFile.Delete(LFile);
+  end;
+end;
+
+procedure TIntelligenceSpeechTests.Transcribe_Missing_File_Raises;
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FSTT.TranscribeSync(TPath.Combine(TPath.GetTempPath, 'no_such_audio_file.wav'));
+    end, EIntelligenceError);
+end;
+
+procedure TIntelligenceSpeechTests.Unsupported_Provider_Raises;
+begin
+  FConnection.Provider := 'Mock2'; // chat-only mock
+  Assert.WillRaise(
+    procedure
+    begin
+      FTTS.SpeakSync('x');
+    end, EIntelligenceError);
+  Assert.WillRaise(
+    procedure
+    begin
+      FSTT.TranscribeSync(WriteTempAudio);
+    end, EIntelligenceError);
+end;
+
 { TIntelligenceChainTests }
 
 procedure TIntelligenceChainTests.Setup;
@@ -1009,6 +1239,7 @@ initialization
   TDUnitX.RegisterTestFixture(TIntelligenceChatTests);
   TDUnitX.RegisterTestFixture(TIntelligenceEmbeddingsTests);
   TDUnitX.RegisterTestFixture(TIntelligenceImageGenTests);
+  TDUnitX.RegisterTestFixture(TIntelligenceSpeechTests);
   TDUnitX.RegisterTestFixture(TIntelligenceChainTests);
 
 end.

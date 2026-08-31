@@ -101,4 +101,37 @@ $m2 = [System.Drawing.Point[]]@(
 $g.FillPolygon($inkBrush, $m2)
 $g.Dispose(); Save-Bmp $bmp 'images.bmp'; $bmp.Dispose()
 
+# --- TIntelligenceTextToSpeech: speaker with sound waves ---
+$bmp, $g = New-Canvas
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$inkPen = New-Object System.Drawing.Pen $ink, 2
+# speaker cone
+$cone = [System.Drawing.Point[]]@(
+    (New-Object System.Drawing.Point 3, 9),
+    (New-Object System.Drawing.Point 8, 9),
+    (New-Object System.Drawing.Point 13, 4),
+    (New-Object System.Drawing.Point 13, 20),
+    (New-Object System.Drawing.Point 8, 15),
+    (New-Object System.Drawing.Point 3, 15))
+$g.FillPolygon($accentBrush, $cone)
+# sound waves
+$g.DrawArc($inkPen, 12, 6, 8, 12, -60, 120)
+$g.DrawArc($inkPen, 9, 3, 14, 18, -60, 120)
+$g.Dispose(); Save-Bmp $bmp 'texttospeech.bmp'; $bmp.Dispose()
+
+# --- TIntelligenceSpeechToText: microphone ---
+$bmp, $g = New-Canvas
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$inkBrush = New-Object System.Drawing.SolidBrush $ink
+$inkPen = New-Object System.Drawing.Pen $ink, 2
+# capsule
+$g.FillRectangle($accentBrush, 9, 2, 6, 11)
+$g.FillEllipse($accentBrush, 9, 1, 6, 6)
+$g.FillEllipse($accentBrush, 9, 9, 6, 6)
+# cradle + stand
+$g.DrawArc($inkPen, 5, 6, 14, 12, 20, 140)
+$g.FillRectangle($inkBrush, 11, 17, 2, 4)
+$g.FillRectangle($inkBrush, 8, 21, 8, 2)
+$g.Dispose(); Save-Bmp $bmp 'speechtotext.bmp'; $bmp.Dispose()
+
 Write-Host 'done'

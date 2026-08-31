@@ -86,6 +86,17 @@
         <DCCReference Include="..\Intelligence.Chat.pas"/>
         <DCCReference Include="..\Intelligence.Embeddings.pas"/>
         <DCCReference Include="..\Intelligence.Images.pas"/>
+        <DCCReference Include="..\Intelligence.Speech.pas"/>
+        <DCCReference Include="..\..\Audio\uAudioPlayer.pas"/>
+        <DCCReference Include="..\..\TextToSpeech\uTTS.pas"/>
+        <DCCReference Include="..\..\TextToSpeech\uTTS.OpenAI.pas"/>
+        <DCCReference Include="..\..\TextToSpeech\uElevenLabs.Voices.DTO.pas"/>
+        <DCCReference Include="..\..\TextToSpeech\uTTS.ElevenLabs.pas"/>
+        <DCCReference Include="..\..\TextToSpeech\uTTS.Microsoft.Cognitive.Voices.DTO.pas"/>
+        <DCCReference Include="..\..\TextToSpeech\uTTS.Microsoft.Cognitive.pas"/>
+        <DCCReference Include="..\..\SpeechToText\uSTT.pas"/>
+        <DCCReference Include="..\..\SpeechToText\uSTT.OpenAI.Whisper.Online.pas"/>
+        <DCCReference Include="..\..\SpeechToText\uSTT.Microsoft.pas"/>
         <DCCReference Include="..\..\ImageGeneration\uImageGeneration.pas"/>
         <DCCReference Include="..\..\ImageGeneration\uDALLe2.DTO.pas"/>
         <DCCReference Include="..\..\ImageGeneration\uImageGeneration.OpenAI.pas"/>

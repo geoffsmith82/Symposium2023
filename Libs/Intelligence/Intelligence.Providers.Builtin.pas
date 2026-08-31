@@ -37,7 +37,14 @@ uses
   uImageGeneration,
   uImageGeneration.OpenAI,
   uImageGeneration.XAI,
-  uImageGeneration.Replicate;
+  uImageGeneration.Replicate,
+  uTTS,
+  uTTS.OpenAI,
+  uTTS.ElevenLabs,
+  uTTS.Microsoft.Cognitive,
+  uSTT,
+  uSTT.OpenAI.Whisper.Online,
+  uSTT.Microsoft;
 
 var
   GRegistered: Boolean = False;
@@ -74,7 +81,10 @@ begin
   LInfo.DefaultModel := DEFAULT_MODEL_OPENAI;
   LInfo.DefaultEmbeddingModel := DEFAULT_EMBEDDING_MODEL_OPENAI;
   LInfo.DefaultImageModel := 'gpt-image-1';
-  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings, icImageGeneration];
+  LInfo.DefaultVoice := 'alloy';
+  LInfo.DefaultTranscribeModel := 'whisper-1';
+  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings,
+    icImageGeneration, icTextToSpeech, icSpeechToText];
   LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
@@ -89,6 +99,50 @@ begin
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration
     begin
       Result := TImageGenerationOpenAI.Create(AApiKey);
+    end;
+  LInfo.TTSFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech
+    begin
+      Result := TOpenAITextToSpeech.Create(AApiKey);
+    end;
+  LInfo.STTFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseSpeechToText
+    begin
+      Result := TOpenAiWhisperOnline.Create(AApiKey, '', '');
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- ElevenLabs (text to speech only) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'ElevenLabs';
+  LInfo.ApiKeyName := 'ElevenLabsAPIKey';
+  LInfo.Capabilities := [icTextToSpeech];
+  LInfo.TTSFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech
+    begin
+      Result := TElevenLabsService.Create(AApiKey);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- Microsoft Cognitive Speech (TTS + STT; Region selects the endpoint) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'MicrosoftSpeech';
+  LInfo.ApiKeyName := 'ms_cognative_service_resource_key';
+  LInfo.Capabilities := [icTextToSpeech, icSpeechToText];
+  LInfo.ParamDefs := [
+    TIntelligenceParamDef.Create('Region', 'MSSpeechRegion', 'australiaeast', False)
+  ];
+  LInfo.TTSFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech
+    begin
+      Result := TMicrosoftCognitiveService.Create(AApiKey,
+        AResolvedParams.Values['Region'] + '.tts.speech.microsoft.com');
+    end;
+  LInfo.STTFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseSpeechToText
+    begin
+      Result := TMicrosoftSpeechToText.Create(AApiKey, '',
+        AResolvedParams.Values['Region'] + '.stt.speech.microsoft.com');
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 
