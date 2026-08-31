@@ -40,7 +40,6 @@ uses
   FMX.ImgList,
   uTTS,
   uTTS.GoogleSpeech,
-  ApiKeyStore.Windows,
   FMX.frmApiKeyStore,
   ApiKeyStore,
   Intelligence.Types,
@@ -101,7 +100,9 @@ implementation
 {$R *.fmx}
 
 uses
-  uTTS.Windows.Engine,
+  {$IFDEF MSWINDOWS}
+  uTTS.Windows.Engine, // local SAPI engine; Windows only
+  {$ENDIF}
   uTTS.Amazon.Polly;
 
 procedure TfrmTalk.FormCreate(Sender: TObject);
@@ -132,7 +133,9 @@ var
   LInfo: TIntelligenceProviderInfo;
   LSettings: TIniFile;
 begin
-  // The local SAPI engine: no key, no network.
+  {$IFDEF MSWINDOWS}
+  // The local SAPI engine: no key, no network. Windows only, so on other
+  // platforms the provider simply is not offered.
   if not TIntelligenceProviders.IsRegistered('WindowsSpeech') then
   begin
     LInfo := Default(TIntelligenceProviderInfo);
@@ -145,6 +148,7 @@ begin
       end;
     TIntelligenceProviders.RegisterProvider(LInfo);
   end;
+  {$ENDIF}
 
   // Polly needs two credentials, so the factory reads the second one from
   // the store itself - keys still never leave the encrypted store.

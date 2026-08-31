@@ -13,7 +13,9 @@ uses
   uTTS.Microsoft.Cognitive.Voices.DTO in '..\Libs\TextToSpeech\uTTS.Microsoft.Cognitive.Voices.DTO.pas',
   uTTS.OpenAI in '..\Libs\TextToSpeech\uTTS.OpenAI.pas',
   uTTS in '..\Libs\TextToSpeech\uTTS.pas',
+  {$IFDEF MSWINDOWS}
   uTTS.Windows.Engine in '..\Libs\TextToSpeech\uTTS.Windows.Engine.pas',
+  {$ENDIF}
   uLLM in '..\Libs\LLM\uLLM.pas',
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',
   uAttributes in '..\Libs\LLM\uAttributes.pas',
@@ -30,7 +32,12 @@ uses
   uLLM.Mistral in '..\Libs\LLM\uLLM.Mistral.pas',
   uLLM.Ollama in '..\Libs\LLM\uLLM.Ollama.pas',
   uAudioPlayer in '..\Libs\Audio\uAudioPlayer.pas',
-  uAudioPlayer.FMX in '..\Libs\Audio\uAudioPlayer.FMX.pas',
+  // Windows uses the built-in MCI player; macOS gets NSSound, which avoids
+  // FMX.Media's dependency on the AVRouting framework that a default Delphi
+  // macOS SDK import does not copy.
+  {$IFDEF MACOS}
+  uAudioPlayer.Mac in '..\Libs\Audio\uAudioPlayer.Mac.pas',
+  {$ENDIF}
   uSTT in '..\Libs\SpeechToText\uSTT.pas',
   uSTT.OpenAI.Whisper.Online in '..\Libs\SpeechToText\uSTT.OpenAI.Whisper.Online.pas',
   uSTT.Microsoft in '..\Libs\SpeechToText\uSTT.Microsoft.pas',
@@ -54,11 +61,21 @@ uses
   Intelligence.Chat in '..\Libs\Intelligence\Intelligence.Chat.pas',
   Intelligence.Speech in '..\Libs\Intelligence\Intelligence.Speech.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
-  SpeechLib_TLB in '..\Libs\TextToSpeech\SpeechLib_TLB.pas',
+  {$IFDEF MSWINDOWS}
+  SpeechLib_TLB in '..\Libs\TextToSpeech\SpeechLib_TLB.pas', // SAPI type library
+  {$ENDIF}
   ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
   FMX.frmApiKeyStore in '..\Libs\ApiKeyStore\FMX.frmApiKeyStore.pas' {frmApiKeyStores},
   uAPIKeyNameList in '..\Libs\ApiKeyStore\uAPIKeyNameList.pas',
+  // ApiKeyStore picks its platform implementation itself; list them here so
+  // each is part of the project on the platform that uses it.
+  {$IFDEF MSWINDOWS}
   ApiKeyStore.Windows in '..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas';
+  {$ENDIF}
+  {$IFDEF MACOS}
+  ApiKeyStore.OSX in '..\Libs\ApiKeyStore\ApiKeyStore.OSX.pas',
+  DW.Keychain.Mac in '..\Libs\ApiKeyStore\DW.Keychain.Mac.pas';
+  {$ENDIF}
 
 {$R *.res}
 

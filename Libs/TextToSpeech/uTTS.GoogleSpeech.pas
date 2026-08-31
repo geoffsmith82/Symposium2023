@@ -43,15 +43,31 @@ type
 implementation
 
 uses
+{$IF Defined(MSWINDOWS)}
   Winapi.ShellAPI
+{$ELSE}
+  Posix.Stdlib
+{$ENDIF}
   ;
 
 { TGoogleSpeechService }
 
+// Hands a URL to the desktop's default browser.
+procedure OpenURLInBrowser(const AURL: string);
+begin
+{$IF Defined(MSWINDOWS)}
+  ShellExecute(0, 'OPEN', PChar(AURL), nil, nil, 0);
+{$ELSEIF Defined(MACOS)}
+  _system(PAnsiChar(AnsiString('open "' + AURL + '"')));
+{$ELSE}
+  _system(PAnsiChar(AnsiString('xdg-open "' + AURL + '"')));
+{$ENDIF}
+end;
+
 procedure TGoogleSpeechService.Authenticate;
 begin
   FHTTPServer.Active := True;
-  ShellExecute(0, 'OPEN', PChar(FOAuth2.AuthorizationRequestURI), nil, nil, 0);
+  OpenURLInBrowser(FOAuth2.AuthorizationRequestURI);
 end;
 
 constructor TGoogleSpeechService.Create(const AResourceKey: string; const ASecretKey: string; const AApplicationName: string; const AHost: string; Settings : TIniFile);
