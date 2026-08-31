@@ -1,0 +1,113 @@
+object frmSpeechToText: TfrmSpeechToText
+  Left = 0
+  Top = 0
+  Caption = 'Speech To Text'
+  ClientHeight = 420
+  ClientWidth = 640
+  Position = ScreenCenter
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop]
+  OnCreate = FormCreate
+  DesignerMasterStyle = 0
+  object lytTop: TLayout
+    Align = Top
+    Size.Width = 640.000000000000000000
+    Size.Height = 84.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 0
+    object lblProvider: TLabel
+      Position.X = 12.000000000000000000
+      Position.Y = 14.000000000000000000
+      Size.Width = 56.000000000000000000
+      Size.Height = 20.000000000000000000
+      Size.PlatformDefault = False
+      Text = 'Provider:'
+      TabOrder = 0
+    end
+    object cboProvider: TComboBox
+      Position.X = 72.000000000000000000
+      Position.Y = 12.000000000000000000
+      Size.Width = 200.000000000000000000
+      Size.Height = 24.000000000000000000
+      Size.PlatformDefault = False
+      TabOrder = 1
+      OnChange = cboProviderChange
+    end
+    object edtFile: TEdit
+      Touch.InteractiveGestures = [LongTap, DoubleTap]
+      Anchors = [akLeft, akTop, akRight]
+      TabOrder = 2
+      Position.X = 12.000000000000000000
+      Position.Y = 48.000000000000000000
+      Size.Width = 512.000000000000000000
+      Size.Height = 24.000000000000000000
+      Size.PlatformDefault = False
+      TextPrompt = 'Path to an audio file...'
+    end
+    object btnBrowse: TButton
+      Anchors = [akTop, akRight]
+      Position.X = 532.000000000000000000
+      Position.Y = 47.000000000000000000
+      Size.Width = 96.000000000000000000
+      Size.Height = 26.000000000000000000
+      Size.PlatformDefault = False
+      Text = 'Browse...'
+      TabOrder = 3
+      OnClick = btnBrowseClick
+    end
+  end
+  object lytButtons: TLayout
+    Align = Top
+    Position.Y = 84.000000000000000000
+    Size.Width = 640.000000000000000000
+    Size.Height = 44.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 1
+    object btnPlay: TButton
+      Position.X = 12.000000000000000000
+      Position.Y = 8.000000000000000000
+      Size.Width = 96.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+      Text = 'Play'
+      TabOrder = 0
+      OnClick = btnPlayClick
+    end
+    object btnTranscribe: TButton
+      Position.X = 120.000000000000000000
+      Position.Y = 8.000000000000000000
+      Size.Width = 120.000000000000000000
+      Size.Height = 28.000000000000000000
+      Size.PlatformDefault = False
+      Text = 'Transcribe'
+      TabOrder = 1
+      OnClick = btnTranscribeClick
+    end
+  end
+  object mmoTranscript: TMemo
+    Touch.InteractiveGestures = [Pan, LongTap, DoubleTap]
+    DataDetectorTypes = []
+    ReadOnly = True
+    Align = Client
+    Size.Width = 640.000000000000000000
+    Size.Height = 268.000000000000000000
+    Size.PlatformDefault = False
+    TabOrder = 2
+    Viewport.Width = 640.000000000000000000
+    Viewport.Height = 268.000000000000000000
+  end
+  object lblStatus: TLabel
+    Align = Bottom
+    Position.Y = 396.000000000000000000
+    Size.Width = 640.000000000000000000
+    Size.Height = 24.000000000000000000
+    Size.PlatformDefault = False
+    Text = 'Ready'
+    TabOrder = 3
+  end
+  object OpenDialog: TOpenDialog
+    Left = 480
+    Top = 200
+  end
+end
