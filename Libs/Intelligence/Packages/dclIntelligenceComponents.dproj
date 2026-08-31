@@ -40,7 +40,9 @@
         <Base>true</Base>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base)'!=''">
-        <DCC_DcuOutput>.\$(Platform)\$(Config)</DCC_DcuOutput>
+        <!-- DCUs are version-specific, so keep them apart; the BPLs already
+             differ by {$LIBSUFFIX AUTO} and can share a folder -->
+        <DCC_DcuOutput>.\$(Platform)\$(Config)\$([System.IO.Path]::GetFileName('$(BDS)'))</DCC_DcuOutput>
         <DCC_BplOutput>.\$(Platform)\$(Config)</DCC_BplOutput>
         <DCC_E>false</DCC_E>
         <DCC_N>false</DCC_N>
@@ -50,7 +52,7 @@
         <GenDll>true</GenDll>
         <GenPackage>true</GenPackage>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;$(DCC_Namespace)</DCC_Namespace>
-        <DCC_UnitSearchPath>.\$(Platform)\$(Config);C:\Programming\Components\PasDantic\Source;$(DPMSearch);$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>.\$(Platform)\$(Config)\$([System.IO.Path]::GetFileName('$(BDS)'));C:\Programming\Components\PasDantic\Source;$(DPMSearch);$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <SanitizedProjectName>dclIntelligenceComponents</SanitizedProjectName>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win32)'!=''">
