@@ -30,6 +30,14 @@ type
   );
   TIntelligenceCapabilities = set of TIntelligenceCapability;
 
+  // A voice offered by a text-to-speech provider. Copied out of the
+  // provider's own objects so it stays valid after the service is freed.
+  TIntelligenceVoice = record
+    Name: string;
+    Id: string;
+    Gender: string;
+  end;
+
   // Classic events - visible in the Object Inspector.
   // In asynchronous mode every event fires on the main thread; in synchronous
   // mode events fire on the calling thread.

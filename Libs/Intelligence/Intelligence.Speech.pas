@@ -39,8 +39,10 @@ type
     procedure Speak(const AText: string; const AContext: TValue); overload;
     // Blocking; the caller owns the returned stream.
     function SpeakSync(const AText: string): TMemoryStream;
-    // Lists the voices the current provider offers.
-    procedure GetVoices(AList: TStrings);
+    // Lists the voices the current provider offers. The record overload
+    // keeps each voice's Id, which is what Voice expects.
+    procedure GetVoices(AList: TStrings); overload;
+    function GetVoices: TArray<TIntelligenceVoice>; overload;
     property Busy;
   published
     property Connection;
@@ -190,14 +192,28 @@ end;
 
 procedure TIntelligenceTextToSpeech.GetVoices(AList: TStrings);
 var
+  LVoice: TIntelligenceVoice;
+begin
+  AList.Clear;
+  for LVoice in GetVoices do
+    AList.Add(LVoice.Name);
+end;
+
+function TIntelligenceTextToSpeech.GetVoices: TArray<TIntelligenceVoice>;
+var
   LService: TBaseTextToSpeech;
   i: Integer;
 begin
-  AList.Clear;
+  Result := nil;
   LService := RequireConnection.CreateTextToSpeech;
   try
+    SetLength(Result, LService.Voices.Count);
     for i := 0 to LService.Voices.Count - 1 do
-      AList.AddObject(LService.Voices[i].VoiceName, TObject(nil));
+    begin
+      Result[i].Name := LService.Voices[i].VoiceName;
+      Result[i].Id := LService.Voices[i].VoiceId;
+      Result[i].Gender := LService.Voices[i].VoiceGender;
+    end;
   finally
     LService.Free;
   end;

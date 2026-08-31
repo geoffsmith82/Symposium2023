@@ -5,7 +5,6 @@ interface
 uses
   REST.Client,
   REST.Types,
-  Vcl.Controls,
   REST.Authenticator.EnhancedOAuth,
   IdHTTPServer,
   IdContext,

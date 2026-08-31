@@ -110,7 +110,7 @@
         <SanitizedProjectName>Talk</SanitizedProjectName>
         <DCC_MapFile>3</DCC_MapFile>
         <DCC_GenerateStackFrames>true</DCC_GenerateStackFrames>
-        <DCC_UnitSearchPath>..\;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base\Model;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base\Transform;..\Libs\aws-sdk-delphi\Source\Core;..\Libs\aws-sdk-delphi\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>C:\Programming\Components\PasDantic\Source;..\;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base\Model;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base\Transform;..\Libs\aws-sdk-delphi\Source\Core;..\Libs\aws-sdk-delphi\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Android)'!=''">
         <DCC_UsePackage>fmx;DbxCommonDriver;bindengine;IndyIPCommon;emsclient;IndyProtocols;dbxcds;FmxTeeUI;FireDACSqliteDriver;DbxClientDriver;soapmidas;dbexpress;inet;FireDACDBXDriver;CustomIPTransport;IndySystem;ibxbindings;FireDACCommon;emsserverresource;bindcompdbx;rtl;DBXSqliteDriver;DataSnapFireDAC;FireDAC;xmlrtl;ibxpress;dsnap;DataSnapNativeClient;emshosting;FireDACCommonDriver;IndyIPClient;emsedge;bindcompfmx;ibmonitor;fmxFireDAC;DataSnapCommon;fmxase;dbrtl;DBXInterBaseDriver;bindcomp;inetstn;IndyCore;RESTBackendComponents;RESTComponents;IndyIPServer;dsnapxml;DataSnapClient;DataSnapProviderClient;emsclientfiredac;FireDACDSDriver;tethering;CloudService;FMXTee;soaprtl;soapserver;FireDACIBDriver;$(DCC_UsePackage)</DCC_UsePackage>

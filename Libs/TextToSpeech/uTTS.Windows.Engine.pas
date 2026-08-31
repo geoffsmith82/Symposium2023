@@ -10,7 +10,6 @@ uses
   System.Win.ComObj,
   System.Generics.Collections,
   Winapi.ActiveX,
-  Vcl.Controls,
   System.Variants,
   uTTS,
   SpeechLib_TLB

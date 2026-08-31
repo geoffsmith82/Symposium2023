@@ -1,5 +1,15 @@
 unit ufrmTalk;
 
+// Voice browser built on the Intelligence components: lists every voice from
+// every text-to-speech provider that is configured, and speaks the memo text
+// with the selected one.
+//
+// There is no per-engine code in the voice loading or speaking paths - both
+// walk the provider registry. The three engines that are not built into the
+// registry (the local Windows engine, Amazon Polly and Google) are registered
+// here by the application itself, which is all it takes to make an engine a
+// first-class provider.
+
 interface
 
 uses
@@ -11,6 +21,7 @@ uses
   System.Variants,
   System.IniFiles,
   System.ImageList,
+  System.Generics.Collections,
   FMX.Types,
   FMX.Controls,
   FMX.Forms,
@@ -28,18 +39,23 @@ uses
   FMX.StdCtrls,
   FMX.ImgList,
   uTTS,
-  uTTS.Windows.Engine,
-  uTTS.OpenAI,
-  uTTS.ElevenLabs,
-  uTTS.Microsoft.Cognitive,
-  uTTS.Amazon.Polly,
   uTTS.GoogleSpeech,
   ApiKeyStore.Windows,
   FMX.frmApiKeyStore,
-  ApiKeyStore
+  ApiKeyStore,
+  Intelligence.Types,
+  Intelligence.Providers,
+  Intelligence.Connection,
+  Intelligence.Speech
   ;
 
 type
+  // One row in the voice list: which provider it came from and which voice.
+  TVoiceEntry = record
+    Provider: string;
+    VoiceId: string;
+  end;
+
   TfrmTalk = class(TForm)
     lvVoices: TListView;
     Memo1: TMemo;
@@ -63,14 +79,16 @@ type
     { Private declarations }
     FKeyStore: TApiKeyStore;
     FlblStatus: TLabel;
-    FWindowsSpeech : TWindowsSpeechService;
-    FOpenAITTS : TOpenAITextToSpeech;
-    FElevenLabsTTS : TElevenLabsService;
-    FMsTTS : TMicrosoftCognitiveService;
-    FPolly : TAmazonPollyService;
-    FGoogleSpeech : TGoogleSpeechService;
-    procedure AddVoicesToList(TTS: TBaseTextToSpeech; ImageIndex: Integer);
+    FSettings: TIniFile;
+    FConnection: TIntelligenceConnection;
+    FTTS: TIntelligenceTextToSpeech;
+    FEntries: TList<TVoiceEntry>;
+    procedure RegisterLocalProviders;
     procedure LoadVoices;
+    function ImageIndexForProvider(const AProvider: string): Integer;
+    procedure HandleFinishedPlaying(Sender: TObject);
+    procedure HandleError(Sender: TObject; AException: Exception);
+    procedure HandleBusyChanged(Sender: TObject);
   public
     { Public declarations }
   end;
@@ -82,130 +100,206 @@ implementation
 
 {$R *.fmx}
 
-function GetVoiceId(const InputStr: string): string;
-var
-  SpacePos: Integer;
-begin
-  // Find the position of the first space character
-  SpacePos := Pos(' ', InputStr);
-
-  // If a space is found, extract everything before it
-  if SpacePos > 0 then
-    Result := Copy(InputStr, 1, SpacePos - 1)
-  else
-    // If no space is found, return the entire string
-    Result := InputStr;
-end;
-
-
-procedure TfrmTalk.btnTalkClick(Sender: TObject);
-begin
-  (lvVoices.Selected.TagObject as TBaseTextToSpeech).PlayText(Memo1.Text, GetVoiceId((lvVoices.Selected as TListViewItem).Detail));
-end;
+uses
+  uTTS.Windows.Engine,
+  uTTS.Amazon.Polly;
 
 procedure TfrmTalk.FormCreate(Sender: TObject);
 begin
   FKeyStore := TApiKeyStore.GetInstance;
-  FlblStatus := TLabel.Create(nil);
+  FSettings := TIniFile.Create(ChangeFileExt(ParamStr(0), '.ini'));
+  FEntries := TList<TVoiceEntry>.Create;
+  FlblStatus := TLabel.Create(StatusBar);
+  FlblStatus.Align := TAlignLayout.Left;
   FlblStatus.Margins.Left := 10;
   StatusBar.AddObject(FlblStatus);
+
+  RegisterLocalProviders;
+
+  FConnection := TIntelligenceConnection.Create(Self);
+  FTTS := TIntelligenceTextToSpeech.Create(Self);
+  FTTS.Connection := FConnection;
+  FTTS.AutoPlay := True; // synthesise and play, off the UI thread
+  FTTS.OnFinishedPlaying := HandleFinishedPlaying;
+  FTTS.OnError := HandleError;
+  FTTS.OnBusyChanged := HandleBusyChanged;
+
   TTask.Run(LoadVoices);
 end;
 
-procedure TfrmTalk.LoadVoices;
+procedure TfrmTalk.RegisterLocalProviders;
+var
+  LInfo: TIntelligenceProviderInfo;
+  LSettings: TIniFile;
 begin
-  // Windows Speech (always created)
-  FwindowsSpeech := TWindowsSpeechService.Create;
-  AddVoicesToList(FwindowsSpeech, 0);
-
-  // OpenAI
-  if not FKeyStore.LoadApiKey('chatgpt_apikey').IsEmpty then
+  // The local SAPI engine: no key, no network.
+  if not TIntelligenceProviders.IsRegistered('WindowsSpeech') then
   begin
-    FOpenAITTS := TOpenAITextToSpeech.Create(FKeyStore.LoadApiKey('chatgpt_apikey'));
-    AddVoicesToList(FOpenAITTS, 1);
+    LInfo := Default(TIntelligenceProviderInfo);
+    LInfo.Name := 'WindowsSpeech';
+    LInfo.Capabilities := [icTextToSpeech];
+    LInfo.TTSFactory :=
+      function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech
+      begin
+        Result := TWindowsSpeechService.Create;
+      end;
+    TIntelligenceProviders.RegisterProvider(LInfo);
   end;
 
-  // Eleven Labs
-  if not FKeyStore.LoadApiKey('ElevenLabsAPIKey').IsEmpty then
+  // Polly needs two credentials, so the factory reads the second one from
+  // the store itself - keys still never leave the encrypted store.
+  if not TIntelligenceProviders.IsRegistered('AmazonPolly') then
   begin
-    FElevenLabsTTS := TElevenLabsService.Create(FKeyStore.LoadApiKey('ElevenLabsAPIKey'));
-    AddVoicesToList(FElevenLabsTTS, 2);
+    LInfo := Default(TIntelligenceProviderInfo);
+    LInfo.Name := 'AmazonPolly';
+    LInfo.ApiKeyName := 'AWSAccessKey';
+    LInfo.Capabilities := [icTextToSpeech];
+    LInfo.ParamDefs := [TIntelligenceParamDef.Create('Region', 'AWSRegion', '', False)];
+    LInfo.TTSFactory :=
+      function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech
+      begin
+        Result := TAmazonPollyService.Create(AApiKey,
+          TApiKeyStore.GetInstance.LoadApiKey('AWSSecretKey'),
+          AResolvedParams.Values['Region']);
+      end;
+    TIntelligenceProviders.RegisterProvider(LInfo);
   end;
 
-  // Microsoft Cognitive
-  if not FKeyStore.LoadApiKey('ms_cognative_service_resource_key').IsEmpty then
+  // Google uses OAuth: the refresh token lives in the ini file the service
+  // is handed, and the client id doubles as the "key".
+  if not TIntelligenceProviders.IsRegistered('GoogleSpeech') then
   begin
-    FMsTTS := TMicrosoftCognitiveService.Create(
-      FKeyStore.LoadApiKey('ms_cognative_service_resource_key'),
-      'australiaeast.tts.speech.microsoft.com'
-    );
-    AddVoicesToList(FMsTTS, 3);
-  end;
-
-  // Amazon Polly
-  if not FKeyStore.LoadApiKey('AWSAccessKey').IsEmpty then
-  begin
-    FPolly := TAmazonPollyService.Create(
-      FKeyStore.LoadApiKey('AWSAccessKey'),
-      FKeyStore.LoadApiKey('AWSSecretKey'),
-      FKeyStore.LoadSetting('AWSRegion')
-    );
-    AddVoicesToList(FPolly, 4);
-  end;
-
-  // Google Speech
-  if not FKeyStore.LoadApiKey('google_refreshtoken').IsEmpty then
-  begin
-    var Settings := TIniFile.Create(ChangeFileExt(ParamStr(0), '.ini'));
-    FGoogleSpeech := TGoogleSpeechService.Create(
-      FKeyStore.LoadApiKey('google_clientid'),
-      FKeyStore.LoadApiKey('google_clientsecret'),
-      'ADUG Demo',
-      '',
-      Settings
-    );
-    AddVoicesToList(FGoogleSpeech, 5);
-    Settings.Free;
+    LSettings := FSettings;
+    LInfo := Default(TIntelligenceProviderInfo);
+    LInfo.Name := 'GoogleSpeech';
+    LInfo.ApiKeyName := 'google_clientid';
+    LInfo.Capabilities := [icTextToSpeech];
+    LInfo.TTSFactory :=
+      function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech
+      begin
+        Result := TGoogleSpeechService.Create(AApiKey,
+          TApiKeyStore.GetInstance.LoadApiKey('google_clientsecret'),
+          'ADUG Demo', '', LSettings);
+      end;
+    TIntelligenceProviders.RegisterProvider(LInfo);
   end;
 end;
 
-procedure TfrmTalk.AddVoicesToList(TTS: TBaseTextToSpeech; ImageIndex: Integer);
-var
-  i: Integer;
+function TfrmTalk.ImageIndexForProvider(const AProvider: string): Integer;
+begin
+  // Keeps the original per-engine icons.
+  if SameText(AProvider, 'WindowsSpeech') then
+    Result := 0
+  else if SameText(AProvider, 'OpenAI') then
+    Result := 1
+  else if SameText(AProvider, 'ElevenLabs') then
+    Result := 2
+  else if SameText(AProvider, 'MicrosoftSpeech') then
+    Result := 3
+  else if SameText(AProvider, 'AmazonPolly') then
+    Result := 4
+  else if SameText(AProvider, 'GoogleSpeech') then
+    Result := 5
+  else
+    Result := -1;
+end;
 
-  procedure QueueVoice(const AName, ADetail: string; const AImageIndex: Integer; const AObject: TBaseTextToSpeech);
+procedure TfrmTalk.LoadVoices;
+var
+  LProvider: string;
+  LConnection: TIntelligenceConnection;
+  LTTS: TIntelligenceTextToSpeech;
+  LVoices: TArray<TIntelligenceVoice>;
+  LVoice: TIntelligenceVoice;
+  LImageIndex: Integer;
+
+  procedure QueueVoice(const AEntry: TVoiceEntry; const AName, ADetail: string;
+    AImageIndex: Integer);
   begin
-    TThread.Queue(nil, procedure
-    var
-      item: TListViewItem;
-    begin
-      item := lvVoices.Items.Add;
-      item.ImageIndex := AImageIndex;
-      item.TagObject := AObject;
-      item.Text := AName;
-      item.Detail := ADetail;
-      FlblStatus.Text := lvVoices.ItemCount.ToString + ' Voices listed';
-    end);
+    TThread.Queue(nil,
+      procedure
+      var
+        item: TListViewItem;
+      begin
+        item := lvVoices.Items.Add;
+        item.ImageIndex := AImageIndex;
+        // The row remembers which provider and voice it represents
+        item.Tag := FEntries.Add(AEntry);
+        item.Text := AName;
+        item.Detail := ADetail;
+        FlblStatus.Text := lvVoices.ItemCount.ToString + ' Voices listed';
+      end);
   end;
 
 begin
-  for i := 0 to TTS.Voices.Count - 1 do
+  // Every provider that can speak - built-in or registered by this app.
+  for LProvider in TIntelligenceProviders.TextToSpeechProviderNames do
   begin
-    var VoiceName := TTS.Voices[i].VoiceName;
-    var VoiceId := TTS.Voices[i].VoiceId;
-    var VoiceGender := TTS.Voices[i].VoiceGender;
-    var Detail := VoiceId + ' ' + VoiceGender;
-
-    QueueVoice(VoiceName, Detail, ImageIndex, TTS);
+    LConnection := TIntelligenceConnection.Create(nil);
+    LTTS := TIntelligenceTextToSpeech.Create(nil);
+    try
+      LConnection.Provider := LProvider;
+      LTTS.Connection := LConnection;
+      try
+        LVoices := LTTS.GetVoices;
+      except
+        Continue; // not configured, or the service is unreachable
+      end;
+      LImageIndex := ImageIndexForProvider(LProvider);
+      for LVoice in LVoices do
+      begin
+        var LEntry: TVoiceEntry;
+        LEntry.Provider := LProvider;
+        LEntry.VoiceId := LVoice.Id;
+        QueueVoice(LEntry, LVoice.Name,
+          Trim(LVoice.Id + ' ' + LVoice.Gender), LImageIndex);
+      end;
+    finally
+      LTTS.Free;
+      LConnection.Free;
+    end;
   end;
+end;
+
+procedure TfrmTalk.btnTalkClick(Sender: TObject);
+var
+  LEntry: TVoiceEntry;
+begin
+  if lvVoices.Selected = nil then
+  begin
+    FlblStatus.Text := 'Select a voice first.';
+    Exit;
+  end;
+  LEntry := FEntries[(lvVoices.Selected as TListViewItem).Tag];
+  // Point the connection at that voice's provider and speak - the component
+  // synthesises and plays on a worker thread.
+  FConnection.Provider := LEntry.Provider;
+  FTTS.Voice := LEntry.VoiceId;
+  FTTS.Speak(Memo1.Text);
+end;
+
+procedure TfrmTalk.HandleBusyChanged(Sender: TObject);
+begin
+  btnTalk.Enabled := not FTTS.Busy;
+  if FTTS.Busy then
+    FlblStatus.Text := 'Speaking with ' + FConnection.Provider + '...';
+end;
+
+procedure TfrmTalk.HandleFinishedPlaying(Sender: TObject);
+begin
+  FlblStatus.Text := 'Finished speaking.';
+end;
+
+procedure TfrmTalk.HandleError(Sender: TObject; AException: Exception);
+begin
+  FlblStatus.Text := 'Error: ' + AException.Message;
 end;
 
 procedure TfrmTalk.FormDestroy(Sender: TObject);
 begin
-    FreeAndNil(FWindowsSpeech);
-    FreeAndNil(FOpenAITTS);
-    FreeAndNil(FMsTTS);
-    FreeAndNil(FElevenLabsTTS);
+  // FConnection/FTTS are owned by the form
+  FreeAndNil(FEntries);
+  FreeAndNil(FSettings);
 end;
 
 procedure TfrmTalk.FormResize(Sender: TObject);
@@ -233,14 +327,18 @@ begin
 end;
 
 procedure TfrmTalk.miGoogleAuthenticateClick(Sender: TObject);
+var
+  LGoogle: TGoogleSpeechService;
 begin
   if FKeyStore.LoadApiKey('google_refreshtoken').IsEmpty then
   begin
-    var   FSettings := TIniFile.Create(ChangeFileExt(ParamStr(0),'.ini'));
-   // Assert(Assigned(FGoogleSpeech));
-
-    FGoogleSpeech := TGoogleSpeechService.Create(FKeyStore.LoadApiKey('google_clientid'),  FKeyStore.LoadApiKey('google_clientsecret'), 'ADUG Demo', '', FSettings);
-    FGoogleSpeech.Authenticate;
+    LGoogle := TGoogleSpeechService.Create(FKeyStore.LoadApiKey('google_clientid'),
+      FKeyStore.LoadApiKey('google_clientsecret'), 'ADUG Demo', '', FSettings);
+    try
+      LGoogle.Authenticate;
+    finally
+      LGoogle.Free;
+    end;
   end;
 end;
 

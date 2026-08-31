@@ -11,7 +11,6 @@ uses
   System.Net.HttpClient,
   System.NetEncoding,
   System.Hash,
-  Vcl.Controls,
   Data.Cloud.AmazonAPI,
   Data.Cloud.CloudAPI,
   AWS.Polly,
