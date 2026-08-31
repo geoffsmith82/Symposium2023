@@ -1,5 +1,14 @@
 unit frmStructuredOutput;
 
+// Structured-output demo built on the Intelligence components. There is no
+// provider-specific code here: the provider list comes from the registry, the
+// connection resolves its own key from the encrypted store, and the chat
+// component returns a POPULATED Delphi object - the library picks native
+// structured output or the schema-in-prompt fallback per provider.
+//
+// The request runs on a worker thread and the events arrive on the main
+// thread, so the UI no longer freezes while the model answers.
+
 interface
 
 uses
@@ -8,6 +17,7 @@ uses
   System.SysUtils,
   System.Classes,
   System.JSON,
+  System.Rtti,
   System.Generics.Collections,
   Vcl.Graphics,
   Vcl.Controls,
@@ -20,23 +30,13 @@ uses
   ApiKeyStore,
   frmApiKeyStore,
   uLLM,
-  uLLM.OpenAI,
-  uLLM.Anthropic,
-  uLLM.Google.Gemini,
-  uLLM.DeepSeek,
-  uLLM.Groq,
-  uLLM.Mistral,
-  uLLM.X.Ai,
-  uLLM.OpenRouter,
+  Intelligence.Types,
+  Intelligence.Providers,
+  Intelligence.Connection,
+  Intelligence.Chat,
   uSchemaModels;
 
 type
-  TProviderInfo = record
-    Name: string;
-    KeyName: string;
-    DefaultModel: string;
-  end;
-
   TfrmStructuredOutputDemo = class(TForm)
     pnlLeft: TPanel;
     pnlRight: TPanel;
@@ -70,13 +70,19 @@ type
     procedure miAPIKeysClick(Sender: TObject);
     procedure cboSchemaChange(Sender: TObject);
   private
-    FApiKeyStore: TApiKeyStore;
-    FProviders: TArray<TProviderInfo>;
-    function CreateLLM(ProviderIndex: Integer): TBaseLLM;
+    FConnection: TIntelligenceConnection;
+    FChat: TIntelligenceChat;
     function GetSchemaClass: TClass;
     function GetSchemaName: string;
     function GetDefaultPrompt: string;
     procedure FormatJSONResponse(const JSONStr: string);
+    procedure DescribeParsedObject(AParsed: TObject);
+    // Intelligence component events - all delivered on the main thread
+    procedure ChatResponse(Sender: TObject; const AResponse: TChatResponse);
+    procedure ChatStructured(Sender: TObject; const AResponse: TChatResponse; AParsed: TObject);
+    procedure ChatError(Sender: TObject; AException: Exception);
+    procedure ChatLog(Sender: TObject; const AMessage: string);
+    procedure ChatBusyChanged(Sender: TObject);
   end;
 
 var
@@ -90,47 +96,27 @@ uses
   PasDantic.SchemaGenerator;
 
 procedure TfrmStructuredOutputDemo.FormCreate(Sender: TObject);
+var
+  LName: string;
 begin
-  FApiKeyStore := TApiKeyStore.GetInstance;
+  FConnection := TIntelligenceConnection.Create(Self);
+  FChat := TIntelligenceChat.Create(Self);
+  FChat.Connection := FConnection;
+  FChat.SystemPrompt.Text :=
+    'You are a helpful assistant that provides structured data responses.';
+  FChat.Settings.MaxTokens := 2000;
+  FChat.OnResponse := ChatResponse;
+  FChat.OnStructuredResponse := ChatStructured;
+  FChat.OnError := ChatError;
+  FChat.OnLog := ChatLog;
+  FChat.OnBusyChanged := ChatBusyChanged;
 
-  SetLength(FProviders, 8);
-
-  FProviders[0].Name := 'OpenAI';
-  FProviders[0].KeyName := 'chatgpt_apikey';
-  FProviders[0].DefaultModel := 'gpt-4o-mini';
-
-  FProviders[1].Name := 'Anthropic';
-  FProviders[1].KeyName := 'Claude_APIKey';
-  FProviders[1].DefaultModel := 'claude-sonnet-4-5';
-
-  FProviders[2].Name := 'Google Gemini';
-  FProviders[2].KeyName := 'google_AI_APIKey';
-  FProviders[2].DefaultModel := 'gemini-3.6-flash';
-
-  FProviders[3].Name := 'DeepSeek';
-  FProviders[3].KeyName := 'Deepseek_Key';
-  FProviders[3].DefaultModel := 'deepseek-v4-flash';
-
-  FProviders[4].Name := 'Groq';
-  FProviders[4].KeyName := 'groq_apikey';
-  FProviders[4].DefaultModel := 'openai/gpt-oss-120b';
-
-  FProviders[5].Name := 'Mistral';
-  FProviders[5].KeyName := 'Mistral_APIKey';
-  FProviders[5].DefaultModel := 'mistral-small-latest';
-
-  FProviders[6].Name := 'X.AI (Grok)';
-  FProviders[6].KeyName := 'X_AI';
-  FProviders[6].DefaultModel := 'grok-4.6';
-
-  FProviders[7].Name := 'OpenRouter';
-  FProviders[7].KeyName := 'OpenRouter_APIKey';
-  FProviders[7].DefaultModel := 'openai/gpt-4o-mini';
-
+  // Every chat-capable provider in the registry, no local table
   cboProvider.Items.Clear;
-  for var P in FProviders do
-    cboProvider.Items.Add(P.Name);
-  cboProvider.ItemIndex := 0;
+  for LName in TIntelligenceProviders.ChatProviderNames do
+    cboProvider.Items.Add(LName);
+  if cboProvider.Items.Count > 0 then
+    cboProvider.ItemIndex := 0;
 
   cboSchema.Items.Clear;
   cboSchema.Items.Add('Recipe');
@@ -143,37 +129,7 @@ end;
 
 procedure TfrmStructuredOutputDemo.FormDestroy(Sender: TObject);
 begin
-  // FApiKeyStore is singleton, not owned by us
-end;
-
-function TfrmStructuredOutputDemo.CreateLLM(ProviderIndex: Integer): TBaseLLM;
-var
-  Key: string;
-begin
-  Key := FApiKeyStore.LoadApiKey(FProviders[ProviderIndex].KeyName);
-  if Key.IsEmpty then
-    raise ELLMException.Create('API key not configured for ' + FProviders[ProviderIndex].Name +
-      '. Go to Settings > API Keys to add it.');
-
-  case ProviderIndex of
-    0: Result := TOpenAI.Create(Key);
-    1: Result := TAnthropic.Create(Key);
-    2: Result := TGemini.Create(Key);
-    3: Result := TDeepSeek.Create(Key);
-    4: Result := TGroqLLM.Create(Key);
-    5: Result := TMistral.Create(Key);
-    6: Result := TXGrokAI.Create(Key);
-    7: Result := TOpenRouter.Create(Key);
-  else
-    raise ELLMException.Create('Unknown provider');
-  end;
-
-  // Wire up logging - TOnLog is a reference to procedure, so use anonymous method
-  Result.OnLog :=
-    procedure(inLog: string)
-    begin
-      mmoLog.Lines.Add(inLog);
-    end;
+  // FConnection/FChat are owned by the form
 end;
 
 function TfrmStructuredOutputDemo.GetSchemaClass: TClass;
@@ -217,93 +173,96 @@ begin
 end;
 
 procedure TfrmStructuredOutputDemo.btnExecuteClick(Sender: TObject);
-var
-  LLM: TBaseLLM;
-  Messages: TObjectList<TChatMessage>;
-  Config: TChatSettings;
-  Response: TChatResponse;
-  SystemMsg, UserMsg: TChatMessage;
-  ProviderIdx: Integer;
-  SchemaClass: TClass;
 begin
-  btnExecute.Enabled := False;
+  if cboProvider.ItemIndex < 0 then
+    Exit;
   mmoResponse.Clear;
   mmoLog.Clear;
-  lblStatus.Caption := 'Sending request...';
   lblTokens.Caption := '';
-  Application.ProcessMessages;
 
-  ProviderIdx := cboProvider.ItemIndex;
-  SchemaClass := GetSchemaClass;
+  // Switching provider mid-session is just a property assignment
+  FConnection.Provider := cboProvider.Text;
+  FChat.Model := ''; // empty = the provider's default model
+  FChat.ClearHistory;
 
-  LLM := CreateLLM(ProviderIdx);
+  if icStructuredOutput in FConnection.Capabilities then
+    mmoLog.Lines.Add('Provider supports native structured output.')
+  else
+    mmoLog.Lines.Add('Provider has no native structured output - the library ' +
+      'falls back to a schema prompt.');
+  mmoLog.Lines.Add('Schema: ' + GetSchemaName);
+  mmoLog.Lines.Add('');
+
+  // Asynchronous: returns immediately, events arrive on the main thread
+  FChat.SendStructured(mmoPrompt.Text, GetSchemaClass, GetSchemaName);
+end;
+
+procedure TfrmStructuredOutputDemo.ChatBusyChanged(Sender: TObject);
+begin
+  btnExecute.Enabled := not FChat.Busy;
+  cboProvider.Enabled := not FChat.Busy;
+  if FChat.Busy then
+    lblStatus.Caption := 'Waiting for ' + FConnection.Provider + '...';
+end;
+
+procedure TfrmStructuredOutputDemo.ChatResponse(Sender: TObject; const AResponse: TChatResponse);
+begin
+  // The raw JSON the model produced
+  FormatJSONResponse(AResponse.Content);
+  lblStatus.Caption := 'Complete (' + AResponse.Model + ')';
+  lblTokens.Caption := Format('Tokens - Prompt: %d  Completion: %d  Total: %d',
+    [AResponse.Prompt_Tokens, AResponse.Completion_Tokens, AResponse.Total_Tokens]);
+end;
+
+procedure TfrmStructuredOutputDemo.ChatStructured(Sender: TObject;
+  const AResponse: TChatResponse; AParsed: TObject);
+begin
+  // AParsed is a populated instance of the schema class. It is freed by the
+  // component after this event returns, so read what you need here.
+  DescribeParsedObject(AParsed);
+end;
+
+procedure TfrmStructuredOutputDemo.DescribeParsedObject(AParsed: TObject);
+var
+  LCtx: TRttiContext;
+  LType: TRttiType;
+  LField: TRttiField;
+  LValue: TValue;
+  LText: string;
+begin
+  if AParsed = nil then
+    Exit;
+  mmoLog.Lines.Add('Parsed into a live ' + AParsed.ClassName + ':');
+  LCtx := TRttiContext.Create;
   try
-    Messages := TObjectList<TChatMessage>.Create;
-    try
-      // System message
-      SystemMsg := TChatMessage.Create;
-      SystemMsg.Role := 'system';
-      SystemMsg.Content := 'You are a helpful assistant that provides structured data responses.';
-
-      // For providers without native structured output, inject schema into prompt
-      if not LLM.SupportsStructuredOutput then
-      begin
-        SystemMsg.Content := SystemMsg.Content + sLineBreak + sLineBreak +
-          TBaseLLM.SchemaFallbackPrompt(SchemaClass);
-        mmoLog.Lines.Add('Provider does not support native structured output.');
-        mmoLog.Lines.Add('Using schema fallback prompt in system message.');
-        mmoLog.Lines.Add('');
-      end;
-
-      Messages.Add(SystemMsg);
-
-      // User message
-      UserMsg := TChatMessage.Create;
-      UserMsg.Role := 'user';
-      UserMsg.Content := mmoPrompt.Text;
-      Messages.Add(UserMsg);
-
-      // Configure chat settings
-      Config.model := FProviders[ProviderIdx].DefaultModel;
-      Config.max_tokens := 2000;
-
-      if LLM.SupportsStructuredOutput then
-      begin
-        // Native structured output - set the schema directly
-        Config.ResponseSchema := SchemaClass;
-        Config.ResponseSchemaName := GetSchemaName;
-        mmoLog.Lines.Add('Using native structured output (response_format: json_schema)');
-      end
+    LType := LCtx.GetType(AParsed.ClassType);
+    for LField in LType.GetFields do
+    begin
+      LValue := LField.GetValue(AParsed);
+      if LValue.IsObject and (LValue.AsObject <> nil) then
+        LText := '<' + LValue.AsObject.ClassName + '>'
+      else if LValue.IsEmpty then
+        LText := ''
       else
-      begin
-        // Fallback - use json_mode where available
-        Config.json_mode := True;
-        mmoLog.Lines.Add('Using fallback: json_mode + schema in system prompt');
-      end;
-
-      mmoLog.Lines.Add('Model: ' + Config.model);
-      mmoLog.Lines.Add('Schema: ' + GetSchemaName);
-      mmoLog.Lines.Add('');
-
-      lblStatus.Caption := 'Waiting for ' + FProviders[ProviderIdx].Name + '...';
-      Application.ProcessMessages;
-
-      // Execute the chat completion
-      Response := LLM.ChatCompletion(Config, Messages);
-
-      // Display response
-      FormatJSONResponse(Response.Content);
-      lblStatus.Caption := 'Complete (' + Response.Model + ')';
-      lblTokens.Caption := Format('Tokens - Prompt: %d  Completion: %d  Total: %d',
-        [Response.Prompt_Tokens, Response.Completion_Tokens, Response.Total_Tokens]);
-
-    finally
-      FreeAndNil(Messages);
+        LText := LValue.ToString;
+      if Length(LText) > 80 then
+        LText := Copy(LText, 1, 80) + '...';
+      mmoLog.Lines.Add('  ' + LField.Name + ' = ' + LText);
     end;
   finally
-    FreeAndNil(LLM);
-    btnExecute.Enabled := True;
+    LCtx.Free;
   end;
+end;
+
+procedure TfrmStructuredOutputDemo.ChatError(Sender: TObject; AException: Exception);
+begin
+  lblStatus.Caption := 'Error';
+  mmoLog.Lines.Add('[error] ' + AException.Message);
+end;
+
+procedure TfrmStructuredOutputDemo.ChatLog(Sender: TObject; const AMessage: string);
+begin
+  mmoLog.Lines.Add(AMessage);
 end;
 
 procedure TfrmStructuredOutputDemo.FormatJSONResponse(const JSONStr: string);

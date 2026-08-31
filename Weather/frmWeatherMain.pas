@@ -17,6 +17,9 @@ uses
   Vcl.Menus,
   uLLM,
   uLLM.OpenAI,
+  Intelligence.Types,
+  Intelligence.Connection,
+  Intelligence.Chat,
   uTTS.ElevenLabs,
   uTTS.Amazon.Polly,
   ApiKeyStore,
@@ -44,9 +47,12 @@ type
     { Private declarations }
     FElevenLabsVoiceService : TElevenLabsService;
     FAmazon : TAmazonPollyService;
-    FOpenAI : TOpenAI;
+    FConnection : TIntelligenceConnection;
+    FChat : TIntelligenceChat;
     FdmWeather : TdmWeather;
     FApiKeyStore : TApiKeyStore;
+    procedure ChatResponse(Sender: TObject; const AResponse: TChatResponse);
+    procedure ChatError(Sender: TObject; AException: Exception);
   public
     { Public declarations }
   end;
@@ -67,7 +73,7 @@ uses
 procedure TfrmWeatherWindow.FormDestroy(Sender: TObject);
 begin
   FreeAndNil(FElevenLabsVoiceService);
-  FreeAndNil(FOpenAI);
+  // FConnection/FChat are owned by the form
   FreeAndNil(FdmWeather);
   FreeAndNil(FAmazon);
 end;
@@ -95,8 +101,28 @@ begin
   FElevenLabsVoiceService := TElevenLabsService.Create(FApiKeyStore.LoadApiKey('ElevenLabsAPIKey'));
   if not FApiKeyStore.LoadSetting('AWSRegion').IsEmpty then
     FAmazon := TAmazonPollyService.Create(FApiKeyStore.LoadApiKey('AWSAccessKey'), FApiKeyStore.LoadApiKey('AWSSecretKey'), FApiKeyStore.LoadSetting('AWSRegion'));
-  FOpenAI := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
+  FConnection := TIntelligenceConnection.Create(Self);
+  FConnection.Provider := 'OpenAI';
+  FChat := TIntelligenceChat.Create(Self);
+  FChat.Connection := FConnection;
+  FChat.KeepHistory := False; // each forecast question stands alone
+  FChat.OnResponse := ChatResponse;
+  FChat.OnError := ChatError;
   FdmWeather := TdmWeather.Create(nil);
+end;
+
+procedure TfrmWeatherWindow.ChatResponse(Sender: TObject; const AResponse: TChatResponse);
+begin
+  // Already on the main thread - no marshalling needed
+  mmWeatherAnswer.Text := AResponse.Content;
+  // The second parameter needs to be the voice id for the voice you want to use.
+  FElevenLabsVoiceService.PlayText(AResponse.Content, '7ikeV0TLG4sgVpT58eeU');
+  // FAmazon.PlayText(AResponse.Content, 'Olivia');
+end;
+
+procedure TfrmWeatherWindow.ChatError(Sender: TObject; AException: Exception);
+begin
+  mmWeatherAnswer.Text := 'Error: ' + AException.Message;
 end;
 
 procedure TfrmWeatherWindow.btnLatestForcastClick(Sender: TObject);
@@ -129,54 +155,11 @@ begin
   mmoWeatherQuestion.Lines.Add(question);
   mmoWeatherQuestion.Lines.Add('');
   mmoWeatherQuestion.Lines.Add(forcastInfo);
-  chatConfig.model := model;
-
-  TTask.Run(procedure ()
-      var
-        answer : TChatResponse;
-        chatMessage : TChatMessage;
-        chatMessages : TObjectList<TChatMessage>;
-        answerText : string;
-      begin
-          chatMessages := TObjectList<TChatMessage>.Create;
-          try
-            try
-              chatMessage := TChatMessage.Create;
-              chatMessage.Role := 'System';
-              chatMessage.Content := question;
-              chatMessages.Add(chatMessage);
-
-              chatMessage := TChatMessage.Create;
-              chatMessage.Role := 'User';
-              chatMessage.Content := forcastInfo;
-              chatMessages.Add(chatMessage);
-
-              answer := FOpenAI.ChatCompletion(chatConfig, chatMessages);
-              answerText := answer.Content;
-            except
-              on E: Exception do
-              begin
-                answerText := 'Error: ' + E.Message;
-                TThread.Queue(nil,
-                  procedure
-                  begin
-                    mmWeatherAnswer.Text := answerText;
-                  end);
-                Exit;
-              end;
-            end;
-          finally
-            FreeAndNil(chatMessages);
-          end;
-          TThread.Queue(nil,
-            procedure
-            begin
-              mmWeatherAnswer.Text := answerText;
-              // The second parameter needs to be the voice id for the voice you want to use.
-              FElevenLabsVoiceService.PlayText(answerText, '7ikeV0TLG4sgVpT58eeU');
-             // FAmazon.PlayText(answerText, 'Olivia');
-            end);
-      end);
+  // The component runs the call on a worker thread and delivers OnResponse /
+  // OnError on the main thread, so there is no TTask or TThread.Queue here.
+  FChat.Model := model;
+  FChat.SystemPrompt.Text := question;
+  FChat.Send(forcastInfo);
 end;
 
 end.

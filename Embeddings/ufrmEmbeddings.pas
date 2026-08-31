@@ -38,6 +38,10 @@ uses
   uEmbeddings,
   uEmbeddings.OpenAI,
   uEmbeddings.Ollama,
+  Intelligence.Types,
+  Intelligence.Providers,
+  Intelligence.Connection,
+  Intelligence.Embeddings,
   uGoogleCustomSearch,
   frmApiKeyStore
   ;
@@ -72,8 +76,11 @@ type
   private
     FOpenAI : TOpenAI;
     FApiKeyStore : TApiKeyStore;
-//    FEmbeddingOpenAI: TEmbeddingsOpenAI;
-    FEmbeddingOpenAI: TEmbeddingsOllama;
+    // Provider-agnostic embeddings: switching providers is a one-line change
+    // to FConnection.Provider ('Ollama', 'OpenAI', 'Azure'), and the key /
+    // endpoint comes from the encrypted store either way.
+    FConnection: TIntelligenceConnection;
+    FEmbeddings: TIntelligenceEmbeddings;
     function GetQuestionsArray: TArray<string>;
     function GetCompareQuestionsArray: TArray<string>;
     procedure DisplayMatches(const closestMatches: TArray<TEmbeddingMatch>; const questions: TArray<string>);
@@ -129,7 +136,7 @@ var
   chatResponse : TChatResponse;
   sections : TArray<string>;
 begin
-  questionEmbedding := FEmbeddingOpenAI.Embeddings([Memo2.Lines.Text]);
+  questionEmbedding := FEmbeddings.EmbedSync([Memo2.Lines.Text]);
   prompt := TPrompt.Create(
                            '{question}' + sLineBreak + sLineBreak +
                            'CONTEXT' + sLineBreak +
@@ -189,7 +196,7 @@ begin
       end;
     end;
     SetLength(sections, j);
-    embeddings := FEmbeddingOpenAI.Embeddings(sections);
+    embeddings := FEmbeddings.EmbedSync(sections);
     json := TJSONObject.Create;
     json.AddPair('filename', 'inputText.txt');
 //    dmEmbeddings.AddDocument(embeddings, sections, 'inputText.txt', json);
@@ -261,9 +268,9 @@ var
   closestMatches : TArray<TArray<TEmbeddingMatch>>;
 begin
   questions := GetQuestionsArray;
-  embeddingsFromDB := FEmbeddingOpenAI.Embeddings(questions);
+  embeddingsFromDB := FEmbeddings.EmbedSync(questions);
   compareQuestions := GetCompareQuestionsArray;
-  compareQuestionEmbeddings := FEmbeddingOpenAI.Embeddings(compareQuestions);
+  compareQuestionEmbeddings := FEmbeddings.EmbedSync(compareQuestions);
   Memo1.Lines.Clear;
   SetLength(closestMatches, Length(compareQuestions));
   // Loop through each compare question
@@ -315,15 +322,19 @@ procedure TfrmEmbeddings.FormCreate(Sender: TObject);
 begin
   FApiKeyStore := TApiKeyStore.GetInstance;
   FOpenAI := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
-  // Empty setting falls back to http://localhost:11434
-  FEmbeddingOpenAI := TEmbeddingsOllama.Create(FApiKeyStore.LoadSetting('OllamaEndpoint'));
+  FConnection := TIntelligenceConnection.Create(Self);
+  // The provider's Endpoint param falls back to the OllamaEndpoint setting,
+  // then to http://localhost:11434
+  FConnection.Provider := 'Ollama';
+  FEmbeddings := TIntelligenceEmbeddings.Create(Self);
+  FEmbeddings.Connection := FConnection;
   dmEmbeddings.LoadSQLiteExtension(dmEmbeddings.SQLiteEmbeddingConnection, 'vec0');
 end;
 
 procedure TfrmEmbeddings.FormDestroy(Sender: TObject);
 begin
   FreeAndNil(FOpenAI);
-  FreeAndNil(FEmbeddingOpenAI);
+  // FConnection/FEmbeddings are owned by the form
 end;
 
 procedure TfrmEmbeddings.DisplayMatches(const closestMatches: TArray<TEmbeddingMatch>; const questions: TArray<string>);

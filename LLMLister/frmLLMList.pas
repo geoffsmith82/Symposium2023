@@ -27,17 +27,8 @@ uses
   FMX.frmApiKeyStore,
   ApiKeyStore,
   uLLM,
-  uLLM.Anthropic,
-  uLLm.Azure,
-  uLLm.Google.Gemini,
-  uLLM.Groq,
-  uLLM.DeepSeek,
-  uLLM.HuggingFace,
-  uLLM.OpenAI,
-  uLLM.OpenRouter,
-  uLLM.Replicate,
-  uLLM.Mistral,
-  uLLM.X.Ai
+  Intelligence.Providers,
+  Intelligence.Connection
   ;
 
 type
@@ -62,17 +53,9 @@ type
     FKeyStore: TApiKeyStore;
     FSettings : TIniFile;
     FlblStatus : TLabel;
-    FOpenAI : TOpenAI;
-    FDeepSeek : TDeepSeek;
-    FAzureAI : TMicrosoftOpenAI;
-    FGrokAI : TXGrokAI;
-    FGeminiAI : TGemini;
-    FMistralAI : TMistral;
-    FOpenRouterAI: TOpenRouter;
-    FClaudeAI : TAnthropic;
-    FGroqAI : TGroqLLM;
     procedure LoadModels;
-    procedure AddModelsToList(AI: TBaseLLM; ImageIndex: Integer);
+    procedure AddModelsToList(const AProvider: string; AModels: TStrings; ImageIndex: Integer);
+    function ImageIndexForProvider(const AProvider: string): Integer;
   public
     { Public declarations }
   end;
@@ -96,84 +79,77 @@ begin
 end;
 
 procedure TfrmLLMLister.LoadModels;
+var
+  LProvider: string;
+  LConnection: TIntelligenceConnection;
+  LModels: TStringList;
 begin
-  if not FKeyStore.LoadApiKey('chatgpt_apikey').IsEmpty then
+  // Every chat-capable provider in the registry, in one loop. Providers whose
+  // key (or required setting) is missing raise on Open and are skipped, so
+  // adding a provider to the registry lists it here with no change up here.
+  for LProvider in TIntelligenceProviders.ChatProviderNames do
   begin
-    FOpenAI := TOpenAI.Create(FKeyStore.LoadApiKey('chatgpt_apikey'));
-    AddModelsToList(FOpenAI, 1);
+    // Same OpenAI catalogue, just a different API surface - listing it twice
+    // would only duplicate every row.
+    if SameText(LProvider, 'OpenAIResponses') then
+      Continue;
+    LConnection := TIntelligenceConnection.Create(nil);
+    try
+      LConnection.Provider := LProvider;
+      LModels := TStringList.Create;
+      try
+        try
+          LConnection.GetModels(LModels);
+        except
+          Continue; // not configured, or the endpoint is unreachable
+        end;
+        AddModelsToList(LProvider, LModels, ImageIndexForProvider(LProvider));
+      finally
+        LModels.Free;
+      end;
+    finally
+      LConnection.Free;
+    end;
   end;
+end;
 
-  var azureKey := FKeyStore.LoadApiKey('AzureAPIKey');
-  var azureEndpoint := FKeyStore.LoadSetting('AzureOpenAIEndpoint');
-  if (not azureKey.IsEmpty) and (not azureEndpoint.IsEmpty) then
-  begin
-    FAzureAI := TMicrosoftOpenAI.Create(azureKey, azureEndpoint, '');
-    AddModelsToList(FAzureAI, 3);
-  end;
-
-  if not FKeyStore.LoadApiKey('X_AI').IsEmpty then
-  begin
-    FGrokAI := TXGrokAI.Create(FKeyStore.LoadApiKey('X_AI'));
-    AddModelsToList(FGrokAI, 7);
-  end;
-
-  if not FKeyStore.LoadApiKey('google_AI_APIKey').IsEmpty then
-  begin
-    FGeminiAI := TGemini.Create(FKeyStore.LoadApiKey('google_AI_APIKey'));
-    AddModelsToList(FGeminiAI, 9);
-  end;
-
-  if not FKeyStore.LoadApiKey('Claude_APIKey').IsEmpty then
-  begin
-    FClaudeAI := TAnthropic.Create(FKeyStore.LoadApiKey('Claude_APIKey'));
-    AddModelsToList(FClaudeAI, 6);
-  end;
-
-  if not FKeyStore.LoadApiKey('Deepseek_Key').IsEmpty then
-  begin
-    FDeepSeek := TDeepSeek.Create(FKeyStore.LoadApiKey('Deepseek_Key'));
-    AddModelsToList(FDeepSeek, 12);
-  end;
-
-  if not FKeyStore.LoadApiKey('groq_apikey').IsEmpty then
-  begin
-    FGroqAI := TGroqLLM.Create(FKeyStore.LoadApiKey('groq_apikey'));
-    AddModelsToList(FGroqAI, 8);
-  end;
-
-  if not FKeyStore.LoadApiKey('Mistral_APIKey').IsEmpty then
-  begin
-    FMistralAI := TMistral.Create(FKeyStore.LoadApiKey('Mistral_APIKey'));
-    AddModelsToList(FMistralAI, 10);
-  end;
-
-  if not FKeyStore.LoadApiKey('OpenRouter_APIKey').IsEmpty then
-  begin
-    FOpenRouterAI := TOpenRouter.Create(FKeyStore.LoadApiKey('OpenRouter_APIKey'));
-    AddModelsToList(FOpenRouterAI, 11);
-  end;
-
+function TfrmLLMLister.ImageIndexForProvider(const AProvider: string): Integer;
+begin
+  // Keeps the original per-provider icons from the image list.
+  if SameText(AProvider, 'OpenAI') or SameText(AProvider, 'OpenAIResponses') then
+    Result := 1
+  else if SameText(AProvider, 'Azure') then
+    Result := 3
+  else if SameText(AProvider, 'Anthropic') then
+    Result := 6
+  else if SameText(AProvider, 'XAI') then
+    Result := 7
+  else if SameText(AProvider, 'Groq') then
+    Result := 8
+  else if SameText(AProvider, 'Gemini') then
+    Result := 9
+  else if SameText(AProvider, 'Mistral') then
+    Result := 10
+  else if SameText(AProvider, 'OpenRouter') then
+    Result := 11
+  else if SameText(AProvider, 'DeepSeek') then
+    Result := 12
+  else
+    Result := -1;
 end;
 
 procedure TfrmLLMLister.FormDestroy(Sender: TObject);
 begin
-  FreeAndNil(FOpenAI);
-  FreeAndNil(FAzureAI);
-  FreeAndNil(FGrokAI);
-  FreeAndNil(FGeminiAI);
-  FreeAndNil(FClaudeAI);
-  FreeAndNil(FDeepSeek);
-  FreeAndNil(FGroqAI);
-  FreeAndNil(FMistralAI);
-  FreeAndNil(FOpenRouterAI);
+  // Connections are created and freed per provider inside LoadModels
   FreeAndNil(FSettings);
 end;
 
-procedure TfrmLLMLister.AddModelsToList(AI: TBaseLLM; ImageIndex: Integer);
+procedure TfrmLLMLister.AddModelsToList(const AProvider: string; AModels: TStrings;
+  ImageIndex: Integer);
 var
   i: Integer;
 
-  procedure QueueItem(const AModelName, ADetail: string; const AImageIndex: Integer; const AObject: TBaseLLM);
+  procedure QueueItem(const AModelName, ADetail: string; const AImageIndex: Integer);
   begin
     TThread.Queue(nil,
       procedure
@@ -182,7 +158,6 @@ var
       begin
         item := lvLLMs.Items.Add;
         item.ImageIndex := AImageIndex;
-        item.TagObject := AObject;
         item.Text := AModelName;
         item.Detail := ADetail;
         FlblStatus.Text := lvLLMs.ItemCount.ToString + ' Models';
@@ -190,15 +165,10 @@ var
   end;
 
 begin
-  for i := 0 to AI.ModelInfo.Count - 1 do
-  begin
-    var ModelName := AI.ModelInfo[i].modelName;
-    var Version := AI.ModelInfo[i].version;
-    var Detail := ModelName + ' ' + Version;
-
-    QueueItem(ModelName, Detail, ImageIndex, AI);
-  end;
+  for i := 0 to AModels.Count - 1 do
+    QueueItem(AModels[i], AProvider + ' - ' + AModels[i], ImageIndex);
 end;
+
 
 
 
