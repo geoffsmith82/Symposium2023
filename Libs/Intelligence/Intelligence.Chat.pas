@@ -64,6 +64,16 @@ type
     property User: string read FUser write FUser;
   end;
 
+  // Carries the per-request state a worker needs. It exists because Delphi 11
+  // cannot capture a custom managed record (TChatSettings) in an anonymous
+  // method - see DoExecute.
+  TChatRequestState = class
+  public
+    Settings: TChatSettings;
+    Messages: TObjectList<TChatMessage>;
+    destructor Destroy; override;
+  end;
+
   TIntelligenceChat = class(TIntelligenceComponent)
   private type
     TRecordedFunction = record
@@ -172,6 +182,14 @@ implementation
 uses
   System.IOUtils,
   System.NetEncoding;
+
+{ TChatRequestState }
+
+destructor TChatRequestState.Destroy;
+begin
+  Messages.Free;
+  inherited;
+end;
 
 { TIntelligenceChatSettings }
 
@@ -626,8 +644,7 @@ end;
 procedure TIntelligenceChat.DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
 var
   LLLM: TBaseLLM;
-  LSettings: TChatSettings;
-  LMessages: TObjectList<TChatMessage>;
+  LState: TChatRequestState;
   LStreaming: Boolean;
   LResponse: TChatResponse; // written by worker, read after completion
   LKeepHistory: Boolean;
@@ -653,14 +670,20 @@ begin
   AppendHistory('user', AText, FPendingAttachments);
   FPendingAttachments := nil;
 
-  // Copy everything the worker needs BEFORE capture
-  LSettings := BuildChatSettings(LLLM, ASchemaClass, ASchemaName);
+  // Copy everything the worker needs BEFORE capture. The settings live on a
+  // state object rather than in a local because Delphi 11 cannot capture a
+  // custom managed record (TChatSettings has a class operator Initialize) in
+  // an anonymous method - it fails with internal error C24524. Capturing an
+  // object reference is safe on every version. TChatResponse only *contains*
+  // such a record, which captures fine, so it stays a local.
+  LState := TChatRequestState.Create;
+  LState.Settings := BuildChatSettings(LLLM, ASchemaClass, ASchemaName);
   if LServerSide then
   begin
-    LSettings.store := True;
-    LSettings.PreviousResponseID := FServerConversationID;
+    LState.Settings.store := True;
+    LState.Settings.PreviousResponseID := FServerConversationID;
   end;
-  LMessages := MaterializeMessages(LLLM, LServerSide and (FServerConversationID <> ''));
+  LState.Messages := MaterializeMessages(LLLM, LServerSide and (FServerConversationID <> ''));
   LStreaming := FStreaming;
   LKeepHistory := FKeepHistory;
 
@@ -669,7 +692,7 @@ begin
     begin
       try
         if LStreaming then
-          LResponse := LLLM.ChatCompletionStream(LSettings, LMessages,
+          LResponse := LLLM.ChatCompletionStream(LState.Settings, LState.Messages,
             procedure(const AChunk: string; ADone: Boolean)
             var
               LChunkCopy: string;
@@ -687,9 +710,11 @@ begin
                 AContext); // Context reads correctly per chunk even with overlapping streams
             end)
         else
-          LResponse := LLLM.ChatCompletion(LSettings, LMessages);
+          LResponse := LLLM.ChatCompletion(LState.Settings, LState.Messages);
       finally
-        LMessages.Free;
+        // Always runs, even when the component was destroyed mid-flight and
+        // the completion below is skipped, so nothing leaks.
+        FreeAndNil(LState);
       end;
     end,
     procedure(AError: Exception) // completion: main thread (async) / caller (sync)
@@ -701,30 +726,32 @@ begin
         HandleError(AError);
         Exit;
       end;
-      FLastResponse := LResponse;
-      if LServerSide then
-        FServerConversationID := LResponse.Log_Id; // handle for the next turn (or a fork)
-      if LKeepHistory then
-        AppendHistory('assistant', LResponse.Content, nil);
-      if Assigned(FOnResponse) then
-        FOnResponse(Self, LResponse);
-      if Assigned(ASchemaClass) then
       begin
-        try
-          LParsed := ParseStructured(ASchemaClass, LResponse.Content);
-        except
-          on E: Exception do
-          begin
-            HandleError(E);
-            Exit;
+        FLastResponse := LResponse;
+        if LServerSide then
+          FServerConversationID := LResponse.Log_Id; // handle for the next turn (or a fork)
+        if LKeepHistory then
+          AppendHistory('assistant', LResponse.Content, nil);
+        if Assigned(FOnResponse) then
+          FOnResponse(Self, LResponse);
+        if Assigned(ASchemaClass) then
+        begin
+          try
+            LParsed := ParseStructured(ASchemaClass, LResponse.Content);
+          except
+            on E: Exception do
+            begin
+              HandleError(E);
+              Exit;
+            end;
           end;
-        end;
-        try
-          if Assigned(FOnStructuredResponse) then
-            FOnStructuredResponse(Self, LResponse, LParsed);
-        finally
-          // documented contract: freed (deeply) after the event returns
-          FreeParsedDeep(LParsed);
+          try
+            if Assigned(FOnStructuredResponse) then
+              FOnStructuredResponse(Self, LResponse, LParsed);
+          finally
+            // documented contract: freed (deeply) after the event returns
+            FreeParsedDeep(LParsed);
+          end;
         end;
       end;
     end,

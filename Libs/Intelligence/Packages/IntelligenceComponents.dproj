@@ -50,7 +50,9 @@
         <GenDll>true</GenDll>
         <GenPackage>true</GenPackage>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;$(DCC_Namespace)</DCC_Namespace>
-        <DCC_UnitSearchPath>$(DPMSearch);C:\Programming\Components\PasDantic\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <!-- PasDantic source first: the DPM cache still holds 1.0.3, which does
+             not compile on Delphi 11 (it uses TRttiField.IsReadable, new in 12) -->
+        <DCC_UnitSearchPath>C:\Programming\Components\PasDantic\Source;$(DPMSearch);$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <SanitizedProjectName>IntelligenceComponents</SanitizedProjectName>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win32)'!=''">
