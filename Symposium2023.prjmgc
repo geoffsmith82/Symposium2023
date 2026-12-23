@@ -12,4 +12,6 @@ RemoveExcludedPackages=0
 RemoveDeployment=0
 RemoveUWP=0
 RemoveExplicits=0
+UseIDEAuto=0
+RemoveUnusedOptionSets=0
 

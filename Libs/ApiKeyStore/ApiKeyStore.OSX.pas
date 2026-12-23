@@ -68,6 +68,10 @@ const
 var
   GKeys: TDictionary<string, string>;
   GKeysLoaded: Boolean = False;
+  // The item exists but its contents could not be read: access was denied, or
+  // the contents are not JSON. GKeys is then incomplete, and writing it back
+  // would replace every stored key with whatever is in memory.
+  GStoreUnreadable: Boolean = False;
 
 { TApiKeyStoreOSX }
 
@@ -83,13 +87,18 @@ begin
     GKeys := TDictionary<string, string>.Create;
   GKeysLoaded := True; // even on failure: do not re-prompt every call
   if not TKeychain.GetGenericPassword(KEYCHAIN_ACCOUNT, LBlob, KEYCHAIN_SERVICE) then
+  begin
+    GStoreUnreadable := TKeychain.HasGenericPassword(KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE);
     Exit;
+  end;
   LJSON := TJSONObject.ParseJSONValue(LBlob);
   if not (LJSON is TJSONObject) then
   begin
     LJSON.Free;
+    GStoreUnreadable := True;
     Exit;
   end;
+  GStoreUnreadable := False;
   try
     for LPair in TJSONObject(LJSON) do
       GKeys.AddOrSetValue(LPair.JsonString.Value, LPair.JsonValue.Value);
@@ -103,6 +112,9 @@ var
   LObj: TJSONObject;
   LEntry: TPair<string, string>;
 begin
+  if GStoreUnreadable then
+    raise EApiKeyStoreException.Create('The existing keychain item could not be ' +
+      'read, so nothing was saved. Allow access to it and try again.');
   LObj := TJSONObject.Create;
   try
     for LEntry in GKeys do
@@ -216,6 +228,9 @@ end;
 procedure TApiKeyStoreOSX.SaveApiKey(const Name, ApiKey: string);
 begin
   try
+    // A save is a deliberate act, so it is worth asking for access again.
+    if GStoreUnreadable then
+      GKeysLoaded := False;
     EnsureKeysLoaded;
     GKeys.AddOrSetValue(Name, ApiKey);
     FlushKeys;

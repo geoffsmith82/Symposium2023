@@ -99,7 +99,7 @@
         <UsingDelphiRTL>true</UsingDelphiRTL>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
         <Icns_MainIcns>$(BDS)\bin\delphi_PROJECTICNS.icns</Icns_MainIcns>
-        <DCC_UnitSearchPath>$(DPMSearch);$(DUnitX);C:\Programming\Components\PasDantic\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>C:\Programming\Components\PasDantic\Source;C:\Programming\Components\FastMM4;C:\Programming\Components\DUnitX\Source;$(DPMSearch);$(DUnitX);$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <SanitizedProjectName>TestAI</SanitizedProjectName>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Android)'!=''">
@@ -151,13 +151,11 @@
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1_Win32)'!=''">
         <DCC_RemoteDebug>false</DCC_RemoteDebug>
-        <DCC_UnitSearchPath>C:\Programming\Components\FastMM4;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <VerInfo_Locale>1033</VerInfo_Locale>
         <Manifest_File>..\..\..\(None)</Manifest_File>
         <AppDPIAwarenessMode>none</AppDPIAwarenessMode>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Cfg_1_Win64)'!=''">
-        <DCC_UnitSearchPath>C:\Programming\Components\FastMM4;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <VerInfo_Locale>1033</VerInfo_Locale>
         <Manifest_File>(None)</Manifest_File>
         <AppDPIAwarenessMode>none</AppDPIAwarenessMode>
@@ -182,6 +180,8 @@
         <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas"/>
         <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas"/>
         <DCCReference Include="Test.ImageGen.Replicate.pas"/>
+        <DCCReference Include="Test.ImageGen.Neutral.pas"/>
+        <DCCReference Include="Test.LocalServer.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Azure.pas"/>
@@ -204,9 +204,11 @@
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Replicate.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.XAI.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Recraft.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas"/>
         <DCCReference Include="Test.ImageGen.XAI.pas"/>
+        <DCCReference Include="Test.ImageGen.Recraft.pas"/>
         <DCCReference Include="Test.ImageGen.OpenAI.pas"/>
         <DCCReference Include="Test.LLM.Anthropic.pas"/>
         <DCCReference Include="Test.LLM.AzureOpenAI.pas"/>

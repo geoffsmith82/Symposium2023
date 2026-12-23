@@ -1,65 +1,94 @@
 object VoiceRecognitionForm: TVoiceRecognitionForm
   Left = 0
   Top = 0
+  Margins.Left = 8
+  Margins.Top = 8
+  Margins.Right = 8
+  Margins.Bottom = 8
   Caption = 'Transcribe Audio'
-  ClientHeight = 474
-  ClientWidth = 624
+  ClientHeight = 1063
+  ClientWidth = 1560
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
-  Font.Height = -12
+  Font.Height = -30
   Font.Name = 'Segoe UI'
   Font.Style = []
   Menu = mmMainMenu
   OnCreate = FormCreate
   OnDestroy = FormDestroy
-  TextHeight = 15
+  PixelsPerInch = 240
+  TextHeight = 41
   object Label1: TLabel
-    Left = 40
-    Top = 14
-    Width = 53
-    Height = 15
+    Left = 100
+    Top = 35
+    Width = 132
+    Height = 41
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Audio File'
   end
   object edtFilename: TEdit
-    Left = 24
-    Top = 35
-    Width = 353
-    Height = 23
+    Left = 60
+    Top = 88
+    Width = 883
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     TabOrder = 0
   end
   object btnBrowse: TButton
-    Left = 383
-    Top = 33
-    Width = 75
-    Height = 25
+    Left = 958
+    Top = 83
+    Width = 187
+    Height = 62
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Browse...'
     TabOrder = 1
     OnClick = btnBrowseClick
   end
   object ComboBox1: TComboBox
-    Left = 232
-    Top = 64
-    Width = 145
-    Height = 23
+    Left = 580
+    Top = 160
+    Width = 363
+    Height = 49
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     TabOrder = 2
     Text = 'ComboBox1'
     Visible = False
   end
   object btnRecognizeSpeech: TButton
-    Left = 472
-    Top = 33
-    Width = 113
-    Height = 25
+    Left = 1180
+    Top = 83
+    Width = 283
+    Height = 62
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Recognize Speech'
     TabOrder = 3
     OnClick = btnRecognizeSpeechClick
   end
   object Memo1: TMemo
-    Left = 24
-    Top = 96
-    Width = 553
-    Height = 305
+    Left = 60
+    Top = 240
+    Width = 1383
+    Height = 763
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     TabOrder = 4
   end
   object OpenDialog: TOpenDialog

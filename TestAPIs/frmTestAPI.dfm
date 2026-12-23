@@ -1,33 +1,24 @@
 object frmTestApiWindow: TfrmTestApiWindow
   Left = 0
   Top = 0
-  Margins.Left = 8
-  Margins.Top = 8
-  Margins.Right = 8
-  Margins.Bottom = 8
   Caption = 'AI API Tester'
-  ClientHeight = 990
-  ClientWidth = 1843
+  ClientHeight = 379
+  ClientWidth = 737
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
-  Font.Height = -30
+  Font.Height = -12
   Font.Name = 'Segoe UI'
   Font.Style = []
   Menu = MainMenu
   OnCreate = FormCreate
   OnDestroy = FormDestroy
-  PixelsPerInch = 240
-  TextHeight = 41
+  TextHeight = 15
   object Memo1: TMemo
     Left = 0
     Top = 0
-    Width = 1843
-    Height = 990
-    Margins.Left = 8
-    Margins.Top = 8
-    Margins.Right = 8
-    Margins.Bottom = 8
+    Width = 737
+    Height = 379
     Align = alClient
     Lines.Strings = (
       'Memo1')

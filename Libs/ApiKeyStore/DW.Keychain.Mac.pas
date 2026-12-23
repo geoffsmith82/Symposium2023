@@ -26,6 +26,10 @@ type
     class function GetValueQuery(const AUserName, AServiceName: string; const AValueClass: NSString): NSMutableDictionary; static;
   public
     class function GetGenericPassword(const AUserName: string; out AValue: string; const AServiceName: string = ''): Boolean; static;
+    // Not part of Kastri: True when the item is present, even if this process
+    // is not (yet) allowed to read its value. Asks for attributes only, which
+    // needs no authorisation, so it never prompts.
+    class function HasGenericPassword(const AUserName, AServiceName: string): Boolean; static;
     class function RemoveGenericPassword(const AUserName: string; const AServiceName: string = ''): Boolean; static;
     class function SetGenericPassword(const AUserName, AValue: string; const AServiceName: string = ''): Boolean; static;
   end;
@@ -94,6 +98,17 @@ begin
       Result := True;
     end;
   end;
+end;
+
+class function TKeychain.HasGenericPassword(const AUserName, AServiceName: string): Boolean;
+var
+  LQuery: NSMutableDictionary;
+  LResult: Pointer;
+begin
+  LQuery := GetValueQuery(AUserName, AServiceName, kSecClassGenericPassword);
+  LQuery.setObject(kCFBooleanTrue, XID(kSecReturnAttributes));
+  LResult := nil;
+  Result := SecItemCopyMatching(XID(LQuery), @LResult) = errSecSuccess;
 end;
 
 class function TKeychain.RemoveGenericPassword(const AUserName, AServiceName: string): Boolean;

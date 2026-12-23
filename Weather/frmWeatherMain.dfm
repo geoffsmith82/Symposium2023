@@ -6,8 +6,8 @@ object frmWeatherWindow: TfrmWeatherWindow
   Margins.Right = 8
   Margins.Bottom = 8
   Caption = 'Bendigo Weather'
-  ClientHeight = 1103
-  ClientWidth = 1303
+  ClientHeight = 990
+  ClientWidth = 1288
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
@@ -22,8 +22,8 @@ object frmWeatherWindow: TfrmWeatherWindow
   object GridPanel1: TGridPanel
     Left = 0
     Top = 0
-    Width = 1303
-    Height = 1103
+    Width = 1288
+    Height = 990
     Margins.Left = 8
     Margins.Top = 8
     Margins.Right = 8
@@ -69,9 +69,9 @@ object frmWeatherWindow: TfrmWeatherWindow
     TabOrder = 0
     object mmoWeatherQuestion: TMemo
       Left = 1
-      Top = 149
-      Width = 1301
-      Height = 530
+      Top = 134
+      Width = 1286
+      Height = 475
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -82,9 +82,9 @@ object frmWeatherWindow: TfrmWeatherWindow
     end
     object mmWeatherAnswer: TMemo
       Left = 1
-      Top = 679
-      Width = 1301
-      Height = 423
+      Top = 609
+      Width = 1286
+      Height = 380
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -96,8 +96,8 @@ object frmWeatherWindow: TfrmWeatherWindow
     object Panel1: TPanel
       Left = 1
       Top = 1
-      Width = 1301
-      Height = 148
+      Width = 1286
+      Height = 133
       Margins.Left = 8
       Margins.Top = 8
       Margins.Right = 8
@@ -106,12 +106,12 @@ object frmWeatherWindow: TfrmWeatherWindow
       Caption = 'Panel1'
       TabOrder = 2
       DesignSize = (
-        1301
-        148)
+        1286
+        133)
       object btnLatestForcast: TButton
-        Left = 291
-        Top = 15
-        Width = 623
+        Left = 285
+        Top = 8
+        Width = 622
         Height = 108
         Margins.Left = 8
         Margins.Top = 8

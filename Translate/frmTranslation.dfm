@@ -1,60 +1,85 @@
 object frmMainTranslationWindow: TfrmMainTranslationWindow
   Left = 0
   Top = 0
+  Margins.Left = 8
+  Margins.Top = 8
+  Margins.Right = 8
+  Margins.Bottom = 8
   Caption = 'Translate Language'
-  ClientHeight = 471
-  ClientWidth = 787
+  ClientHeight = 1178
+  ClientWidth = 1968
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
-  Font.Height = -12
+  Font.Height = -30
   Font.Name = 'Segoe UI'
   Font.Style = []
-  Menu = MainMenu1
+  Menu = MainMenu
   OnCreate = FormCreate
   OnDestroy = FormDestroy
-  TextHeight = 15
+  PixelsPerInch = 240
+  TextHeight = 41
   object mmoSourceText: TMemo
-    Left = 24
-    Top = 8
-    Width = 545
-    Height = 177
+    Left = 60
+    Top = 20
+    Width = 1363
+    Height = 443
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Lines.Strings = (
       'mmoSourceText')
     TabOrder = 0
   end
   object mmoTranslatedText: TMemo
-    Left = 24
-    Top = 208
-    Width = 545
-    Height = 177
+    Left = 60
+    Top = 520
+    Width = 1363
+    Height = 443
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Lines.Strings = (
       'Memo1')
     TabOrder = 1
   end
   object btnTranslate: TButton
-    Left = 600
-    Top = 24
-    Width = 75
-    Height = 25
+    Left = 1500
+    Top = 60
+    Width = 188
+    Height = 63
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Translate'
     TabOrder = 2
     OnClick = btnTranslateClick
   end
   object Button1: TButton
-    Left = 600
-    Top = 88
-    Width = 75
-    Height = 25
+    Left = 1500
+    Top = 220
+    Width = 188
+    Height = 63
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Button1'
     TabOrder = 3
     OnClick = Button1Click
   end
   object Button2: TButton
-    Left = 600
-    Top = 144
-    Width = 75
-    Height = 25
+    Left = 1500
+    Top = 360
+    Width = 188
+    Height = 63
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'Button2'
     TabOrder = 4
     OnClick = Button2Click

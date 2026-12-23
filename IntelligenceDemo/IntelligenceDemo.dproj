@@ -48,7 +48,7 @@
         <DCC_F>false</DCC_F>
         <DCC_K>false</DCC_K>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;Winapi;System.Win;Vcl;$(DCC_Namespace)</DCC_Namespace>
-        <DCC_UnitSearchPath>$(DPMSearch);C:\Programming\Components\PasDantic\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>C:\Programming\Components\PasDantic\Source;$(DPMSearch);$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
         <UsingDelphiRTL>true</UsingDelphiRTL>
         <UsingDelphiVCL>true</UsingDelphiVCL>
@@ -124,6 +124,17 @@
         <DCCReference Include="..\Libs\ImageGeneration\uDALLe2.DTO.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.XAI.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Recraft.pas"/>
+        <DCCReference Include="..\Libs\Audio\uAudioPlayer.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.OpenAI.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uElevenLabs.Voices.DTO.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.ElevenLabs.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.Microsoft.Cognitive.Voices.DTO.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.Microsoft.Cognitive.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uSTT.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uSTT.OpenAI.Whisper.Online.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uSTT.Microsoft.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Replicate.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Images.pas"/>
         <BuildConfiguration Include="Base">

@@ -22,6 +22,7 @@ type
     FSelectedDeviceID: UINT;
     FWaveFormat: TWaveFormatEx;
     FHandle: HWAVEIN;
+    FStopping: Boolean; // read by the callback thread
     FBuffer: array[0..1] of TWaveHdr;
     FStream: TMemoryStream;
     FOnAudioData: TAudioDataEvent;
@@ -41,7 +42,7 @@ type
 implementation
 
 
-procedure WaveInCallback(hwi: HWAVEIN; uMsg: UINT; dwInstance, dwParam1, dwParam2: DWORD); stdcall;
+procedure WaveInCallback(hwi: HWAVEIN; uMsg: UINT; dwInstance, dwParam1, dwParam2: DWORD_PTR); stdcall;
 var
   Recorder: TAudioRecorder;
 begin
@@ -51,8 +52,10 @@ begin
     // Here you process the data from the buffer. For example:
     Recorder.ProcessBuffer(TWaveHdr(Pointer(dwParam1)^));
 
-    // Re-add the buffer to continue recording
-    waveInAddBuffer(hwi, PWaveHdr(dwParam1), sizeof(TWaveHdr));
+    // Re-add the buffer to continue recording. While stopping, waveInReset is
+    // handing the buffers back so they can be released.
+    if not Recorder.FStopping then
+      waveInAddBuffer(hwi, PWaveHdr(dwParam1), sizeof(TWaveHdr));
   end;
 end;
 
@@ -60,7 +63,7 @@ procedure TAudioRecorder.ProcessBuffer(const Buffer: TWaveHdr);
 var
   stream : TMemoryStream;
 begin
-  if Assigned(FOnAudioData) then
+  if Assigned(FOnAudioData) and (Buffer.dwBytesRecorded > 0) then
   begin
     stream := TMemoryStream.Create;
     stream.WriteBuffer(Buffer.lpData^, Buffer.dwBytesRecorded);
@@ -73,7 +76,7 @@ end;
 constructor TAudioRecorder.Create;
 begin
   FStream := TMemoryStream.Create;
-  FHandle := INVALID_HANDLE_VALUE;
+  FHandle := 0;
   with FWaveFormat do
   begin
     wFormatTag := WAVE_FORMAT_PCM;
@@ -90,8 +93,6 @@ end;
 destructor TAudioRecorder.Destroy;
 begin
   Stop;
-  FreeBuffer(FBuffer[0]);
-  FreeBuffer(FBuffer[1]);
   FStream.Free;
   inherited;
 end;
@@ -106,6 +107,8 @@ var
 begin
   NumDevices := waveInGetNumDevs;  // Get the number of audio input devices.
   SetLength(Result, NumDevices);
+  if NumDevices = 0 then
+    Exit; // NumDevices is unsigned, so NumDevices - 1 would wrap around
 
   for i := 0 to NumDevices - 1 do
   begin
@@ -131,17 +134,15 @@ begin
 
 end;
 
+// Needs the device to be open still. This is clean-up, so it does not raise: a
+// buffer the driver refuses to release is leaked rather than freed under it.
 procedure TAudioRecorder.FreeBuffer(var Buf: TWaveHdr);
-var
-  mmResult: UINT;
 begin
   if Buf.lpData <> nil then
   begin
-    mmResult := waveInUnprepareHeader(FHandle, @Buf, SizeOf(TWaveHdr));
-    if mmResult <> MMSYSERR_NOERROR then
-      raise Exception.CreateFmt('Error unpreparing buffer header: %d', [mmResult]);
-
-    FreeMem(Buf.lpData);
+    if waveInUnprepareHeader(FHandle, @Buf, SizeOf(TWaveHdr)) = MMSYSERR_NOERROR then
+      FreeMem(Buf.lpData);
+    Buf.lpData := nil;
   end;
 end;
 
@@ -149,9 +150,12 @@ procedure TAudioRecorder.Start;
 var
   mmResult: UINT;
 begin
-  mmResult := waveInOpen(@FHandle, FSelectedDeviceID, @FWaveFormat, DWORD(@WaveInCallback), DWORD(Self), CALLBACK_FUNCTION);
+  Stop; // starting twice would otherwise orphan the open device
+  FStopping := False;
+  mmResult := waveInOpen(@FHandle, FSelectedDeviceID, @FWaveFormat, DWORD_PTR(@WaveInCallback), DWORD_PTR(Self), CALLBACK_FUNCTION);
   if mmResult <> MMSYSERR_NOERROR then
   begin
+    FHandle := 0;
     raise Exception.CreateFmt('Error initializing audio device: %d', [mmResult]);
   end;
   AllocateBuffer(FBuffer[0]);
@@ -161,19 +165,19 @@ begin
   mmResult := waveInAddBuffer(FHandle, @FBuffer[0], sizeof(TWaveHdr));
   if mmResult <> MMSYSERR_NOERROR then
   begin
-    waveInClose(FHandle);
+    Stop;
     raise Exception.CreateFmt('Error adding buffer to device: %d', [mmResult]);
   end;
   mmResult := waveInAddBuffer(FHandle, @FBuffer[1], sizeof(TWaveHdr));
   if mmResult <> MMSYSERR_NOERROR then
   begin
-    waveInClose(FHandle);
+    Stop;
     raise Exception.CreateFmt('Error adding buffer to device: %d', [mmResult]);
   end;
   mmResult := waveInStart(FHandle);
   if mmResult <> MMSYSERR_NOERROR then
   begin
-    waveInClose(FHandle);
+    Stop;
     raise Exception.CreateFmt('Error starting recording: %d', [mmResult]);
   end;
 end;
@@ -183,7 +187,13 @@ procedure TAudioRecorder.Stop;
 begin
   if FHandle <> 0 then
   begin
+    FStopping := True;
     waveInStop(FHandle);
+    // Order matters: reset returns the queued buffers, they can then be
+    // released, and only after that will the device close.
+    waveInReset(FHandle);
+    FreeBuffer(FBuffer[0]);
+    FreeBuffer(FBuffer[1]);
     waveInClose(FHandle);
     FHandle := 0;
   end;

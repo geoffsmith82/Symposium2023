@@ -1,44 +1,61 @@
 object frmNewChatSession: TfrmNewChatSession
   Left = 0
   Top = 0
+  Margins.Left = 8
+  Margins.Top = 8
+  Margins.Right = 8
+  Margins.Bottom = 8
   BorderStyle = bsDialog
   Caption = 'New Chat Session'
-  ClientHeight = 303
-  ClientWidth = 628
+  ClientHeight = 758
+  ClientWidth = 1570
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
-  Font.Height = -12
+  Font.Height = -30
   Font.Name = 'Segoe UI'
   Font.Style = []
   Position = poScreenCenter
   OnCreate = FormCreate
-  TextHeight = 15
+  PixelsPerInch = 240
+  TextHeight = 41
   object btnNewSession: TButton
-    Left = 512
-    Top = 40
-    Width = 89
-    Height = 25
+    Left = 1280
+    Top = 100
+    Width = 223
+    Height = 63
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Caption = 'New Session'
     Default = True
     TabOrder = 0
     OnClick = btnNewSessionClick
   end
   object btnCancel: TButton
-    Left = 512
-    Top = 96
-    Width = 89
-    Height = 25
+    Left = 1280
+    Top = 240
+    Width = 223
+    Height = 63
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Cancel = True
     Caption = 'Cancel'
     TabOrder = 1
     OnClick = btnCancelClick
   end
   object DBLookupListBox1: TDBLookupListBox
-    Left = 64
-    Top = 40
-    Width = 409
-    Height = 109
+    Left = 160
+    Top = 100
+    Width = 1023
+    Height = 273
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     DataField = 'PromptID'
     DataSource = dsSelected
     KeyField = 'PromptID'

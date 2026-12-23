@@ -1,0 +1,526 @@
+unit Test.LocalServer;
+
+// Regression tests that need an HTTP peer but no provider: a server on
+// 127.0.0.1 plays the provider, so nothing leaves this machine, no API key is
+// used and nothing is charged.
+
+interface
+
+uses
+  System.SysUtils,
+  System.Classes,
+  System.SyncObjs,
+  IdContext,
+  IdCustomHTTPServer,
+  IdHTTPServer,
+  DUnitX.TestFramework;
+
+type
+  // Given 'GET /path' and the request body, returns the response body.
+  TLocalResponder = reference to function(const ARequest, ABody: string; var AStatus: Integer): string;
+
+  TLocalServer = class
+  private
+    FServer: TIdHTTPServer;
+    FResponder: TLocalResponder;
+    FRequests: TStringList;
+    FLock: TCriticalSection;
+    procedure HandleCommand(AContext: TIdContext; ARequestInfo: TIdHTTPRequestInfo;
+      AResponseInfo: TIdHTTPResponseInfo);
+    procedure AcceptAnyAuthentication(AContext: TIdContext; const AAuthType, AAuthData: string;
+      var VUsername, VPassword: string; var VHandled: Boolean);
+  public
+    constructor Create(const AResponder: TLocalResponder);
+    destructor Destroy; override;
+    function URL: string;
+    // How many requests so far started with APrefix, e.g. 'GET /v1/models'.
+    function CountOf(const APrefix: string): Integer;
+  end;
+
+  [TestFixture]
+  TImageProviderHttpTests = class
+  public
+    [Test] procedure OpenAI_Base64_Result_Loads_As_Bytes;
+    [Test] procedure Linked_Result_Is_Downloaded;
+    [Test] procedure Failed_Download_Raises;
+    [Test] procedure Empty_Entry_Raises;
+    [Test] procedure Svg_Is_Recognised;
+    [Test] procedure Replicate_Failure_Is_Reported_At_Once;
+    [Test] procedure XAI_Generate_Keeps_Count_Without_Listing_Models;
+  end;
+
+  [TestFixture]
+  TResponsesToolLoopTests = class
+  public
+    [Test] procedure Streaming_Loop_Raises_At_The_Limit;
+    [Test] procedure Reply_After_The_Last_Permitted_Round_Is_Returned;
+  end;
+
+  [TestFixture]
+  TKeyStoreFileTests = class
+  private
+    FFileName: string;
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure Malformed_Store_Is_Never_Overwritten;
+    [Test] procedure Missing_And_Empty_Stores_Accept_A_Setting;
+    [Test] procedure Saving_A_Setting_Keeps_The_Keys;
+  end;
+
+implementation
+
+uses
+  System.JSON,
+  System.IOUtils,
+  System.Diagnostics,
+  System.NetEncoding,
+  System.Generics.Collections,
+  IdGlobal,
+  ApiKeyStore,
+  ApiKeyStore.Windows,
+  uDALLe2.DTO,
+  uImageGeneration,
+  uImageGeneration.OpenAI,
+  uImageGeneration.Replicate,
+  uImageGeneration.XAI,
+  uLLM,
+  uLLM.OpenAI.Responses;
+
+type
+  // Points the real store at a scratch file instead of the user's own.
+  TScratchKeyStore = class(TWindowsApiKeyStore)
+  public
+    FileName: string;
+  protected
+    function StoreFileName: string; override;
+  end;
+
+function TScratchKeyStore.StoreFileName: string;
+begin
+  Result := FileName;
+end;
+
+{ TLocalServer }
+
+constructor TLocalServer.Create(const AResponder: TLocalResponder);
+begin
+  inherited Create;
+  FResponder := AResponder;
+  FRequests := TStringList.Create;
+  FLock := TCriticalSection.Create;
+  FServer := TIdHTTPServer.Create(nil);
+  FServer.OnCommandGet := HandleCommand; // Indy sends POST here too
+  FServer.OnParseAuthentication := AcceptAnyAuthentication;
+  with FServer.Bindings.Add do
+  begin
+    IP := '127.0.0.1';
+    Port := 0; // any free port
+  end;
+  FServer.Active := True;
+end;
+
+destructor TLocalServer.Destroy;
+begin
+  FServer.Active := False;
+  FServer.Free;
+  FRequests.Free;
+  FLock.Free;
+  inherited;
+end;
+
+// Without this Indy answers 401 to every scheme except Basic.
+procedure TLocalServer.AcceptAnyAuthentication(AContext: TIdContext;
+  const AAuthType, AAuthData: string; var VUsername, VPassword: string;
+  var VHandled: Boolean);
+begin
+  VHandled := True;
+end;
+
+function TLocalServer.URL: string;
+begin
+  Result := 'http://127.0.0.1:' + FServer.Bindings[0].Port.ToString;
+end;
+
+function TLocalServer.CountOf(const APrefix: string): Integer;
+var
+  LRequest: string;
+begin
+  Result := 0;
+  FLock.Enter;
+  try
+    for LRequest in FRequests do
+      if LRequest.StartsWith(APrefix) then
+        Inc(Result);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TLocalServer.HandleCommand(AContext: TIdContext;
+  ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+var
+  LRequest, LBody: string;
+  LStatus: Integer;
+begin
+  LRequest := ARequestInfo.Command + ' ' + ARequestInfo.Document;
+  LBody := '';
+  if Assigned(ARequestInfo.PostStream) then
+  begin
+    ARequestInfo.PostStream.Position := 0;
+    LBody := ReadStringFromStream(ARequestInfo.PostStream, -1, IndyTextEncoding_UTF8);
+  end;
+  LStatus := 200;
+  FLock.Enter;
+  try
+    FRequests.Add(LRequest);
+    AResponseInfo.ContentText := FResponder(LRequest, LBody, LStatus);
+  finally
+    FLock.Leave;
+  end;
+  AResponseInfo.ResponseNo := LStatus;
+  if AResponseInfo.ContentText.StartsWith('event:') then
+    AResponseInfo.ContentType := 'text/event-stream'
+  else
+    AResponseInfo.ContentType := 'application/json';
+  AResponseInfo.CharSet := 'utf-8';
+end;
+
+{ TImageProviderHttpTests }
+
+procedure TImageProviderHttpTests.OpenAI_Base64_Result_Loads_As_Bytes;
+var
+  LServer: TLocalServer;
+  LGen: TImageGenerationOpenAI;
+  LImages: TGeneratedImagesClass;
+  LData: TMemoryStream;
+  LBytes: TBytes;
+begin
+  LBytes := TBytes.Create($89, $50, $4E, $47, 1, 2, 3);
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      Result := '{"data":[{"b64_json":"' + TNetEncoding.Base64String.EncodeBytesToString(LBytes) + '"}]}';
+    end);
+  LGen := TImageGenerationOpenAI.Create('dummy-key', LServer.URL);
+  LImages := nil;
+  LData := nil;
+  try
+    LImages := LGen.Generate('a cat', 1, DALLE1024, 'gpt-image-2');
+    Assert.AreEqual(1, Integer(Length(LImages.data)));
+    LData := LoadImageData(LImages.data[0]);
+    Assert.AreEqual(Int64(Length(LBytes)), LData.Size);
+    Assert.AreEqual(Int64(0), LData.Position);
+    Assert.IsTrue(CompareMem(LData.Memory, @LBytes[0], Length(LBytes)), 'bytes differ');
+  finally
+    LData.Free;
+    LImages.Free;
+    LGen.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure TImageProviderHttpTests.Linked_Result_Is_Downloaded;
+var
+  LServer: TLocalServer;
+  LItem: TDataClass;
+  LData: TMemoryStream;
+begin
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      Result := 'image-bytes';
+    end);
+  LItem := TDataClass.Create;
+  LData := nil;
+  try
+    LItem.url := LServer.URL + '/image.png';
+    LData := LoadImageData(LItem);
+    Assert.AreEqual(Int64(11), LData.Size);
+  finally
+    LData.Free;
+    LItem.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure TImageProviderHttpTests.Failed_Download_Raises;
+var
+  LServer: TLocalServer;
+  LItem: TDataClass;
+begin
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      AStatus := 404;
+      Result := 'gone';
+    end);
+  LItem := TDataClass.Create;
+  try
+    LItem.url := LServer.URL + '/image.png';
+    Assert.WillRaise(procedure begin LoadImageData(LItem).Free; end, Exception);
+  finally
+    LItem.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure TImageProviderHttpTests.Empty_Entry_Raises;
+var
+  LItem: TDataClass;
+begin
+  LItem := TDataClass.Create;
+  try
+    Assert.WillRaise(procedure begin LoadImageData(LItem).Free; end, Exception);
+  finally
+    LItem.Free;
+  end;
+end;
+
+procedure TImageProviderHttpTests.Svg_Is_Recognised;
+
+  function Check(const AText: string): Boolean;
+  var
+    LStream: TMemoryStream;
+    LBytes: TBytes;
+  begin
+    LStream := TMemoryStream.Create;
+    try
+      LBytes := TEncoding.UTF8.GetBytes(AText);
+      if Length(LBytes) > 0 then
+        LStream.WriteBuffer(LBytes, Length(LBytes));
+      Result := IsSvgData(LStream);
+    finally
+      LStream.Free;
+    end;
+  end;
+
+begin
+  Assert.IsTrue(Check('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>'));
+  Assert.IsFalse(Check('PNG data'));
+  Assert.IsFalse(Check(''));
+end;
+
+procedure TImageProviderHttpTests.Replicate_Failure_Is_Reported_At_Once;
+const
+  PREDICTION = '{"id":"p1","version":"v1","input":{"prompt":"x"},"logs":"",' +
+    '"status":"%s","error":%s,"created_at":"2026-01-01T00:00:00Z",' +
+    '"urls":{"cancel":"c","get":"g"}}';
+var
+  LServer: TLocalServer;
+  LGen: TImageGenerationReplicate;
+  LWatch: TStopwatch;
+  LMessage: string;
+begin
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      if ARequest.StartsWith('POST') then
+      begin
+        AStatus := 201;
+        Result := Format(PREDICTION, ['starting', 'null']);
+      end
+      else if ARequest.Contains('/v1/predictions/') then
+        Result := Format(PREDICTION, ['failed', '"NSFW content detected"'])
+      else
+        Result := '{"models":[{"name":"m","latest_version":{"id":"v1"}}]}';
+    end);
+  LGen := TImageGenerationReplicate.Create('dummy-key', LServer.URL);
+  try
+    LGen.PollTimeoutMs := 5000;
+    LMessage := '';
+    LWatch := TStopwatch.StartNew;
+    try
+      LGen.Generate('x', 1, DALLE1024, 'm').Free;
+    except
+      on E: Exception do
+        LMessage := E.Message;
+    end;
+    Assert.Contains(LMessage, 'NSFW content detected');
+    Assert.IsTrue(LWatch.ElapsedMilliseconds < 4000, 'kept polling a failed prediction');
+  finally
+    LGen.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure TImageProviderHttpTests.XAI_Generate_Keeps_Count_Without_Listing_Models;
+var
+  LServer: TLocalServer;
+  LGen: TImageGenerationXAI;
+  LSentBody: string;
+begin
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      if ARequest.StartsWith('POST') then
+        LSentBody := ABody;
+      Result := '{"data":[{"url":"http://example.com/1.jpg"}]}';
+    end);
+  LGen := TImageGenerationXAI.Create('dummy-key', LServer.URL);
+  try
+    LGen.Generate('x', 4, DALLE1024, 'an-alias-not-in-the-list').Free;
+    Assert.Contains(LSentBody, '"n":4');
+    Assert.AreEqual(0, LServer.CountOf('GET'), 'generating must not list the models');
+    LGen.Generate('x', 99, DALLE1024, 'an-alias-not-in-the-list').Free;
+    Assert.Contains(LSentBody, '"n":10');
+  finally
+    LGen.Free;
+    LServer.Free;
+  end;
+end;
+
+{ TResponsesToolLoopTests }
+
+const
+  TOOL_CALL_TURN =
+    'event: response.output_item.added'#10 +
+    'data: {"type":"response.output_item.added","item":{"type":"function_call","name":"ping","call_id":"c1"}}'#10#10 +
+    'event: response.function_call_arguments.delta'#10 +
+    'data: {"type":"response.function_call_arguments.delta","delta":"{}"}'#10#10 +
+    'event: response.function_call_arguments.done'#10 +
+    'data: {"type":"response.function_call_arguments.done","arguments":"{}"}'#10#10 +
+    'event: response.completed'#10 +
+    'data: {"type":"response.completed","response":{"id":"r1","object":"response","status":"completed","model":"m","output":[]}}'#10#10;
+  TEXT_TURN =
+    'event: response.output_text.delta'#10 +
+    'data: {"type":"response.output_text.delta","delta":"finished"}'#10#10 +
+    'event: response.completed'#10 +
+    'data: {"type":"response.completed","response":{"id":"r2","object":"response","status":"completed","model":"m","output":[]}}'#10#10;
+
+// Runs a chat against a server that asks for the tool AToolTurns times.
+function RunToolLoop(AToolTurns, AMaxDepth: Integer; out ACalls: Integer): string;
+var
+  LServer: TLocalServer;
+  LLLM: TOpenAIResponses;
+  LMessages: TObjectList<TChatMessage>;
+  LMessage: TChatMessage;
+  LSettings: TChatSettings;
+  LTurn, LCalls: Integer;
+begin
+  LTurn := 0;
+  LCalls := 0;
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      Inc(LTurn);
+      if LTurn <= AToolTurns then
+        Result := TOOL_CALL_TURN
+      else
+        Result := TEXT_TURN;
+    end);
+  LLLM := TOpenAIResponses.Create('dummy-key');
+  LMessages := TObjectList<TChatMessage>.Create;
+  try
+    LLLM.BaseURL := LServer.URL;
+    LLLM.MaxToolCallDepth := AMaxDepth;
+    LLLM.Functions.RegisterFunction('ping', 'Answers pong',
+      TJSONObject.ParseJSONValue('{"type":"object","properties":{}}') as TJSONObject,
+      function(const AArgs: TJSONObject): string
+      begin
+        Inc(LCalls);
+        Result := 'pong';
+      end);
+    LMessage := TChatMessage.Create;
+    LMessage.Role := 'user';
+    LMessage.Content := 'go';
+    LMessages.Add(LMessage);
+    LSettings.model := 'm';
+    try
+      Result := LLLM.ChatCompletionStream(LSettings, LMessages, nil).Content;
+    finally
+      ACalls := LCalls;
+    end;
+  finally
+    LMessages.Free;
+    LLLM.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure TResponsesToolLoopTests.Streaming_Loop_Raises_At_The_Limit;
+var
+  LCalls: Integer;
+begin
+  // A model that never stops asking used to end in an empty reply.
+  Assert.WillRaise(procedure begin RunToolLoop(1000, 3, LCalls); end, EOpenAIResponsesError);
+  Assert.AreEqual(3, LCalls, 'every permitted round should have run');
+end;
+
+procedure TResponsesToolLoopTests.Reply_After_The_Last_Permitted_Round_Is_Returned;
+var
+  LCalls: Integer;
+begin
+  Assert.AreEqual('finished', RunToolLoop(3, 3, LCalls));
+  Assert.AreEqual(3, LCalls);
+end;
+
+{ TKeyStoreFileTests }
+
+procedure TKeyStoreFileTests.Setup;
+begin
+  FFileName := TPath.Combine(TPath.GetTempPath, 'keystore_' + TPath.GetGUIDFileName + '.json');
+end;
+
+procedure TKeyStoreFileTests.TearDown;
+begin
+  if TFile.Exists(FFileName) then
+    TFile.Delete(FFileName);
+end;
+
+procedure TKeyStoreFileTests.Malformed_Store_Is_Never_Overwritten;
+const
+  DAMAGED = '{"chatgpt_apikey":"abc", "X_AI":"de';
+var
+  LStore: TScratchKeyStore;
+begin
+  TFile.WriteAllText(FFileName, DAMAGED);
+  LStore := TScratchKeyStore.Create;
+  try
+    LStore.FileName := FFileName;
+    Assert.WillRaise(procedure begin LStore.SaveSetting('s', 'v'); end, Exception);
+    Assert.WillRaise(procedure begin LStore.SaveApiKey('k', 'v'); end, Exception);
+    Assert.AreEqual(DAMAGED, TFile.ReadAllText(FFileName), 'the damaged file must be left alone');
+  finally
+    LStore.Free;
+  end;
+end;
+
+procedure TKeyStoreFileTests.Missing_And_Empty_Stores_Accept_A_Setting;
+var
+  LStore: TScratchKeyStore;
+begin
+  LStore := TScratchKeyStore.Create;
+  try
+    LStore.FileName := FFileName;
+    LStore.SaveSetting('s', 'first');
+    Assert.AreEqual('first', LStore.LoadSetting('s'));
+    TFile.WriteAllText(FFileName, '');
+    LStore.SaveSetting('s', 'second');
+    Assert.AreEqual('second', LStore.LoadSetting('s'));
+  finally
+    LStore.Free;
+  end;
+end;
+
+procedure TKeyStoreFileTests.Saving_A_Setting_Keeps_The_Keys;
+var
+  LStore: TScratchKeyStore;
+begin
+  LStore := TScratchKeyStore.Create;
+  try
+    LStore.FileName := FFileName;
+    LStore.SaveApiKey('k', 'secret');
+    LStore.SaveSetting('s', 'v');
+    Assert.AreEqual('secret', LStore.LoadApiKey('k'));
+  finally
+    LStore.Free;
+  end;
+end;
+
+initialization
+  TDUnitX.RegisterTestFixture(TImageProviderHttpTests);
+  TDUnitX.RegisterTestFixture(TResponsesToolLoopTests);
+  TDUnitX.RegisterTestFixture(TKeyStoreFileTests);
+
+end.

@@ -3,13 +3,10 @@
         <ProjectGuid>{8ABFE449-6D39-4505-BC7D-19E2F5CD0404}</ProjectGuid>
     </PropertyGroup>
     <ItemGroup>
-        <Projects Include="Translate\TranslateLang.dproj">
+        <Projects Include="Translate\translatelang.dproj">
             <Dependencies/>
         </Projects>
         <Projects Include="DelphiChatGPT\DelphiChatGPT.dproj">
-            <Dependencies/>
-        </Projects>
-        <Projects Include="FaceDetection\FaceDetection.dproj">
             <Dependencies/>
         </Projects>
         <Projects Include="Weather\Weather.dproj">
@@ -18,7 +15,7 @@
         <Projects Include="ImageGeneration\ImageGeneration.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="..\..\DelphiConversionTool\Libs\GitForDelphi\Demo\gitdemo.dproj">
+        <Projects Include="ImageGenerationFMX\ImageGenerationFMX.dproj">
             <Dependencies/>
         </Projects>
         <Projects Include="TranscribeAudio\TranscribeAudio.dproj">
@@ -30,6 +27,45 @@
         <Projects Include="Embeddings\EmbeddingsDemo.dproj">
             <Dependencies/>
         </Projects>
+        <Projects Include="TestAPIs\TestAPIs.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="..\..\DelphiIntuitAccess\intuitaccess.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="..\..\DelphiCMSEngine\DelphiCMSEngine.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="ChatGPTAction\action.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="ProcessInvoice\ProcessInvoice.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="FaceDetection\FaceDetectionCloud.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="Talk\Talk.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="ModelLister\Project1.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="..\..\FCL\ImageAIApi\ImageServer.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="LLMLister\LLMLister.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="MCP\WeatherMCPService.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="APIKeyStore\KeyStoreTester.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="FaceDetection\FaceDetectionCloudFMX.dproj">
+            <Dependencies/>
+        </Projects>
     </ItemGroup>
     <ProjectExtensions>
         <Borland.Personality>Default.Personality.12</Borland.Personality>
@@ -38,14 +74,14 @@
             <Default.Personality/>
         </BorlandProject>
     </ProjectExtensions>
-    <Target Name="TranslateLang">
-        <MSBuild Projects="Translate\TranslateLang.dproj"/>
+    <Target Name="translatelang">
+        <MSBuild Projects="Translate\translatelang.dproj"/>
     </Target>
-    <Target Name="TranslateLang:Clean">
-        <MSBuild Projects="Translate\TranslateLang.dproj" Targets="Clean"/>
+    <Target Name="translatelang:Clean">
+        <MSBuild Projects="Translate\translatelang.dproj" Targets="Clean"/>
     </Target>
-    <Target Name="TranslateLang:Make">
-        <MSBuild Projects="Translate\TranslateLang.dproj" Targets="Make"/>
+    <Target Name="translatelang:Make">
+        <MSBuild Projects="Translate\translatelang.dproj" Targets="Make"/>
     </Target>
     <Target Name="DelphiChatGPT">
         <MSBuild Projects="DelphiChatGPT\DelphiChatGPT.dproj"/>
@@ -55,15 +91,6 @@
     </Target>
     <Target Name="DelphiChatGPT:Make">
         <MSBuild Projects="DelphiChatGPT\DelphiChatGPT.dproj" Targets="Make"/>
-    </Target>
-    <Target Name="FaceDetection">
-        <MSBuild Projects="FaceDetection\FaceDetection.dproj"/>
-    </Target>
-    <Target Name="FaceDetection:Clean">
-        <MSBuild Projects="FaceDetection\FaceDetection.dproj" Targets="Clean"/>
-    </Target>
-    <Target Name="FaceDetection:Make">
-        <MSBuild Projects="FaceDetection\FaceDetection.dproj" Targets="Make"/>
     </Target>
     <Target Name="Weather">
         <MSBuild Projects="Weather\Weather.dproj"/>
@@ -83,14 +110,14 @@
     <Target Name="ImageGeneration:Make">
         <MSBuild Projects="ImageGeneration\ImageGeneration.dproj" Targets="Make"/>
     </Target>
-    <Target Name="gitdemo">
-        <MSBuild Projects="..\..\DelphiConversionTool\Libs\GitForDelphi\Demo\gitdemo.dproj"/>
+    <Target Name="ImageGenerationFMX">
+        <MSBuild Projects="ImageGenerationFMX\ImageGenerationFMX.dproj"/>
     </Target>
-    <Target Name="gitdemo:Clean">
-        <MSBuild Projects="..\..\DelphiConversionTool\Libs\GitForDelphi\Demo\gitdemo.dproj" Targets="Clean"/>
+    <Target Name="ImageGenerationFMX:Clean">
+        <MSBuild Projects="ImageGenerationFMX\ImageGenerationFMX.dproj" Targets="Clean"/>
     </Target>
-    <Target Name="gitdemo:Make">
-        <MSBuild Projects="..\..\DelphiConversionTool\Libs\GitForDelphi\Demo\gitdemo.dproj" Targets="Make"/>
+    <Target Name="ImageGenerationFMX:Make">
+        <MSBuild Projects="ImageGenerationFMX\ImageGenerationFMX.dproj" Targets="Make"/>
     </Target>
     <Target Name="TranscribeAudio">
         <MSBuild Projects="TranscribeAudio\TranscribeAudio.dproj"/>
@@ -119,14 +146,131 @@
     <Target Name="EmbeddingsDemo:Make">
         <MSBuild Projects="Embeddings\EmbeddingsDemo.dproj" Targets="Make"/>
     </Target>
+    <Target Name="TestAPIs">
+        <MSBuild Projects="TestAPIs\TestAPIs.dproj"/>
+    </Target>
+    <Target Name="TestAPIs:Clean">
+        <MSBuild Projects="TestAPIs\TestAPIs.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="TestAPIs:Make">
+        <MSBuild Projects="TestAPIs\TestAPIs.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="intuitaccess">
+        <MSBuild Projects="..\..\DelphiIntuitAccess\intuitaccess.dproj"/>
+    </Target>
+    <Target Name="intuitaccess:Clean">
+        <MSBuild Projects="..\..\DelphiIntuitAccess\intuitaccess.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="intuitaccess:Make">
+        <MSBuild Projects="..\..\DelphiIntuitAccess\intuitaccess.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="DelphiCMSEngine">
+        <MSBuild Projects="..\..\DelphiCMSEngine\DelphiCMSEngine.dproj"/>
+    </Target>
+    <Target Name="DelphiCMSEngine:Clean">
+        <MSBuild Projects="..\..\DelphiCMSEngine\DelphiCMSEngine.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="DelphiCMSEngine:Make">
+        <MSBuild Projects="..\..\DelphiCMSEngine\DelphiCMSEngine.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="action">
+        <MSBuild Projects="ChatGPTAction\action.dproj"/>
+    </Target>
+    <Target Name="action:Clean">
+        <MSBuild Projects="ChatGPTAction\action.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="action:Make">
+        <MSBuild Projects="ChatGPTAction\action.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="ProcessInvoice">
+        <MSBuild Projects="ProcessInvoice\ProcessInvoice.dproj"/>
+    </Target>
+    <Target Name="ProcessInvoice:Clean">
+        <MSBuild Projects="ProcessInvoice\ProcessInvoice.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="ProcessInvoice:Make">
+        <MSBuild Projects="ProcessInvoice\ProcessInvoice.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="FaceDetectionCloud">
+        <MSBuild Projects="FaceDetection\FaceDetectionCloud.dproj"/>
+    </Target>
+    <Target Name="FaceDetectionCloud:Clean">
+        <MSBuild Projects="FaceDetection\FaceDetectionCloud.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="FaceDetectionCloud:Make">
+        <MSBuild Projects="FaceDetection\FaceDetectionCloud.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="Talk">
+        <MSBuild Projects="Talk\Talk.dproj"/>
+    </Target>
+    <Target Name="Talk:Clean">
+        <MSBuild Projects="Talk\Talk.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="Talk:Make">
+        <MSBuild Projects="Talk\Talk.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="Project1">
+        <MSBuild Projects="ModelLister\Project1.dproj"/>
+    </Target>
+    <Target Name="Project1:Clean">
+        <MSBuild Projects="ModelLister\Project1.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="Project1:Make">
+        <MSBuild Projects="ModelLister\Project1.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="ImageServer">
+        <MSBuild Projects="..\..\FCL\ImageAIApi\ImageServer.dproj"/>
+    </Target>
+    <Target Name="ImageServer:Clean">
+        <MSBuild Projects="..\..\FCL\ImageAIApi\ImageServer.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="ImageServer:Make">
+        <MSBuild Projects="..\..\FCL\ImageAIApi\ImageServer.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="LLMLister">
+        <MSBuild Projects="LLMLister\LLMLister.dproj"/>
+    </Target>
+    <Target Name="LLMLister:Clean">
+        <MSBuild Projects="LLMLister\LLMLister.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="LLMLister:Make">
+        <MSBuild Projects="LLMLister\LLMLister.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="WeatherMCPService">
+        <MSBuild Projects="MCP\WeatherMCPService.dproj"/>
+    </Target>
+    <Target Name="WeatherMCPService:Clean">
+        <MSBuild Projects="MCP\WeatherMCPService.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="WeatherMCPService:Make">
+        <MSBuild Projects="MCP\WeatherMCPService.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="KeyStoreTester">
+        <MSBuild Projects="APIKeyStore\KeyStoreTester.dproj"/>
+    </Target>
+    <Target Name="KeyStoreTester:Clean">
+        <MSBuild Projects="APIKeyStore\KeyStoreTester.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="KeyStoreTester:Make">
+        <MSBuild Projects="APIKeyStore\KeyStoreTester.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="FaceDetectionCloudFMX">
+        <MSBuild Projects="FaceDetection\FaceDetectionCloudFMX.dproj"/>
+    </Target>
+    <Target Name="FaceDetectionCloudFMX:Clean">
+        <MSBuild Projects="FaceDetection\FaceDetectionCloudFMX.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="FaceDetectionCloudFMX:Make">
+        <MSBuild Projects="FaceDetection\FaceDetectionCloudFMX.dproj" Targets="Make"/>
+    </Target>
     <Target Name="Build">
-        <CallTarget Targets="TranslateLang;DelphiChatGPT;FaceDetection;Weather;ImageGeneration;gitdemo;TranscribeAudio;VoiceRecognition;EmbeddingsDemo"/>
+        <CallTarget Targets="translatelang;DelphiChatGPT;Weather;ImageGeneration;ImageGenerationFMX;TranscribeAudio;VoiceRecognition;EmbeddingsDemo;TestAPIs;intuitaccess;DelphiCMSEngine;action;ProcessInvoice;FaceDetectionCloud;Talk;Project1;ImageServer;LLMLister;WeatherMCPService;KeyStoreTester;FaceDetectionCloudFMX"/>
     </Target>
     <Target Name="Clean">
-        <CallTarget Targets="TranslateLang:Clean;DelphiChatGPT:Clean;FaceDetection:Clean;Weather:Clean;ImageGeneration:Clean;gitdemo:Clean;TranscribeAudio:Clean;VoiceRecognition:Clean;EmbeddingsDemo:Clean"/>
+        <CallTarget Targets="translatelang:Clean;DelphiChatGPT:Clean;Weather:Clean;ImageGeneration:Clean;ImageGenerationFMX:Clean;TranscribeAudio:Clean;VoiceRecognition:Clean;EmbeddingsDemo:Clean;TestAPIs:Clean;intuitaccess:Clean;DelphiCMSEngine:Clean;action:Clean;ProcessInvoice:Clean;FaceDetectionCloud:Clean;Talk:Clean;Project1:Clean;ImageServer:Clean;LLMLister:Clean;WeatherMCPService:Clean;KeyStoreTester:Clean;FaceDetectionCloudFMX:Clean"/>
     </Target>
     <Target Name="Make">
-        <CallTarget Targets="TranslateLang:Make;DelphiChatGPT:Make;FaceDetection:Make;Weather:Make;ImageGeneration:Make;gitdemo:Make;TranscribeAudio:Make;VoiceRecognition:Make;EmbeddingsDemo:Make"/>
+        <CallTarget Targets="translatelang:Make;DelphiChatGPT:Make;Weather:Make;ImageGeneration:Make;ImageGenerationFMX:Make;TranscribeAudio:Make;VoiceRecognition:Make;EmbeddingsDemo:Make;TestAPIs:Make;intuitaccess:Make;DelphiCMSEngine:Make;action:Make;ProcessInvoice:Make;FaceDetectionCloud:Make;Talk:Make;Project1:Make;ImageServer:Make;LLMLister:Make;WeatherMCPService:Make;KeyStoreTester:Make;FaceDetectionCloudFMX:Make"/>
     </Target>
     <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
 </Project>

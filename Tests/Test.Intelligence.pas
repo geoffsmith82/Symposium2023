@@ -451,7 +451,7 @@ var
 begin
   LAnswer := FChat.Ask('hello there');
   Assert.AreEqual('ECHO:hello there', LAnswer);
-  Assert.AreEqual(2, FChat.History.Count, 'History should hold user + assistant');
+  Assert.AreEqual(2, Integer(FChat.History.Count), 'History should hold user + assistant');
   Assert.AreEqual('user', FChat.History[0].Role);
   Assert.AreEqual('assistant', FChat.History[1].Role);
   Assert.AreEqual('ECHO:hello there', FChat.History[1].Content);
@@ -522,11 +522,11 @@ begin
   (FConnection.LLM as TMockLLM).FailWith := 'boom';
   FChat.Send('x');
   Pump;
-  Assert.AreEqual(1, Length(FErrors));
+  Assert.AreEqual(1, Integer(Length(FErrors)));
   Assert.AreEqual('boom', FErrors[0]);
   Assert.IsFalse(FChat.Busy);
   Assert.AreEqual(0, FResponses, 'No OnResponse after an error');
-  Assert.AreEqual(1, FChat.History.Count, 'No assistant message appended on error');
+  Assert.AreEqual(1, Integer(FChat.History.Count), 'No assistant message appended on error');
 end;
 
 procedure TIntelligenceChatTests.Function_Registrations_Replay_Across_Providers;
@@ -565,7 +565,7 @@ begin
   FConnection.Open;
   (FConnection.LLM as TMockLLM).CannedContent := 'this is not json';
   FChat.SendStructured('x', TRecipe);
-  Assert.AreEqual(1, Length(FErrors), 'Unparseable structured response should surface via OnError');
+  Assert.AreEqual(1, Integer(Length(FErrors)), 'Unparseable structured response should surface via OnError');
   Assert.AreEqual('', FStructuredClass, 'OnStructuredResponse must not fire');
 end;
 
@@ -574,7 +574,7 @@ begin
   FChat.KeepHistory := False;
   FChat.Ask('one');
   FChat.Ask('two');
-  Assert.AreEqual(1, Length(LastMockLLM.LastRoles), 'Only the current user turn is sent');
+  Assert.AreEqual(1, Integer(Length(LastMockLLM.LastRoles)), 'Only the current user turn is sent');
   Assert.AreEqual('two', LastMockLLM.LastContents[0]);
 end;
 
@@ -582,8 +582,8 @@ procedure TIntelligenceChatTests.Multi_Turn_History_Grows;
 begin
   FChat.Ask('one');
   FChat.Ask('two');
-  Assert.AreEqual(4, FChat.History.Count, 'user+assistant per turn');
-  Assert.AreEqual(3, Length(LastMockLLM.LastRoles), 'Second call carried the prior turn');
+  Assert.AreEqual(4, Integer(FChat.History.Count), 'user+assistant per turn');
+  Assert.AreEqual(3, Integer(Length(LastMockLLM.LastRoles)), 'Second call carried the prior turn');
 end;
 
 procedure TIntelligenceChatTests.Busy_Send_Raises;
@@ -641,7 +641,7 @@ begin
   FChat.Send('hello', 'step-one');
   Pump;
   Assert.AreEqual(1, FResponses);
-  Assert.AreEqual(1, Length(FPairs));
+  Assert.AreEqual(1, Integer(Length(FPairs)));
   Assert.AreEqual('step-one=ECHO:hello', FPairs[0]);
 end;
 
@@ -691,7 +691,7 @@ begin
 
   // First turn: no handle yet - full (well, whole so far) history + store
   FChat.Ask('one');
-  Assert.AreEqual(1, Length(LMock.LastContents));
+  Assert.AreEqual(1, Integer(Length(LMock.LastContents)));
   Assert.AreEqual('one', LMock.LastContents[0]);
   Assert.AreEqual('', LMock.LastSettings.PreviousResponseID);
   Assert.IsTrue(LMock.LastSettings.store, 'first turn asks the server to store');
@@ -700,8 +700,8 @@ begin
   // Second turn: the server holds the earlier turns - only the newest user
   // message goes over the wire, chained by previous response id
   FChat.Ask('two');
-  Assert.AreEqual(4, FChat.History.Count, 'local history keeps every turn');
-  Assert.AreEqual(1, Length(LMock.LastContents), 'only the new turn was sent');
+  Assert.AreEqual(4, Integer(FChat.History.Count), 'local history keeps every turn');
+  Assert.AreEqual(1, Integer(Length(LMock.LastContents)), 'only the new turn was sent');
   Assert.AreEqual('two', LMock.LastContents[0]);
   Assert.AreEqual('mock-resp-1', LMock.LastSettings.PreviousResponseID);
   Assert.AreEqual('mock-resp-2', FChat.ConversationHandle, 'handle advanced');
@@ -709,7 +709,7 @@ begin
   // Switching the mode off again resends the full conversation
   FChat.ServerSideHistory := False;
   FChat.Ask('three');
-  Assert.AreEqual(5, Length(LMock.LastContents), 'full history transmitted again');
+  Assert.AreEqual(5, Integer(Length(LMock.LastContents)), 'full history transmitted again');
   Assert.AreEqual('', LMock.LastSettings.PreviousResponseID);
 end;
 
@@ -746,7 +746,7 @@ begin
     LFork.ConversationHandle := LSeedHandle;
 
     LFork.Ask('branch question');
-    Assert.AreEqual(1, Length(LMock.LastContents), 'fork sent only its new turn');
+    Assert.AreEqual(1, Integer(Length(LMock.LastContents)), 'fork sent only its new turn');
     Assert.AreEqual('branch question', LMock.LastContents[0]);
     Assert.AreEqual(LSeedHandle, LMock.LastSettings.PreviousResponseID,
       'fork chained off the seed handle');
@@ -800,7 +800,7 @@ var
   LResult: TEmbeddings;
 begin
   LResult := FEmbeddings.EmbedSync(['alpha', 'beta']);
-  Assert.AreEqual(2, Length(LResult));
+  Assert.AreEqual(2, Integer(Length(LResult)));
   Assert.AreEqual(1.0, LResult[0][0], 0.0001);
   Assert.AreEqual(2.0, LResult[1][0], 0.0001);
 end;
@@ -816,9 +816,9 @@ begin
     CheckSynchronize(10);
   CheckSynchronize;
   Assert.AreEqual(1, FEventCount);
-  Assert.AreEqual(1, Length(FReceivedTexts));
+  Assert.AreEqual(1, Integer(Length(FReceivedTexts)));
   Assert.AreEqual('gamma', FReceivedTexts[0]);
-  Assert.AreEqual(1, Length(FReceived));
+  Assert.AreEqual(1, Integer(Length(FReceived)));
 end;
 
 procedure TIntelligenceEmbeddingsTests.Model_Property_Reaches_Service;
@@ -982,7 +982,7 @@ begin
   while FTTS.Busy and (Now < LDeadline) do
     CheckSynchronize(10);
   CheckSynchronize;
-  Assert.AreEqual(0, Length(FErrors), 'no errors');
+  Assert.AreEqual(0, Integer(Length(FErrors)), 'no errors');
   Assert.AreEqual(1, FSpeechEvents);
   Assert.AreEqual('async words', MockTTSLastText);
 end;
@@ -1030,8 +1030,8 @@ begin
     while FSTT.Busy and (Now < LDeadline) do
       CheckSynchronize(10);
     CheckSynchronize;
-    Assert.AreEqual(0, Length(FErrors), 'no errors');
-    Assert.AreEqual(1, Length(FTranscripts));
+    Assert.AreEqual(0, Integer(Length(FErrors)), 'no errors');
+    Assert.AreEqual(1, Integer(Length(FTranscripts)));
     Assert.AreEqual('TRANSCRIPT:intelligence_test_audio.wav', FTranscripts[0]);
   finally
     TFile.Delete(LFile);
@@ -1119,7 +1119,7 @@ begin
     CheckSynchronize(10);
   CheckSynchronize;
 
-  Assert.AreEqual(0, Length(FErrors), 'no errors in the chain');
+  Assert.AreEqual(0, Integer(Length(FErrors)), 'no errors in the chain');
   Assert.AreEqual('make-image', FImageStage, 'image step saw its own context');
   Assert.AreEqual('ECHO:describe a picture', FImagePrompt,
     'the chat reply became the image prompt');
@@ -1174,7 +1174,7 @@ begin
   FImageGen.N := 2;
   LImages := FImageGen.GenerateSync('a delphi mascot');
   try
-    Assert.AreEqual(2, Length(LImages.data));
+    Assert.AreEqual(2, Integer(Length(LImages.data)));
     Assert.AreEqual('mock://image/1', LImages.data[0].url);
     Assert.AreEqual('mock://image/2', LImages.data[1].url);
     Assert.AreEqual('a delphi mascot', MockImageLastPrompt);
@@ -1219,7 +1219,7 @@ begin
   CheckSynchronize;
   Assert.AreEqual(1, FEventCount);
   Assert.AreEqual('sunset over water', FReceivedPrompt);
-  Assert.AreEqual(2, Length(FReceivedUrls));
+  Assert.AreEqual(2, Integer(Length(FReceivedUrls)));
   Assert.AreEqual('mock://image/1', FReceivedUrls[0]);
 end;
 

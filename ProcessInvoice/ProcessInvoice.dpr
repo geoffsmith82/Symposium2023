@@ -7,6 +7,7 @@ uses
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',
   uLLM.OpenAI.Responses.Types in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas',
   uLLM.OpenAI.Responses in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas',
+  uLLM.OpenAI.Responses.Streaming in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas',
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',

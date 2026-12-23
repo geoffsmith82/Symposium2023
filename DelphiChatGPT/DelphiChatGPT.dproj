@@ -12,7 +12,7 @@
         <TargetedPlatforms>3</TargetedPlatforms>
     </PropertyGroup>
     <PropertyGroup>
-        <DPMCompiler>13.0</DPMCompiler>
+        <DPMCompiler>12.0</DPMCompiler>
         <DPMCache Condition="'$(DPMCache)' == ''">$(APPDATA)\.dpm\packages</DPMCache>
         <DPM>$(DPMCache)\$(DPMCompiler)\$(Platform)</DPM>
         <DPMSearch Condition="'$(Platform)'=='Win64'">$(DPM)\geoffsmith82.PasDantic\1.0.3\.;</DPMSearch>
@@ -136,6 +136,7 @@
         </DCCReference>
         <DCCReference Include="..\Libs\TextToSpeech\SpeechLib_TLB.pas"/>
         <DCCReference Include="..\Libs\TextToSpeech\uTTS.Amazon.Polly.pas"/>
+        <DCCReference Include="..\Libs\Audio\uAudioPlayer.pas"/>
         <DCCReference Include="..\Libs\TextToSpeech\uTTS.pas"/>
         <DCCReference Include="..\Libs\TextToSpeech\uTTS.ElevenLabs.pas"/>
         <DCCReference Include="..\Libs\TextToSpeech\uElevenLabs.Voices.DTO.pas"/>

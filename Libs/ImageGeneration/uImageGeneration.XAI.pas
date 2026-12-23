@@ -63,7 +63,12 @@ type
 implementation
 
 uses
+  System.Math,
   System.DateUtils;
+
+const
+  // Documented xAI limit; the models endpoint does not report one.
+  MAX_IMAGES_PER_REQUEST = 10;
 
 { TXAIModel }
 
@@ -96,7 +101,12 @@ begin
       for I := 0 to LJsonArray.Count - 1 do
       begin
         data[I] := TDataClass.Create;
-        data[I].url := LJsonArray.Items[I].GetValue<string>('url');
+        // Defaults matter here: xAI answers with url or b64_json depending on
+        // response_format, and reading an absent url used to raise.
+        data[I].url := LJsonArray.Items[I].GetValue<string>('url', '');
+        data[I].b64 := LJsonArray.Items[I].GetValue<string>('b64_json', '');
+        if data[I].b64 <> '' then
+          data[I].mimeType := 'image/jpeg';
       end;
     end;
   finally
@@ -211,15 +221,13 @@ var
   LRestResponse: TRESTResponse;
   LJSONBody: TJSONObject;
   LXAIResponse: TXAIResponse;
-  LSizeStr: string;
+  LAspect: string;
 begin
-  case size of
-    DALLE256: LSizeStr := '256x256';
-    DALLE512: LSizeStr := '512x512';
-    DALLE1024: LSizeStr := '1024x1024';
-  else
-    LSizeStr := '1024x1024'; // Default size
-  end;
+  // The legacy size enum used to be turned into a size string here that was
+  // then never sent. xAI takes an aspect ratio, not pixels, so the neutral
+  // Aspect property is what goes on the wire; an unset Aspect sends nothing and
+  // lets the model choose.
+  LAspect := AspectRatioText(FAspect);
 
   LRestClient := TRESTClient.Create(FEndpoint);
   try
@@ -239,8 +247,11 @@ begin
       try
         LJSONBody.AddPair('model', modelVersion);
         LJSONBody.AddPair('prompt', prompt);
-        LJSONBody.AddPair('n', TJSONNumber.Create(n));
-//        LJSONBody.AddPair('size', LSizeStr);
+        // Not ClampCount: that looks the model up, which costs an extra HTTP
+        // request here and limits any alias missing from the list to 1 image.
+        LJSONBody.AddPair('n', TJSONNumber.Create(EnsureRange(n, 1, MAX_IMAGES_PER_REQUEST)));
+        if LAspect <> '' then
+          LJSONBody.AddPair('aspect_ratio', LAspect);
         LRestRequest.AddBody(LJSONBody.ToString, ctAPPLICATION_JSON);
       finally
         LJSONBody.Free;
@@ -287,9 +298,11 @@ begin
     for I := 0 to LModels.Count - 1 do
     begin
       LModel := LModels[I];
-      LModelInfo := TImageModelInfo.Create;
-      LModelInfo.modelName := LModel.Id;
-      LModelInfo.version := LModel.Version;
+      // The endpoint lists ids but not per-model limits, so these are the
+      // documented xAI values: up to 10 images, aspect ratio selectable, no
+      // style, seed or negative prompt.
+      LModelInfo := TImageModelInfo.Create(LModel.Id, LModel.Version,
+        [icMultiple, icAspect], MAX_IMAGES_PER_REQUEST);
       FModelInfo.Add(LModelInfo);
     end;
   finally

@@ -6,6 +6,7 @@ uses
   System.SysUtils,
   System.Classes,
   Vcl.Forms,
+  windows,
   DosCommand
   ;
 
@@ -43,7 +44,10 @@ procedure TdmFixInsight.DosCommandNewLine(ASender: TObject; const ANewLine:
     string; AOutputType: TOutputType);
 begin
   if AOutputType = otEntireLine then
+  begin
+    OutputDebugString(PChar(ANewLine));
     OutputLines.Add(ANewLine);
+  end;
 end;
 
 procedure TdmFixInsight.RunFixInsight(projectDir, projectFile: string);
@@ -53,9 +57,11 @@ begin
   DosCommand.Execute;
   Sleep(200);
   repeat
-    Application.ProcessMessages;
+    CheckSynchronize;
+    Sleep(40);
   until not DosCommand.IsRunning;
   Sleep(2000);
+  OutputLines.Add('Finished Checking project for problems');
 end;
 
 end.

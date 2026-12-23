@@ -154,8 +154,13 @@ begin
     sections := dmEmbeddings.LookupSections(questionEmbedding[0], 2);
 
     prompt.Parameters['question'] := Memo2.Lines.Text;
+    if Length(sections) = 0 then
+      raise Exception.Create('No document has been stored yet, so there is no context to search');
     prompt.Parameters['embedding1'] := sections[0];
-    prompt.Parameters['embedding2'] := sections[1];
+    if Length(sections) > 1 then
+      prompt.Parameters['embedding2'] := sections[1]
+    else
+      prompt.Parameters['embedding2'] := '';
 
 
     chatMessage.Content := prompt.AsString;
@@ -180,12 +185,19 @@ var
   j : Integer;
   embeddings : TEmbeddings;
   json :TJSONObject;
+  fileName : string;
 begin
+  fileName := '';
+  if not PromptForFileName(fileName, 'Text files (*.txt)|*.txt|All files (*.*)|*.*',
+    'txt', 'Choose a document to store', TdmEmbeddings.DataFolder) then
+    Exit;
+
+  json := nil;
   sl := nil;
   try
     j := 0;
     sl := TStringList.Create;
-    sl.LoadFromFile('D:\Programming\ADUG\Symposium2023\Embeddings\inputText.txt');
+    sl.LoadFromFile(fileName);
     SetLength(sections, sl.Count);
     for i := 0 to sl.Count - 1 do
     begin
@@ -195,13 +207,19 @@ begin
         Inc(j);
       end;
     end;
+    // The last section is usually part full; keep it unless it is empty
+    if (j < Length(sections)) and (sections[j] <> '') then
+      Inc(j);
     SetLength(sections, j);
+    if j = 0 then
+      Exit;
     embeddings := FEmbeddings.EmbedSync(sections);
     json := TJSONObject.Create;
-    json.AddPair('filename', 'inputText.txt');
-//    dmEmbeddings.AddDocument(embeddings, sections, 'inputText.txt', json);
-    dmEmbeddings.AddDocument('inputText.txt', json,  sections, embeddings);
+    json.AddPair('filename', ExtractFileName(fileName));
+    dmEmbeddings.AddDocument(ExtractFileName(fileName), json,  sections, embeddings);
+    Memo1.Lines.Add(Format('Stored %s as %d sections', [ExtractFileName(fileName), j]));
   finally
+    FreeAndNil(json);
     FreeAndNil(sl);
   end;
 end;
@@ -328,7 +346,15 @@ begin
   FConnection.Provider := 'Ollama';
   FEmbeddings := TIntelligenceEmbeddings.Create(Self);
   FEmbeddings.Connection := FConnection;
-  dmEmbeddings.LoadSQLiteExtension(dmEmbeddings.SQLiteEmbeddingConnection, 'vec0');
+  try
+    // Next to the executable, so it is found whatever the current folder is
+    dmEmbeddings.LoadSQLiteExtension(dmEmbeddings.SQLiteEmbeddingConnection,
+      ExtractFilePath(ParamStr(0)) + 'vec0');
+  except
+    on E: Exception do
+      // The question comparison does not need the database, so carry on
+      Memo1.Lines.Add('Storing and searching documents is unavailable: ' + E.Message);
+  end;
 end;
 
 procedure TfrmEmbeddings.FormDestroy(Sender: TObject);

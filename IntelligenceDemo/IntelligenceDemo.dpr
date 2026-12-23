@@ -39,6 +39,17 @@ uses
   uDALLe2.DTO in '..\Libs\ImageGeneration\uDALLe2.DTO.pas',
   uImageGeneration.OpenAI in '..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas',
   uImageGeneration.XAI in '..\Libs\ImageGeneration\uImageGeneration.XAI.pas',
+  uImageGeneration.Recraft in '..\Libs\ImageGeneration\uImageGeneration.Recraft.pas',
+  uAudioPlayer in '..\Libs\Audio\uAudioPlayer.pas',
+  uTTS in '..\Libs\TextToSpeech\uTTS.pas',
+  uTTS.OpenAI in '..\Libs\TextToSpeech\uTTS.OpenAI.pas',
+  uElevenLabs.Voices.DTO in '..\Libs\TextToSpeech\uElevenLabs.Voices.DTO.pas',
+  uTTS.ElevenLabs in '..\Libs\TextToSpeech\uTTS.ElevenLabs.pas',
+  uTTS.Microsoft.Cognitive.Voices.DTO in '..\Libs\TextToSpeech\uTTS.Microsoft.Cognitive.Voices.DTO.pas',
+  uTTS.Microsoft.Cognitive in '..\Libs\TextToSpeech\uTTS.Microsoft.Cognitive.pas',
+  uSTT in '..\Libs\SpeechToText\uSTT.pas',
+  uSTT.OpenAI.Whisper.Online in '..\Libs\SpeechToText\uSTT.OpenAI.Whisper.Online.pas',
+  uSTT.Microsoft in '..\Libs\SpeechToText\uSTT.Microsoft.pas',
   uImageGeneration.Replicate in '..\Libs\ImageGeneration\uImageGeneration.Replicate.pas',
   Intelligence.Images in '..\Libs\Intelligence\Intelligence.Images.pas';
 

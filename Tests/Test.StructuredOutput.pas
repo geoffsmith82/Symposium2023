@@ -112,8 +112,12 @@ begin
 
     for Field in RttiType.GetFields do
     begin
+      {$IF CompilerVersion >= 36.0}
+      // TRttiField.IsReadable arrived in Delphi 12. A published field reached
+      // this way is readable regardless, so 11 simply goes without the check.
       if not Field.IsReadable then
         Continue;
+      {$IFEND}
 
       Pair := FindJSONPair(AJSON, Field.Name);
       if Pair = nil then

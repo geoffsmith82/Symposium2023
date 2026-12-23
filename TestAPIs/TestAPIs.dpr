@@ -4,6 +4,7 @@ uses
   Vcl.Forms,
   frmTestAPI in 'frmTestAPI.pas' {frmTestApiWindow},
   uTTS.Amazon.Polly in '..\Libs\TextToSpeech\uTTS.Amazon.Polly.pas',
+  uAudioPlayer in '..\Libs\Audio\uAudioPlayer.pas',
   uTTS in '..\Libs\TextToSpeech\uTTS.pas',
   uTTS.ElevenLabs in '..\Libs\TextToSpeech\uTTS.ElevenLabs.pas',
   uTTS.GoogleSpeech in '..\Libs\TextToSpeech\uTTS.GoogleSpeech.pas',

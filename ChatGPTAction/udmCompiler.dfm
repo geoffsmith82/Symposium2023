@@ -1,8 +1,9 @@
 object dmCompiler: TdmCompiler
   OnCreate = DataModuleCreate
   OnDestroy = DataModuleDestroy
-  Height = 257
-  Width = 357
+  Height = 643
+  Width = 893
+  PixelsPerInch = 240
   object DosCommand: TDosCommand
     CommandLine = 'dcc32 -B  -NS"Vcl;System;Winapi" AITest3.dpr'
     CurrentDir = 'D:\Programming\ChatGPTAction\Projects\AITest3'
@@ -10,7 +11,7 @@ object dmCompiler: TdmCompiler
     MaxTimeAfterBeginning = 0
     MaxTimeAfterLastOutput = 0
     OnNewLine = DosCommandNewLine
-    Left = 80
-    Top = 48
+    Left = 200
+    Top = 120
   end
 end

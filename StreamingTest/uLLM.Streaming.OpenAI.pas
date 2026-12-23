@@ -159,7 +159,7 @@ begin
 //        RespStream.Free;
       end;
     finally
-//      ReqStream.Free;
+      ReqStream.Free;
     end;
   finally
     FreeAndNil(HttpClient);

@@ -50,6 +50,7 @@ uses
   uDALLe2.DTO in '..\Libs\ImageGeneration\uDALLe2.DTO.pas',
   uImageGeneration.OpenAI in '..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas',
   uImageGeneration.XAI in '..\Libs\ImageGeneration\uImageGeneration.XAI.pas',
+  uImageGeneration.Recraft in '..\Libs\ImageGeneration\uImageGeneration.Recraft.pas',
   uImageGeneration.Replicate in '..\Libs\ImageGeneration\uImageGeneration.Replicate.pas',
   uLLM.OpenAI.Responses.Types in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas',
   uLLM.OpenAI.Responses in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas',

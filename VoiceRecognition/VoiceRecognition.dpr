@@ -13,6 +13,7 @@ uses
   uTTS.OpenAI in '..\Libs\TextToSpeech\uTTS.OpenAI.pas',
   uElevenLabs.Voices.DTO in '..\Libs\TextToSpeech\uElevenLabs.Voices.DTO.pas',
   uTTS.ElevenLabs in '..\Libs\TextToSpeech\uTTS.ElevenLabs.pas',
+  uAudioPlayer in '..\Libs\Audio\uAudioPlayer.pas',
   uTTS in '..\Libs\TextToSpeech\uTTS.pas',
   uTTS.Amazon.Polly in '..\Libs\TextToSpeech\uTTS.Amazon.Polly.pas',
   SpeechLib_TLB in '..\Libs\TextToSpeech\SpeechLib_TLB.pas',

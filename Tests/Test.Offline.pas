@@ -168,7 +168,7 @@ end;
 procedure TSSEParserTests.Single_Frame;
 begin
   Feed('data: {"a":1}'#10#10);
-  Assert.AreEqual(1, FFrames.Count);
+  Assert.AreEqual(1, Integer(FFrames.Count));
   Assert.AreEqual('{"a":1}', FFrames[0].Value);
   Assert.AreEqual('', FFrames[0].Key);
 end;
@@ -176,7 +176,7 @@ end;
 procedure TSSEParserTests.Multiple_Frames_One_Write;
 begin
   Feed('data: one'#10#10'data: two'#10#10'data: three'#10#10);
-  Assert.AreEqual(3, FFrames.Count);
+  Assert.AreEqual(3, Integer(FFrames.Count));
   Assert.AreEqual('one', FFrames[0].Value);
   Assert.AreEqual('two', FFrames[1].Value);
   Assert.AreEqual('three', FFrames[2].Value);
@@ -185,11 +185,11 @@ end;
 procedure TSSEParserTests.Frame_Split_Across_Writes;
 begin
   Feed('data: hel');
-  Assert.AreEqual(0, FFrames.Count, 'No frame until the blank line arrives');
+  Assert.AreEqual(0, Integer(FFrames.Count), 'No frame until the blank line arrives');
   Feed('lo world'#10);
-  Assert.AreEqual(0, FFrames.Count);
+  Assert.AreEqual(0, Integer(FFrames.Count));
   Feed(#10);
-  Assert.AreEqual(1, FFrames.Count);
+  Assert.AreEqual(1, Integer(FFrames.Count));
   Assert.AreEqual('hello world', FFrames[0].Value);
 end;
 
@@ -203,28 +203,28 @@ begin
   LMid := Length(LBytes) - 3; // splits inside the trailing bytes
   FSink.Write(LBytes[0], LMid);
   FSink.Write(LBytes[LMid], Length(LBytes) - LMid);
-  Assert.AreEqual(1, FFrames.Count);
+  Assert.AreEqual(1, Integer(FFrames.Count));
   Assert.AreEqual('caf'#$00E9, FFrames[0].Value);
 end;
 
 procedure TSSEParserTests.CRLF_Line_Endings;
 begin
   Feed('data: crlf'#13#10#13#10);
-  Assert.AreEqual(1, FFrames.Count);
+  Assert.AreEqual(1, Integer(FFrames.Count));
   Assert.AreEqual('crlf', FFrames[0].Value);
 end;
 
 procedure TSSEParserTests.Comments_Are_Ignored;
 begin
   Feed(': keep-alive'#10'data: real'#10#10);
-  Assert.AreEqual(1, FFrames.Count);
+  Assert.AreEqual(1, Integer(FFrames.Count));
   Assert.AreEqual('real', FFrames[0].Value);
 end;
 
 procedure TSSEParserTests.Event_Names_Are_Captured;
 begin
   Feed('event: message_start'#10'data: {"x":1}'#10#10'event: message_stop'#10'data: {}'#10#10);
-  Assert.AreEqual(2, FFrames.Count);
+  Assert.AreEqual(2, Integer(FFrames.Count));
   Assert.AreEqual('message_start', FFrames[0].Key);
   Assert.AreEqual('message_stop', FFrames[1].Key);
 end;
@@ -232,16 +232,16 @@ end;
 procedure TSSEParserTests.MultiLine_Data_Joined_With_LF;
 begin
   Feed('data: line1'#10'data: line2'#10#10);
-  Assert.AreEqual(1, FFrames.Count);
+  Assert.AreEqual(1, Integer(FFrames.Count));
   Assert.AreEqual('line1'#10'line2', FFrames[0].Value);
 end;
 
 procedure TSSEParserTests.Flush_Dispatches_Trailing_Frame;
 begin
   Feed('data: tail'#10);
-  Assert.AreEqual(0, FFrames.Count);
+  Assert.AreEqual(0, Integer(FFrames.Count));
   FSink.Flush;
-  Assert.AreEqual(1, FFrames.Count);
+  Assert.AreEqual(1, Integer(FFrames.Count));
   Assert.AreEqual('tail', FFrames[0].Value);
 end;
 
@@ -344,7 +344,7 @@ var
 begin
   LTools := FRegistry.GetAvailableFunctionsJSON(False);
   try
-    Assert.AreEqual(1, LTools.Count);
+    Assert.AreEqual(1, Integer(LTools.Count));
     LTool := LTools.Items[0] as TJSONObject;
     Assert.AreEqual('function', LTool.GetValue<string>('type'));
     LFunc := LTool.GetValue<TJSONObject>('function');
@@ -425,7 +425,7 @@ procedure TFunctionRegistryTests.RegisterFunctions_Scans_Only_Attributed_Methods
 begin
   FRegistry.RegisterFunctions(FRichHost);
   // AddNumbers (from Setup) + the five attributed methods; NotATool skipped
-  Assert.AreEqual(6, FRegistry.Count,
+  Assert.AreEqual(6, Integer(FRegistry.Count),
     'RegisterFunctions should register exactly the [FunctionDescription] methods');
 end;
 
@@ -473,7 +473,7 @@ begin
     Assert.IsNotNull(LFunc);
     LEnum := LFunc.GetValue<TJSONArray>('parameters.properties.colour.enum');
     Assert.IsNotNull(LEnum, 'Enum parameters should advertise their values');
-    Assert.AreEqual(3, LEnum.Count);
+    Assert.AreEqual(3, Integer(LEnum.Count));
     Assert.AreEqual('string', LFunc.GetValue<string>('parameters.properties.colour.type'));
   finally
     LTools.Free;
@@ -690,7 +690,7 @@ begin
       Assert.IsFalse(LSchema.GetValue<Boolean>('additionalProperties'),
         'strict mode requires additionalProperties:false');
       LRequired := LSchema.GetValue<TJSONArray>('required');
-      Assert.AreEqual(3, LRequired.Count, 'strict mode requires every property listed in required');
+      Assert.AreEqual(3, Integer(LRequired.Count), 'strict mode requires every property listed in required');
     finally
       LSchema.Free;
     end;

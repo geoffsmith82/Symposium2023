@@ -334,12 +334,10 @@ object Form1: TForm1
   object mmoOutput: TMemo
     Left = 24
     Top = 119
-    Width = 450
+    Width = 482
     Height = 256
     Anchors = [akLeft, akTop, akRight, akBottom]
     TabOrder = 1
-    ExplicitWidth = 446
-    ExplicitHeight = 255
   end
   object mmoPrompt: TMemo
     Left = 71

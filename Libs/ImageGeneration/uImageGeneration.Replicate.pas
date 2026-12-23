@@ -94,6 +94,7 @@ type
   TImageGenerationReplicate = class(TBaseImageGeneration)
   private
     FEndpoint : string;
+    FPollTimeoutMs: Integer;
     function DeserializePredictionInfo(const AJsonStr: string): TPredictionInfo;
     function GetPredictionDetails(const Prediction: TPredictionInfo; out IsCompleted: Boolean): string;
   protected
@@ -102,6 +103,10 @@ type
     function Generate(const prompt: string; n: Integer; size: TDALLESize; const modelVersion: string): TGeneratedImagesClass; override;
     function GetBalance: Double;
     constructor Create(const APIKey: string; const endpoint: string = 'https://api.replicate.com');
+    // Replicate runs the model on demand, so a cold start can take longer than
+    // the generation itself. Generate blocks for up to this long waiting for
+    // the prediction to finish, then raises. Default 120 seconds.
+    property PollTimeoutMs: Integer read FPollTimeoutMs write FPollTimeoutMs;
   end;
 
 implementation
@@ -134,6 +139,8 @@ constructor TImageGenerationReplicate.Create(const APIKey, endpoint: string);
 begin
   inherited Create(APIKey);
   FEndPoint := endpoint;
+  // Was 40 seconds, which a cold-started image model routinely exceeds.
+  FPollTimeoutMs := 120000;
 end;
 
 function TImageGenerationReplicate.DeserializePredictionInfo(const AJsonStr: string): TPredictionInfo;
@@ -189,6 +196,8 @@ var
   LRestResponse: TRESTResponse;
   LJSONValue: TJSONValue;
   LJSONObj: TJSONObject;
+  LError: TJSONValue;
+  LStatus, LErrorText: string;
 begin
   Result := '';
   IsCompleted := False;
@@ -222,10 +231,21 @@ begin
           if Assigned(LJSONValue) and (LJSONValue is TJSONObject) then
           begin
             LJSONObj := LJSONValue as TJSONObject;
-            if LJSONObj.GetValue<string>('status') = 'succeeded' then
+            LStatus := LJSONObj.GetValue<string>('status');
+            if LStatus = 'succeeded' then
             begin
               IsCompleted := True;
               Result := LRestResponse.Content;
+            end
+            else if (LStatus = 'failed') or (LStatus = 'canceled') or (LStatus = 'aborted') then
+            begin
+              // These are final. Polling on would only end in a misleading
+              // timeout, so report what Replicate said.
+              LErrorText := '';
+              LError := LJSONObj.GetValue('error');
+              if Assigned(LError) and not (LError is TJSONNull) then
+                LErrorText := ': ' + LError.Value;
+              raise Exception.CreateFmt('Replicate: prediction %s%s', [LStatus, LErrorText]);
             end;
           end;
         finally
@@ -374,19 +394,34 @@ begin
           LOperationCompleted := False;
           repeat
             LResponseString := GetPredictionDetails(LPrediction, LOperationCompleted);
+            if LOperationCompleted then
+              Break;
             Sleep(500);
-          until (LStopwatch.ElapsedMilliseconds > 40000) or LOperationCompleted;
+          until LStopwatch.ElapsedMilliseconds > PollTimeoutMs;
         finally
           FreeAndNil(LPrediction);
         end;
+
+        // Running out of patience used to fall through and be treated as
+        // success, which then indexed an empty output array. Say so instead.
+        if not LOperationCompleted then
+          raise Exception.CreateFmt(
+            'Replicate: prediction did not finish within %d seconds',
+            [PollTimeoutMs div 1000]);
 
         LRepresentation := TJsonRepresentation.Create;
         try
           LRepresentation.ParseJsonToObj(LResponseString);
 
+          if Length(LRepresentation.Output) = 0 then
+            raise Exception.Create('Replicate: prediction finished with no output');
+
           Result := TGeneratedImagesClass.Create;
 
-          SetLength(LData, Length(LRepresentation.Output[0]));
+          // Output is an array of image URLs. This used to size the result from
+          // Length(Output[0]) - the character count of the first URL - leaving
+          // the array mostly nil for every caller to trip over.
+          SetLength(LData, Length(LRepresentation.Output));
           Result.data := LData;
           for i := 0 to Length(LRepresentation.Output) - 1 do
           begin
@@ -440,13 +475,18 @@ begin
       if LRestResponse.StatusCode = 200 then
       begin
         LJSONValue := TJSONObject.ParseJSONValue(LRestResponse.Content) as TJSONObject;
-        LJSONValue.TryGetValue('balance', Result);
-        FreeAndNil(LJSONValue);
+        if Assigned(LJSONValue) then
+        try
+          LJSONValue.TryGetValue('balance', Result);
+        finally
+          FreeAndNil(LJSONValue);
+        end;
       end
       else
-      begin
-        // Handle errors or exceptions if needed
-      end;
+        // A failed balance read used to return 0.00 silently, which reads as a
+        // real answer.
+        raise Exception.CreateFmt('Replicate balance failed, error %d: %s',
+          [LRestResponse.StatusCode, LRestResponse.StatusText]);
 
     finally
       LRestRequest.Free;
@@ -499,10 +539,13 @@ begin
           LJSONArray := LJSONValue.GetValue('models') as TJSONArray;
           for I := 0 to LJSONArray.Count - 1 do
           begin
+            // Every Replicate model declares its own input schema, so nothing
+            // beyond the prompt can be assumed here. Capabilities stay empty
+            // and MaxImages stays 1 until this unit reads that schema.
             LModelInfo := TImageModelInfo.Create;
             LModelInfo.modelName := LJSONArray.Items[I].GetValue<string>('name');
             LJSONVersion := LJSONArray.Items[I].GetValue<TJSONObject>('latest_version');
-            if Assigned(LJSONVersion.GetValue('id')) then
+            if Assigned(LJSONVersion) and Assigned(LJSONVersion.GetValue('id')) then
               LModelInfo.version := LJSONVersion.GetValue<string>('id');
             FModelInfo.Add(LModelInfo);
           end;
@@ -511,9 +554,11 @@ begin
         FreeAndNil(LJSONValue);
       end
       else
-      begin
-        // Handle errors or exceptions if needed
-      end;
+        // Returning an empty model list used to be indistinguishable from
+        // "this account has no models", which sent callers looking in the
+        // wrong place. A bad key shows up here.
+        raise Exception.CreateFmt('Replicate model list failed, error %d: %s',
+          [LRestResponse.StatusCode, LRestResponse.StatusText]);
 
     finally
       LRestRequest.Free;

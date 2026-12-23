@@ -11,15 +11,36 @@ unit uDALLe2.DTO;
 
 interface
 
-uses Generics.Collections, Rest.Json;
+uses
+  System.SysUtils,
+  Generics.Collections,
+  Rest.Json;
 
 type
 
   TDataClass = class
   private
     FUrl: String;
+    FB64: String;
+    FMimeType: String;
   public
+    // Where the image lives, when the provider returns a link.
     property url: String read FUrl write FUrl;
+    // The image itself, base64 encoded, when the provider returns bytes rather
+    // than a link. The OpenAI gpt-image models only ever answer this way, and
+    // Imagen does too. Exactly one of url and b64 is normally set.
+    property b64: String read FB64 write FB64;
+    // Media type of b64 when the provider states one, for example 'image/png'.
+    // Empty means unknown; sniff the bytes.
+    property mimeType: String read FMimeType write FMimeType;
+
+    // True when this entry carries something displayable.
+    function HasContent: Boolean;
+    // True when the bytes are here rather than behind a URL.
+    function HasInlineData: Boolean;
+    // The decoded bytes of b64, or an empty array when there are none.
+    function InlineBytes: TBytes;
+
     function ToJsonString: string;
     class function FromJsonString(const AJsonString: string): TDataClass;
   end;
@@ -38,8 +59,27 @@ type
 
 implementation
 
+uses
+  System.NetEncoding;
+
 {TDataClass}
 
+function TDataClass.HasInlineData: Boolean;
+begin
+  Result := FB64 <> '';
+end;
+
+function TDataClass.HasContent: Boolean;
+begin
+  Result := (FUrl <> '') or (FB64 <> '');
+end;
+
+function TDataClass.InlineBytes: TBytes;
+begin
+  if FB64 = '' then
+    Exit(nil);
+  Result := TNetEncoding.Base64.DecodeStringToBytes(FB64);
+end;
 
 function TDataClass.ToJsonString: string;
 begin

@@ -1,5 +1,16 @@
 ## Embeddings
 
+### SQLite (the default)
+
+The demo stores documents in `Data\embeddings.sqlite`, using the
+[sqlite-vec](https://github.com/asg017/sqlite-vec) extension. `vec0.dll` has to
+be next to the executable; the Win64 one is in `Bin\Win64\Debug`. The tables are
+created when the first document is stored, sized for the embedding model in use,
+so delete the database file after switching to a model with another vector size.
+
+PostgreSQL, below, is optional. Its password is read from the
+`Embeddings_PG_Password` entry in Settings, API Keys.
+
 ### Setting up PostgreSQL and PGVector on Ubuntu 22.04
 
 After doing a default install of Ubuntu 22.04

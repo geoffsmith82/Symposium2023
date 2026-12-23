@@ -804,7 +804,9 @@ begin
       if (FFunctions <> nil) and (FFunctions.Count > 0) then
         PopulateToolsFromRegistry(LParams);
 
-      for LIteration := 1 to LMaxIterations do
+      // One more turn than tool rounds, so the reply to the last permitted
+      // round is still read.
+      for LIteration := 1 to LMaxIterations + 1 do
       begin
         // Per-iteration state: the text of the LAST turn is the reply, and
         // usage/id always come from that turn's completed event.
@@ -901,6 +903,10 @@ begin
         // No tool calls: this turn's text is the reply.
         if not LHasCalls or (LPending.Count = 0) then
           Break;
+
+        if LIteration > LMaxIterations then
+          raise EOpenAIResponsesError.Create(Format(
+            'Tool-call loop exceeded MaxToolCallDepth (%d) iterations', [LMaxIterations]));
 
         // Invoke the tools and chain a follow-up turn carrying their output.
         // previous_response_id supplies the conversation, so the input is

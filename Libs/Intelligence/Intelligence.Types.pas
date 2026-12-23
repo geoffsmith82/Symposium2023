@@ -57,7 +57,8 @@ type
   TIntelligenceResolveKeyEvent = procedure(Sender: TObject; const AKeyName: string; var AKey: string) of object;
   TIntelligenceEmbeddingsEvent = procedure(Sender: TObject; const ATexts: TArray<string>; const AEmbeddings: TEmbeddings) of object;
   // AImages is freed by the component after the event returns; each entry's
-  // url holds the generated image location (or base64 payload, per provider).
+  // url holds the image location, or b64 the image itself, per provider.
+  // LoadImageData in uImageGeneration handles both.
   TIntelligenceImagesEvent = procedure(Sender: TObject; const APrompt: string; AImages: TGeneratedImagesClass) of object;
   // ASpeech holds the synthesised audio and is freed by the component after
   // the event returns; AFileName is '' unless the audio was saved.

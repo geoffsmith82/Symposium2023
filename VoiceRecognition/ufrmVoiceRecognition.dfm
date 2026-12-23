@@ -1,113 +1,148 @@
 object frmVoiceRecognition: TfrmVoiceRecognition
   Left = 0
   Top = 0
+  Margins.Left = 8
+  Margins.Top = 8
+  Margins.Right = 8
+  Margins.Bottom = 8
   Caption = 'Voice Recognition'
-  ClientHeight = 425
-  ClientWidth = 800
+  ClientHeight = 1063
+  ClientWidth = 2040
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
-  Font.Height = -11
+  Font.Height = -28
   Font.Name = 'Tahoma'
   Font.Style = []
   Menu = mmMainMenu
   OnCreate = FormCreate
   OnDestroy = FormDestroy
-  TextHeight = 13
+  PixelsPerInch = 240
+  TextHeight = 34
   object DBCtrlGrid1: TDBCtrlGrid
     Left = 0
-    Top = 41
-    Width = 152
-    Height = 352
+    Top = 103
+    Width = 445
+    Height = 880
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alLeft
     AllowDelete = False
     AllowInsert = False
     DataSource = dsSessions
-    PanelHeight = 50
-    PanelWidth = 135
+    PanelHeight = 125
+    PanelWidth = 402
     TabOrder = 0
     RowCount = 7
     SelectedColor = clHighlight
-    ExplicitHeight = 351
     object DBText1: TDBText
       AlignWithMargins = True
-      Left = 3
-      Top = 3
-      Width = 129
-      Height = 24
+      Left = 8
+      Top = 8
+      Width = 386
+      Height = 60
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alTop
       DataField = 'CreationTime'
       DataSource = dsSessions
-      ExplicitWidth = 130
     end
     object DBText2: TDBText
       Left = 0
-      Top = 24
-      Width = 135
-      Height = 26
+      Top = 60
+      Width = 402
+      Height = 65
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alBottom
       DataField = 'SessionName'
       DataSource = dsSessions
-      ExplicitWidth = 136
     end
   end
   object PnlButtons: TPanel
     Left = 0
     Top = 0
-    Width = 800
-    Height = 41
+    Width = 2040
+    Height = 103
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alTop
     TabOrder = 1
-    ExplicitWidth = 796
     object btnNewChatSession: TButton
       Left = 1
       Top = 1
-      Width = 225
-      Height = 39
+      Width = 562
+      Height = 101
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       Caption = 'New Chat'
       TabOrder = 0
       OnClick = btnNewChatSessionClick
     end
     object btnStart: TButton
-      Left = 694
+      Left = 1774
       Top = 1
-      Width = 105
-      Height = 39
+      Width = 265
+      Height = 101
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alRight
       Anchors = []
       Caption = 'Start'
       TabOrder = 1
       OnClick = btnStartClick
-      ExplicitLeft = 690
     end
     object btnStop: TButton
-      Left = 598
+      Left = 1534
       Top = 1
-      Width = 96
-      Height = 39
+      Width = 240
+      Height = 101
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alRight
       Anchors = []
       Caption = 'Stop'
       TabOrder = 2
       OnClick = btnStopClick
-      ExplicitLeft = 594
     end
     object btnDeleteSession: TButton
-      Left = 226
+      Left = 563
       Top = 1
-      Width = 103
-      Height = 39
+      Width = 258
+      Height = 101
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       Caption = 'Delete Session'
       TabOrder = 3
       OnClick = btnDeleteSessionClick
     end
     object btnDeleteMessage: TButton
-      Left = 329
+      Left = 821
       Top = 1
-      Width = 96
-      Height = 39
+      Width = 240
+      Height = 101
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Align = alLeft
       Caption = 'Delete Message'
       TabOrder = 4
@@ -116,43 +151,54 @@ object frmVoiceRecognition: TfrmVoiceRecognition
   end
   object StatusBar: TStatusBar
     Left = 0
-    Top = 393
-    Width = 800
-    Height = 32
+    Top = 983
+    Width = 2040
+    Height = 80
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Panels = <>
-    ExplicitTop = 392
-    ExplicitWidth = 796
   end
   object Panel1: TPanel
-    Left = 700
-    Top = 41
-    Width = 100
-    Height = 352
+    Left = 1790
+    Top = 103
+    Width = 250
+    Height = 880
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     Align = alRight
     TabOrder = 3
-    ExplicitLeft = 696
-    ExplicitHeight = 351
     DesignSize = (
-      100
-      352)
+      250
+      880)
     object VirtualImage1: TVirtualImage
-      Left = 10
-      Top = 6
-      Width = 82
-      Height = 73
+      Left = 25
+      Top = 15
+      Width = 205
+      Height = 183
+      Margins.Left = 8
+      Margins.Top = 8
+      Margins.Right = 8
+      Margins.Bottom = 8
       Anchors = [akTop, akRight]
       ImageCollection = ImageCollection
       ImageWidth = 0
       ImageHeight = 0
       ImageIndex = -1
-      ExplicitLeft = 25
     end
   end
   object sbMessagesView: TScrollBox
-    Left = 152
-    Top = 41
-    Width = 548
-    Height = 352
+    Left = 445
+    Top = 103
+    Width = 1345
+    Height = 880
+    Margins.Left = 8
+    Margins.Top = 8
+    Margins.Right = 8
+    Margins.Bottom = 8
     VertScrollBar.Smooth = True
     VertScrollBar.Tracking = True
     Align = alClient
@@ -160,8 +206,6 @@ object frmVoiceRecognition: TfrmVoiceRecognition
     ParentDoubleBuffered = False
     TabOrder = 4
     OnMouseWheel = sbMessagesViewMouseWheel
-    ExplicitWidth = 544
-    ExplicitHeight = 351
   end
   object mmMainMenu: TMainMenu
     Left = 488
@@ -1120,7 +1164,7 @@ object frmVoiceRecognition: TfrmVoiceRecognition
   object FDConnection: TFDConnection
     Params.Strings = (
       
-        'Database=z:\Programming\ADUG\Symposium2023\VoiceRecognition\chat' +
+        'Database=c:\Programming\ADUG\Symposium2023\VoiceRecognition\chat' +
         's.mdb'
       'DriverID=MSAcc')
     LoginPrompt = False

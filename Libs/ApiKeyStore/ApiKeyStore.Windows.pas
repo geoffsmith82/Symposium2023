@@ -5,6 +5,7 @@ interface
 uses
   System.SysUtils,
   System.Classes,
+  System.JSON,
   ApiKeyStore,
   Winapi.Windows;
 
@@ -13,6 +14,9 @@ type
   private
     function ProtectData(const Data: TBytes): TBytes;
     function UnprotectData(const ProtectedData: TBytes): TBytes;
+    function OpenStoreForUpdate: TJSONObject;
+  protected
+    function StoreFileName: string; virtual;
   public
     procedure SaveApiKey(const Name, ApiKey: string); override;
     function LoadApiKey(const Name: string): string; override;
@@ -29,8 +33,7 @@ implementation
 {$IFDEF MSWINDOWS}
 uses
   System.IOUtils,
-  System.NetEncoding,
-  System.JSON;
+  System.NetEncoding;
 
 type
   DATA_BLOB = record
@@ -92,25 +95,40 @@ begin
     raise Exception.Create('Failed to decrypt data using DPAPI');
 end;
 
+function TWindowsApiKeyStore.StoreFileName: string;
+begin
+  Result := TPath.Combine(TPath.GetDocumentsPath, 'ApiKeys.json');
+end;
+
+// The current contents, ready to modify and write back. A missing or empty
+// file is a new store. Anything else that is not a JSON object raises: the
+// file may still hold recoverable keys, and saving over it would destroy them.
+function TWindowsApiKeyStore.OpenStoreForUpdate: TJSONObject;
+var
+  LText: string;
+  LValue: TJSONValue;
+begin
+  if not TFile.Exists(StoreFileName) then
+    Exit(TJSONObject.Create);
+  LText := TFile.ReadAllText(StoreFileName);
+  if LText.Trim.IsEmpty then
+    Exit(TJSONObject.Create);
+  LValue := TJSONObject.ParseJSONValue(LText);
+  if not (LValue is TJSONObject) then
+  begin
+    LValue.Free;
+    raise Exception.CreateFmt('"%s" is not valid JSON, so nothing was saved. ' +
+      'Repair or rename the file, then try again.', [StoreFileName]);
+  end;
+  Result := TJSONObject(LValue);
+end;
+
 procedure TWindowsApiKeyStore.SaveApiKey(const Name, ApiKey: string);
 var
   JsonData: TJSONObject;
   EncryptedData: TBytes;
-  FileName: string;
-  data : string;
 begin
-  FileName := TPath.Combine(TPath.GetDocumentsPath, 'ApiKeys.json');
-  if TFile.Exists(Filename) then
-  begin
-    data := TFile.ReadAllText(FileName);
-    JsonData := TJSONObject.ParseJSONValue(data) as TJSONObject;
-  end
-  else
-  begin
-    data := '';
-    JsonData := TJSONObject.Create;
-  end;
-
+  JsonData := OpenStoreForUpdate;
   try
     if APIKey.Length > 0 then
     begin
@@ -122,7 +140,7 @@ begin
     begin
       JsonData.RemovePair(Name);
     end;
-    TFile.WriteAllText(FileName, JsonData.ToJSON);
+    TFile.WriteAllText(StoreFileName, JsonData.ToJSON);
   finally
     FreeAndNil(JsonData);
   end;
@@ -131,12 +149,8 @@ end;
 procedure TWindowsApiKeyStore.SaveSetting(const Name, Value: string);
 var
   JsonData: TJSONObject;
-  FileName: string;
-  data : string;
 begin
-  FileName := TPath.Combine(TPath.GetDocumentsPath, 'ApiKeys.json');
-  data := TFile.ReadAllText(FileName);
-  JsonData := TJSONObject.ParseJSONValue(data) as TJSONObject;
+  JsonData := OpenStoreForUpdate;
   try
     if Value.Length > 0 then
     begin
@@ -147,7 +161,7 @@ begin
     begin
       JsonData.RemovePair(Name);
     end;
-    TFile.WriteAllText(FileName, JsonData.ToJSON);
+    TFile.WriteAllText(StoreFileName, JsonData.ToJSON);
   finally
     FreeAndNil(JsonData);
   end;
@@ -165,7 +179,7 @@ begin
     Exit;
   end;
 
-  FileName := TPath.Combine(TPath.GetDocumentsPath, 'ApiKeys.json');
+  FileName := StoreFileName;
   if TFile.Exists(FileName) then
   begin
     JsonData := TJSONObject.Create;
@@ -189,7 +203,7 @@ var
   FileName: string;
 begin
   Result := '';
-  FileName := TPath.Combine(TPath.GetDocumentsPath, 'ApiKeys.json');
+  FileName := StoreFileName;
   if TFile.Exists(FileName) then
   begin
     JsonData := TJSONObject.Create;

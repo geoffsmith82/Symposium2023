@@ -26,7 +26,7 @@ type
     FProjectID: string;
     FLocation: string;
     function GetAccessToken: string;
-    function MakeImagenRequest(const Prompt: string; Size: TDALLESize; const ModelVersion: string): string;
+    function MakeImagenRequest(const Prompt: string; N: Integer; const ModelVersion: string): string;
   protected
     function GetModelInfo: TObjectList<TImageModelInfo>; override;
   public
@@ -56,33 +56,25 @@ begin
 end;
 
 function TImageGenerationImagen.GetModelInfo: TObjectList<TImageModelInfo>;
-var
-  Info: TImageModelInfo;
 begin
   if FModelInfo.Count = 0 then
-  begin
-    Info := TImageModelInfo.Create;
-    Info.modelName := 'imagen';
-    Info.version := 'latest'; // or specific model version identifier
-    FModelInfo.Add(Info);
-  end;
+    AddModelInfo('imagen', 'latest', [icMultiple, icAspect, icNegativePrompt], 4);
   Result := FModelInfo;
 end;
 
-function TImageGenerationImagen.MakeImagenRequest(const Prompt: string; Size: TDALLESize; const ModelVersion: string): string;
+function TImageGenerationImagen.MakeImagenRequest(const Prompt: string; N: Integer; const ModelVersion: string): string;
 var
   Client: TRESTClient;
   Request: TRESTRequest;
   Response: TRESTResponse;
   JsonBody, Instance, Parameters: TJSONObject;
-  ImageSize: string;
+  AspectText: string;
   ResourcePath: string;
 begin
-  case Size of
-    DALLE256: ImageSize := '256x256';
-    DALLE512: ImageSize := '512x512';
-    DALLE1024: ImageSize := '1024x1024';
-  end;
+  // Imagen takes an aspect ratio, not a pixel size, so the neutral Aspect
+  // property is what it is given. The legacy TDALLESize used to be turned into
+  // a pixel string here that Imagen does not accept.
+  AspectText := AspectRatioText(FAspect);
 
   ResourcePath := Format('/v1/projects/%s/locations/%s/publishers/google/models/%s:predict', [
     FProjectID, FLocation, ModelVersion
@@ -105,8 +97,11 @@ begin
       Instance.AddPair('prompt', Prompt);
 
       Parameters := TJSONObject.Create;
-      Parameters.AddPair('sampleCount', '1');
-      Parameters.AddPair('imageSize', ImageSize);
+      // sampleCount used to be hardcoded to 1, so asking for several images
+      // silently produced one.
+      Parameters.AddPair('sampleCount', TJSONNumber.Create(N));
+      if AspectText <> '' then
+        Parameters.AddPair('aspectRatio', AspectText);
 
       JsonBody := TJSONObject.Create;
       JsonBody.AddPair('instances', TJSONArray.Create(Instance));
@@ -136,16 +131,23 @@ var
   i: Integer;
 begin
   Result := nil;
-  Json := TJSONObject.ParseJSONValue(MakeImagenRequest(prompt, size, modelVersion)) as TJSONObject;
+  Json := TJSONObject.ParseJSONValue(MakeImagenRequest(prompt, ClampCount(modelVersion, n), modelVersion)) as TJSONObject;
+  if not Assigned(Json) then
+    raise Exception.Create('Imagen: response is not a JSON object');
   try
     Images := Json.GetValue<TJSONArray>('predictions');
+    if not Assigned(Images) then
+      raise Exception.Create('Imagen: response contains no predictions');
 
     ImgResult := TGeneratedImagesImagen.Create;
     SetLength(ImgResult.Fdata, Images.Count);
     for i := 0 to Images.Count - 1 do
     begin
       ImgResult.data[i] := TDataClass.Create;
-      ImgResult.data[i].url := Images.Items[i].GetValue<string>('bytesBase64Encoded');
+      // Imagen returns the image itself, not a link. This used to be assigned
+      // to url, where every consumer treated it as an address and failed.
+      ImgResult.data[i].b64 := Images.Items[i].GetValue<string>('bytesBase64Encoded', '');
+      ImgResult.data[i].mimeType := Images.Items[i].GetValue<string>('mimeType', 'image/png');
     end;
     ImgResult.created := Now;
     Result := ImgResult;
@@ -166,7 +168,8 @@ begin
   try
     for i := 0 to High(Self.data) do
     begin
-      ImageBytes := Decoder.DecodeStringToBytes(Self.data[i].url);
+      // The payload moved from url to b64, where it belongs.
+      ImageBytes := Decoder.DecodeStringToBytes(Self.data[i].b64);
       FilePath := TPath.Combine(Directory, Format('%s_%d.png', [FilePrefix, i + 1]));
       TFile.WriteAllBytes(FilePath, ImageBytes);
       Result[i] := FilePath;

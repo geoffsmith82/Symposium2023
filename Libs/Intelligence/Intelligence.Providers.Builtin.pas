@@ -38,6 +38,7 @@ uses
   uImageGeneration.OpenAI,
   uImageGeneration.XAI,
   uImageGeneration.Replicate,
+  uImageGeneration.Recraft,
   uTTS,
   uTTS.OpenAI,
   uTTS.ElevenLabs,
@@ -233,6 +234,28 @@ begin
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration
     begin
       Result := TImageGenerationReplicate.Create(AApiKey);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- Recraft (image generation only; raster models return PNG, *_vector
+  // models return SVG. Style is an optional Recraft style name such as
+  // 'realistic_image' or 'digital_illustration'; empty = model default) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'Recraft';
+  LInfo.ApiKeyName := 'Recraft_APIKey';
+  LInfo.DefaultImageModel := 'recraftv4_1';
+  LInfo.Capabilities := [icImageGeneration];
+  LInfo.ParamDefs := [
+    TIntelligenceParamDef.Create('Style', 'RecraftStyle', '', False)
+  ];
+  LInfo.ImageFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseImageGeneration
+    var
+      LGen: TImageGenerationRecraft;
+    begin
+      LGen := TImageGenerationRecraft.Create(AApiKey);
+      LGen.Style := AResolvedParams.Values['Style'];
+      Result := LGen;
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 

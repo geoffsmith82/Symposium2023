@@ -105,6 +105,7 @@
         <DCCReference Include="..\..\ImageGeneration\uDALLe2.DTO.pas"/>
         <DCCReference Include="..\..\ImageGeneration\uImageGeneration.OpenAI.pas"/>
         <DCCReference Include="..\..\ImageGeneration\uImageGeneration.XAI.pas"/>
+        <DCCReference Include="..\..\ImageGeneration\uImageGeneration.Recraft.pas"/>
         <DCCReference Include="..\..\ImageGeneration\uImageGeneration.Replicate.pas"/>
         <DCCReference Include="..\..\LLM\uLLM.pas"/>
         <DCCReference Include="..\..\LLM\uLLM.Functions.pas"/>

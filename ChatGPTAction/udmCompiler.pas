@@ -41,8 +41,11 @@ begin
   DosCommand.Execute;
   Sleep(200);
   repeat
+    CheckSynchronize();
+    Sleep(40);
     Application.ProcessMessages;
   until not DosCommand.IsRunning;
+  OutputLines.Add('Finished Running');
   Sleep(2000);
 end;
 

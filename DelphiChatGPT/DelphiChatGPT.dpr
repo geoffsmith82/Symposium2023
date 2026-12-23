@@ -5,6 +5,7 @@ uses
   UChatGPT in 'UChatGPT.pas' {Form1},
   SpeechLib_TLB in '..\Libs\TextToSpeech\SpeechLib_TLB.pas',
   uTTS.Amazon.Polly in '..\Libs\TextToSpeech\uTTS.Amazon.Polly.pas',
+  uAudioPlayer in '..\Libs\Audio\uAudioPlayer.pas',
   uTTS in '..\Libs\TextToSpeech\uTTS.pas',
   uTTS.ElevenLabs in '..\Libs\TextToSpeech\uTTS.ElevenLabs.pas',
   uElevenLabs.Voices.DTO in '..\Libs\TextToSpeech\uElevenLabs.Voices.DTO.pas',

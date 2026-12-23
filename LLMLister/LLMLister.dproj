@@ -2,13 +2,15 @@
     <PropertyGroup>
         <Base>True</Base>
         <AppType>Application</AppType>
+        <ProjectGuid>{F3E8396D-F43A-477E-BC83-3209F35EE8E4}</ProjectGuid>
+        <ProjectVersion>20.3</ProjectVersion>
         <Config Condition="'$(Config)'==''">Debug</Config>
         <FrameworkType>FMX</FrameworkType>
         <MainSource>LLMLister.dpr</MainSource>
         <Platform Condition="'$(Platform)'==''">Win64</Platform>
-        <ProjectGuid>{F3E8396D-F43A-477E-BC83-3209F35EE8E4}</ProjectGuid>
+
         <ProjectName Condition="'$(ProjectName)'==''">LLMLister</ProjectName>
-        <ProjectVersion>20.3</ProjectVersion>
+
         <TargetedPlatforms>2</TargetedPlatforms>
     </PropertyGroup>
     <PropertyGroup>

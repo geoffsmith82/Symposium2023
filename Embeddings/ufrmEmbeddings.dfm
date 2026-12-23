@@ -6,8 +6,8 @@ object frmEmbeddings: TfrmEmbeddings
   Margins.Right = 8
   Margins.Bottom = 8
   Caption = 'Embedding Demo'
-  ClientHeight = 1105
-  ClientWidth = 1570
+  ClientHeight = 1185
+  ClientWidth = 1610
   Color = clBtnFace
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText

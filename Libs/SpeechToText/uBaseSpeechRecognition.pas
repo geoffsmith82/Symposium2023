@@ -29,6 +29,7 @@ type
     destructor Destroy; override;
   end;
 
+{$M+}
   TBaseSpeechRecognition = class
   protected
     FResourceKey : string;
@@ -51,6 +52,8 @@ type
     property OnConnect: TOnConnect read GetOnConnect write SetOnConnect;
     property OnDisconnect: TOnConnect read GetOnDisconnect write SetOnDisconnect;
   end;
+{$M-}
+
 
 implementation
 

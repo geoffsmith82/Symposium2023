@@ -7,7 +7,8 @@
         <MainSource>VoiceDetection.dpr</MainSource>
         <Platform Condition="'$(Platform)'==''">Win64</Platform>
         <ProjectGuid>{7F436797-4C01-4EFB-8B7C-FB87B90D4BE7}</ProjectGuid>
-        <ProjectVersion>19.5</ProjectVersion>
+        <ProjectName Condition="'$(ProjectName)'==''">VoiceDetection</ProjectName>
+        <ProjectVersion>20.2</ProjectVersion>
         <TargetedPlatforms>2</TargetedPlatforms>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Config)'=='Base' or '$(Base)'!=''">
@@ -90,6 +91,13 @@
         <DCCReference Include="..\Picovoice.pas"/>
         <DCCReference Include="..\Pv_Porcupine.pas"/>
         <DCCReference Include="..\Pv_Recorder.pas"/>
+        <DCCReference Include="..\..\ApiKeyStore\ApiKeyStore.pas"/>
+        <DCCReference Include="..\..\ApiKeyStore\ApiKeyStore.Windows.pas"/>
+        <DCCReference Include="..\..\ApiKeyStore\uAPIKeyNameList.pas"/>
+        <DCCReference Include="..\..\ApiKeyStore\frmApiKeyStore.pas">
+            <Form>frmApiKeyStores</Form>
+            <FormType>dfm</FormType>
+        </DCCReference>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

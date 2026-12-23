@@ -80,6 +80,7 @@ contains
   uDALLe2.DTO in '..\..\ImageGeneration\uDALLe2.DTO.pas',
   uImageGeneration.OpenAI in '..\..\ImageGeneration\uImageGeneration.OpenAI.pas',
   uImageGeneration.XAI in '..\..\ImageGeneration\uImageGeneration.XAI.pas',
+  uImageGeneration.Recraft in '..\..\ImageGeneration\uImageGeneration.Recraft.pas',
   uImageGeneration.Replicate in '..\..\ImageGeneration\uImageGeneration.Replicate.pas',
   ApiKeyStore in '..\..\ApiKeyStore\ApiKeyStore.pas',
   ApiKeyStore.Windows in '..\..\ApiKeyStore\ApiKeyStore.Windows.pas';

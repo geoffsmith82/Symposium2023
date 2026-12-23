@@ -9,7 +9,6 @@ uses
   System.Variants,
   System.Classes,
   System.Threading,
-  Winapi.ActiveX,
   System.Generics.Collections,
   System.Math,
   Vcl.Graphics,
@@ -21,6 +20,7 @@ uses
   Vcl.Samples.Spin,
   Vcl.ExtCtrls,
   Vcl.Imaging.pngimage,
+  Vcl.Imaging.jpeg, // registers JPEG, which xAI returns
   System.Net.URLClient,
   System.Net.HttpClient,
   System.Net.HttpClientComponent,
@@ -28,6 +28,8 @@ uses
   uImageGeneration.OpenAI,
   uImageGeneration.Replicate,
   uImageGeneration.XAI,
+  uImageGeneration.Recraft,
+  uImageGeneration.Imagen,
   uImageGeneration,
   uDALLe2.DTO
   ;
@@ -75,12 +77,19 @@ type
     FOpenAI : TBaseImageGeneration;
     FReplicate : TImageGenerationReplicate;
     FXAI : TImageGenerationXAI;
+    FRecraft : TImageGenerationRecraft;
+    FImagen : TImageGenerationImagen;
     FImageGenerator : TBaseImageGeneration;
+    FBusy : Boolean; // a request is running on a worker thread
     FModels : TObjectList<TImageModelInfo>;
     procedure AddImageToScrollBox(ImageWidth, ImageHeight, Margin: Integer);
     procedure UpdateImages(images: TGeneratedImagesClass);
+    procedure AddModels(AEngine: TBaseImageGeneration; const AProviderName: string);
+    procedure ShowImage(AData: TMemoryStream);
+    procedure RequestFinished(const AError: string);
   public
     { Public declarations }
+    function CloseQuery: Boolean; override;
   end;
 
 var
@@ -95,45 +104,18 @@ uses
   ;
 
 procedure TfrmImageGenerator.FormCreate(Sender: TObject);
-var
-  I: Integer;
-  mi : TModelMenuItem;
 begin
   ImageHeight := 1024;
   ImageWidth := 1024;
   FImageList := TObjectList<TImage>.Create;
   FApiKeyStore := TApiKeyStore.GetInstance;
   FOpenAI := TImageGenerationOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
-  FModels := FOpenAI.ModelInfo;
-  for I := 0 to FModels.Count - 1 do
-  begin
-    mi := TModelMenuItem.Create(nil);
-    mi.Caption := FModels[i].modelName;
-    mi.Model := FModels[i].modelName;
-    mi.Version := FModels[i].version;
-    mi.RadioItem := True;
-    mi.AutoCheck := True;
-    mi.GroupIndex := 100;
-    mi.Engine := FOpenAI;
-    miGenerator.Add(mi)
-  end;
+  AddModels(FOpenAI, 'OpenAI');
 
   if not FApiKeyStore.LoadApiKey('Replicate_APIKey').IsEmpty then
   begin
     FReplicate := TImageGenerationReplicate.Create(FApiKeyStore.LoadApiKey('Replicate_APIKey'){ {'http://192.168.1.18:8080'});
-    FModels := FReplicate.ModelInfo;
-    for I := 0 to FModels.Count - 1 do
-    begin
-      mi := TModelMenuItem.Create(nil);
-      mi.Caption := FModels[i].modelName;
-      mi.Model := FModels[i].modelName;
-      mi.Version := FModels[i].version;
-      mi.RadioItem := True;
-      mi.AutoCheck := True;
-      mi.GroupIndex := 100;
-      mi.Engine := FReplicate;
-      miGenerator.Add(mi)
-    end;
+    AddModels(FReplicate, 'Replicate');
 
 {      TTask.Run(procedure ()
       var
@@ -150,7 +132,19 @@ begin
   if not FApiKeyStore.LoadApiKey('X_AI').IsEmpty then
   begin
     FXAI := TImageGenerationXAI.Create(FApiKeyStore.LoadApiKey('X_AI'){ {'http://192.168.1.18:8080'});
-    FModels := FXAI.ModelInfo;
+    AddModels(FXAI, 'xAI');
+
+  end;
+  if not FApiKeyStore.LoadApiKey('Recraft_APIKey').IsEmpty then
+  begin
+    FRecraft := TImageGenerationRecraft.Create(FApiKeyStore.LoadApiKey('Recraft_APIKey'));
+    AddModels(FRecraft, 'Recraft');
+  end;
+
+//  if not FApiKeyStore.LoadApiKey('X_AI').IsEmpty then
+{  begin
+    FImagen := TImageGenerationImagen.Create(FApiKeyStore.LoadApiKey('X_AI'){ {'http://192.168.1.18:8080'}//);
+{    FModels := FImagen.ModelInfo;
     for I := 0 to FModels.Count - 1 do
     begin
       mi := TModelMenuItem.Create(nil);
@@ -160,11 +154,10 @@ begin
       mi.RadioItem := True;
       mi.AutoCheck := True;
       mi.GroupIndex := 100;
-      mi.Engine := FXAI;
+      mi.Engine := FImagen;
       miGenerator.Add(mi)
     end;
-
-  end;
+  end; }
   FCurrentImage := nil;
 end;
 
@@ -209,6 +202,8 @@ begin
   FreeAndNil(FImageList);
   FreeAndNil(FOpenAI);
   FreeAndNil(FReplicate);
+  FreeAndNil(FXAI);
+  FreeAndNil(FRecraft);
 end;
 
 procedure TfrmImageGenerator.FormResize(Sender: TObject);
@@ -219,9 +214,10 @@ end;
 procedure TfrmImageGenerator.btnExecuteClick(Sender: TObject);
 var
   size : TDALLESize;
-  images : TGeneratedImagesClass;
   i : Integer;
   model : string;
+  promptText : string;
+  imageCount : Integer;
 begin
   if cboSize.Text = '256x256' then
   begin
@@ -252,7 +248,7 @@ begin
   for i := 0 to miGenerator.Count - 1 do
   begin
     var mi := miGenerator.Items[i];
-    if mi is TModelMenuItem and mi.Checked then
+    if (mi is TModelMenuItem) and mi.Checked then
     begin
       model := (mi as TModelMenuItem).Model;
       FImageGenerator := (mi as TModelMenuItem).Engine;
@@ -260,85 +256,153 @@ begin
     end
   end;
 
-  btnExecute.Enabled := False;
-  try
-    images := FImageGenerator.Generate(mmoImagePrompt.Lines.Text, seImageCount.Value, size, model);
-  except
-    on e: Exception do
+  if not Assigned(FImageGenerator) then
   begin
-      ShowMessage(e.Message);
-      btnExecute.Enabled := True;
-      Exit;
-    end;
+    ShowMessage('Choose a model from the Generator menu first.');
+    Exit;
   end;
 
+  FBusy := True;
+  btnExecute.Enabled := False;
+  promptText := mmoImagePrompt.Lines.Text;
+  imageCount := seImageCount.Value;
+  // Generation can take minutes, so it must not run on the main thread.
   TTask.Run(procedure ()
+  var
+    images : TGeneratedImagesClass;
+    errorText : string;
   begin
+    try
+      images := FImageGenerator.Generate(promptText, imageCount, size, model);
+    except
+      on e: Exception do
+      begin
+        errorText := e.Message;
+        TThread.Synchronize(nil, procedure ()
+        begin
+          RequestFinished(errorText);
+        end);
+        Exit;
+      end;
+    end;
     UpdateImages(images);
   end);
 end;
 
-procedure TfrmImageGenerator.UpdateImages(images : TGeneratedImagesClass);
+procedure TfrmImageGenerator.AddModels(AEngine: TBaseImageGeneration; const AProviderName: string);
 var
-  i : Integer;
+  LInfo: TImageModelInfo;
+  mi: TModelMenuItem;
+  LNote: TMenuItem;
 begin
   try
-    for i := 0 to length(images.data) - 1 do
+    // Some providers fetch this list over the network, so it can fail - a
+    // rejected key, for instance. That must not stop the others being offered.
+    for LInfo in AEngine.ModelInfo do
     begin
-       if not Assigned(images.data[i]) then
-         continue;
-      var imageURL : string := images.data[i].url;
-      TTask.Run(procedure ()
-      var
-        NetRequest : TNetHTTPRequest;
-        NetClient : TNetHTTPClient;
-        memStream : TMemoryStream;
-        png : TImage;
-      begin
-        NetRequest := nil;
-        NetClient := nil;
-        memStream := nil;
-        png := nil;
-        try
-          CoInitialize(nil);
-          memStream := TMemoryStream.Create;
-          NetClient := TNetHTTPClient.Create(nil);
-          NetRequest := TNetHTTPRequest.Create(nil);
-          NetRequest.Client := NetClient;
-          NetRequest.Get(imageURL, memStream);
-          png := TImage.Create(nil);
-          png.Width := 512;
-          png.Height := 512;
-          png.Proportional := True;
-          png.Stretch := True;
-          png.PopupMenu := pmPopupMenu;
-          png.OnContextPopup := Image1ContextPopup;
-          png.Picture.LoadFromStream(memStream);
-          TThread.Synchronize(nil, procedure ()
-          begin
-            FImageList.Add(png);
-            png.Parent := ScrollBox;
-            AddImageToScrollBox(ImageWidth,ImageHeight, 10);
-          end
-          );
-{          var balance := FReplicate.GetBalance;}
-          TThread.Synchronize(nil, procedure ()
-          begin
-//            Label2.Caption := 'Balance: ' + FormatFloat('$0.00', balance);
-            btnExecute.Enabled := True;
-          end
-          );
-        finally
-          CoUninitialize;
-          FreeAndNil(memStream);
-          FreeAndNil(NetRequest);
-          FreeAndNil(NetClient);
-        end;
-      end);
+      mi := TModelMenuItem.Create(nil);
+      mi.Caption := LInfo.modelName;
+      mi.Model := LInfo.modelName;
+      mi.Version := LInfo.version;
+      mi.RadioItem := True;
+      mi.AutoCheck := True;
+      mi.GroupIndex := 100;
+      mi.Engine := AEngine;
+      miGenerator.Add(mi);
     end;
-  finally
-    FreeAndNil(images);
+  except
+    on E: Exception do
+    begin
+      LNote := TMenuItem.Create(nil);
+      LNote.Caption := Format('%s unavailable: %s', [AProviderName, E.Message]);
+      LNote.Enabled := False;
+      miGenerator.Add(LNote);
+    end;
   end;
+end;
+
+// The worker thread uses the engines this form owns, so the form has to
+// outlive the request.
+function TfrmImageGenerator.CloseQuery: Boolean;
+begin
+  Result := inherited CloseQuery;
+  if Result and FBusy then
+  begin
+    ShowMessage('An image is still being generated. Please wait for it to finish.');
+    Result := False;
+  end;
+end;
+
+// Main thread only. Every request ends here, whether it worked or not.
+procedure TfrmImageGenerator.RequestFinished(const AError: string);
+begin
+  FBusy := False;
+  btnExecute.Enabled := True;
+  if AError <> '' then
+    ShowMessage(AError);
+end;
+
+// Main thread only.
+procedure TfrmImageGenerator.ShowImage(AData: TMemoryStream);
+var
+  LImage : TImage;
+begin
+  if IsSvgData(AData) then
+    raise Exception.Create('This model returns SVG, which this demo cannot display. Choose a raster model.');
+  LImage := TImage.Create(nil);
+  FImageList.Add(LImage);
+  try
+    LImage.Picture.LoadFromStream(AData);
+  except
+    FImageList.Remove(LImage); // frees it
+    raise;
+  end;
+  LImage.Proportional := True;
+  LImage.Stretch := True;
+  LImage.PopupMenu := pmPopupMenu;
+  LImage.OnContextPopup := Image1ContextPopup;
+  LImage.Parent := ScrollBox;
+  AddImageToScrollBox(ImageWidth, ImageHeight, 10);
+end;
+
+// Runs on a worker thread and frees images.
+procedure TfrmImageGenerator.UpdateImages(images : TGeneratedImagesClass);
+var
+  LItem : TDataClass;
+  LData : TMemoryStream;
+  LShown : Integer;
+  LErrors : string;
+begin
+  LShown := 0;
+  LErrors := '';
+  try
+    for LItem in images.data do
+    begin
+      try
+        LData := LoadImageData(LItem);
+        try
+          TThread.Synchronize(nil, procedure ()
+          begin
+            ShowImage(LData);
+          end);
+          Inc(LShown);
+        finally
+          LData.Free;
+        end;
+      except
+        on E: Exception do
+          LErrors := LErrors + E.Message + sLineBreak;
+      end;
+    end;
+    if (LShown = 0) and (LErrors = '') then
+      LErrors := 'The provider returned no images.';
+  finally
+    images.Free;
+  end;
+  TThread.Synchronize(nil, procedure ()
+  begin
+    RequestFinished(LErrors.Trim);
+  end);
 end;
 
 procedure TfrmImageGenerator.miAPIKeysClick(Sender: TObject);
@@ -355,7 +419,7 @@ end;
 
 procedure TfrmImageGenerator.miExitClick(Sender: TObject);
 begin
-  Application.Terminate;
+  Close; // not Application.Terminate, which skips CloseQuery
 end;
 
 procedure TfrmImageGenerator.Image1ContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);

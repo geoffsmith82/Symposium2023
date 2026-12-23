@@ -149,7 +149,7 @@ begin
   try
     Assert.IsTrue(LResp.TryGetValue<TJSONArray>('result.contents', LContents),
       'resources/read should return contents');
-    Assert.AreEqual(1, LContents.Count);
+    Assert.AreEqual(1, Integer(LContents.Count));
     LContent := LContents.Items[0] as TJSONObject;
     Assert.AreEqual('memory://greeting', LContent.GetValue<string>('uri'));
     Assert.AreEqual('text/plain', LContent.GetValue<string>('mimeType'));
@@ -182,7 +182,7 @@ begin
   LResp := Call('prompts/get', '{"name":"greet","arguments":{"name":"Geoff","place":"Bendigo"}}');
   try
     Assert.IsTrue(LResp.TryGetValue<TJSONArray>('result.messages', LMessages));
-    Assert.AreEqual(1, LMessages.Count);
+    Assert.AreEqual(1, Integer(LMessages.Count));
     LText := (LMessages.Items[0] as TJSONObject).GetValue<string>('content.text');
     Assert.AreEqual('Hello Geoff, welcome to Bendigo!', LText,
       'Prompt {variables} should be substituted from arguments');

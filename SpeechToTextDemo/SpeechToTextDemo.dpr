@@ -51,6 +51,7 @@ uses
   uDALLe2.DTO in '..\Libs\ImageGeneration\uDALLe2.DTO.pas',
   uImageGeneration.OpenAI in '..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas',
   uImageGeneration.XAI in '..\Libs\ImageGeneration\uImageGeneration.XAI.pas',
+  uImageGeneration.Recraft in '..\Libs\ImageGeneration\uImageGeneration.Recraft.pas',
   uImageGeneration.Replicate in '..\Libs\ImageGeneration\uImageGeneration.Replicate.pas',
   uTTS in '..\Libs\TextToSpeech\uTTS.pas',
   uTTS.OpenAI in '..\Libs\TextToSpeech\uTTS.OpenAI.pas',

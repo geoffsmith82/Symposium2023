@@ -199,6 +199,7 @@ procedure TfrmVoiceRecognition.ShowSpeaking;
 begin
   VirtualImage1.ImageIndex := 1;
   VirtualImage1.Update;
+  Randomize;
 end;
 
 procedure TfrmVoiceRecognition.ShowThinking;
@@ -512,7 +513,7 @@ begin
   sbMessagesView.ScrollInView(bubble);
   ShowSpeaking;
   FTextToSpeechEngines.ActiveEngine.OnFinishedPlaying := OnFinishedPlaying;
-  FTextToSpeechEngines.ActiveEngine.PlayText(ChatResponse.Content, 'Olivia');
+  FTextToSpeechEngines.ActiveEngine.PlayText(ChatResponse.Content, 'nova');
 end;
 
 procedure TfrmVoiceRecognition.OnFinishedPlaying(Sender: TObject);
