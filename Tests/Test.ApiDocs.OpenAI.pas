@@ -50,7 +50,12 @@ type
   TOpenAIMediaDocTests = class
   public
     [Test] procedure Image_Models_Are_Not_Shut_Down;
-    [Test] procedure Speech_Request_Always_Names_A_Voice;
+    [Test] procedure Speech_Request_Matches;
+    [Test] procedure Speech_Audio_Is_Returned;
+    [Test] procedure Speech_Voices_Are_Current;
+    [Test] procedure Speech_Without_Audio_Is_Explained;
+    [Test] procedure Speech_Cut_Short_Is_Raised;
+    [Test] procedure Speech_Error_Is_Raised;
     [Test] procedure Transcription_Returns_The_Text;
     [Test] procedure Transcription_Error_Raises;
     [Test] procedure Transcription_Accepts_Flac_And_Ogg;
@@ -78,6 +83,7 @@ uses
   uImageGeneration.OpenAI,
   uEmbeddings,
   uEmbeddings.Microsoft.OpenAI,
+  uTTS,
   uTTS.OpenAI,
   uSTT.OpenAI.Whisper.Online,
   Intelligence.Providers,
@@ -599,27 +605,117 @@ begin
   end;
 end;
 
-procedure TOpenAIMediaDocTests.Speech_Request_Always_Names_A_Voice;
+// tts-1, tts-1-hd and gpt-4o-mini-tts, and with them every model of
+// /v1/audio/speech, shut down on 6 January 2027. See
+// https://developers.openai.com/api/docs/guides/audio-chat-completions
+function Speak(AStatusCode: Integer; const AReply, AVoice: string; out ARequest, ABody: string): string;
 var
   LServer: TLocalServer;
   LTTS: TOpenAITextToSpeech;
+  LAudio: TMemoryStream;
+  LBytes: TBytes;
 begin
-  // model, input and voice are all required
+  LAudio := nil;
   LServer := TLocalServer.Create(
     function(const ARequest, ABody: string; var AStatus: Integer): string
     begin
-      Result := 'mp3';
+      AStatus := AStatusCode;
+      Result := AReply;
     end);
   LTTS := TOpenAITextToSpeech.Create('dummy-key');
   try
     LTTS.BaseURL := LServer.URL;
-    LTTS.TextToSpeech('hello').Free;
-    Assert.AreEqual('POST /v1/audio/speech', LServer.Request(0));
-    Assert.Contains(LServer.Body(0), '"voice":"nova"');
+    LAudio := LTTS.TextToSpeech('Is it "raining"?', AVoice);
+    ARequest := LServer.Request(0);
+    ABody := LServer.Body(0);
+    Assert.AreEqual(0, Integer(LAudio.Position));
+    SetLength(LBytes, LAudio.Size);
+    LAudio.ReadBuffer(LBytes, Length(LBytes));
+    Result := TEncoding.ASCII.GetString(LBytes);
   finally
+    LAudio.Free;
     LTTS.Free;
     LServer.Free;
   end;
+end;
+
+const
+  // 'sound' in base64
+  SPOKEN = '{"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":null,' +
+    '"refusal":null,"audio":{"id":"a1","data":"c291bmQ=","expires_at":1,"transcript":"Is it raining?"}}}]}';
+
+procedure TOpenAIMediaDocTests.Speech_Request_Matches;
+var
+  LRequest, LText: string;
+  LBody: TJSONValue;
+begin
+  Speak(200, SPOKEN, '', LRequest, LText);
+  Assert.AreEqual('POST /v1/chat/completions', LRequest);
+  LBody := TJSONObject.ParseJSONValue(LText);
+  try
+    Assert.AreEqual('gpt-audio-1.5', LBody.GetValue<string>('model', ''));
+    Assert.AreEqual('["text","audio"]', LBody.FindValue('modalities').ToJSON);
+    Assert.AreEqual('marin', LBody.GetValue<string>('audio.voice', ''));
+    Assert.AreEqual('mp3', LBody.GetValue<string>('audio.format', ''));
+    // The text is material to read, so the instruction has to come first
+    Assert.AreEqual('developer', LBody.GetValue<string>('messages[0].role', ''));
+    Assert.AreEqual('user', LBody.GetValue<string>('messages[1].role', ''));
+    Assert.Contains(LBody.GetValue<string>('messages[1].content', ''), 'Is it "raining"?');
+  finally
+    LBody.Free;
+  end;
+end;
+
+procedure TOpenAIMediaDocTests.Speech_Audio_Is_Returned;
+var
+  LRequest, LBody: string;
+begin
+  Assert.AreEqual('sound', Speak(200, SPOKEN, 'cedar', LRequest, LBody));
+  Assert.Contains(LBody, '"voice":"cedar"');
+end;
+
+procedure TOpenAIMediaDocTests.Speech_Voices_Are_Current;
+var
+  LTTS: TOpenAITextToSpeech;
+  LVoice: TVoiceInfo;
+  LNames: string;
+begin
+  LTTS := TOpenAITextToSpeech.Create('dummy-key');
+  try
+    for LVoice in LTTS.Voices do
+      LNames := LNames + LVoice.VoiceId + ' ';
+    Assert.AreEqual('alloy ash ballad coral echo sage shimmer verse marin cedar', LNames.Trim);
+    Assert.Contains(LNames, LTTS.DefaultVoice + ' ');
+  finally
+    LTTS.Free;
+  end;
+end;
+
+procedure CheckSpeechError(AStatusCode: Integer; const AReply, AExpected: string);
+begin
+  Assert.WillRaiseWithMessageRegex(
+    procedure
+    var
+      LRequest, LBody: string;
+    begin
+      Speak(AStatusCode, AReply, '', LRequest, LBody);
+    end, Exception, AExpected);
+end;
+
+procedure TOpenAIMediaDocTests.Speech_Without_Audio_Is_Explained;
+begin
+  CheckSpeechError(200, '{"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"I cannot say that"}}]}',
+    'I cannot say that');
+end;
+
+procedure TOpenAIMediaDocTests.Speech_Cut_Short_Is_Raised;
+begin
+  CheckSpeechError(200, SPOKEN.Replace('"stop"', '"length"'), 'too long');
+end;
+
+procedure TOpenAIMediaDocTests.Speech_Error_Is_Raised;
+begin
+  CheckSpeechError(401, '{"error":{"message":"Incorrect API key"}}', 'Incorrect API key');
 end;
 
 function Transcribe(AStatusCode: Integer; const AReply: string): string;

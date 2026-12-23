@@ -82,7 +82,7 @@ begin
   LInfo.DefaultModel := DEFAULT_MODEL_OPENAI;
   LInfo.DefaultEmbeddingModel := DEFAULT_EMBEDDING_MODEL_OPENAI;
   LInfo.DefaultImageModel := 'gpt-image-2.6-flare';
-  LInfo.DefaultVoice := 'alloy';
+  LInfo.DefaultVoice := 'marin';
   LInfo.DefaultTranscribeModel := 'gpt-transcribe';
   LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings,
     icImageGeneration, icTextToSpeech, icSpeechToText];

@@ -70,7 +70,7 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 
 Every client was compared with its vendor's documentation. The mismatches are fixed and covered by `Tests/Test.ApiDocs.*.pas`, which play the service on 127.0.0.1. Nothing was checked against the live services.
 
-- [ ] **OpenAI TTS** — `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` shut down on 6 January 2027. The replacement is the Realtime API, which is a different protocol
+- [x] **OpenAI TTS** — moved from `/v1/audio/speech`, which ends on 6 January 2027, to `gpt-audio-1.5` on Chat Completions. The voices `nova`, `onyx` and `fable` are gone
 - [ ] **Google Custom Search** — closes on 1 January 2027 (`uGoogleCustomSearch.pas`)
 - [ ] **ElevenLabs** — the default voices end on 31 December 2026; `Weather/frmWeatherMain.pas` has a fixed voice id
 - [x] **Imagen** — replaced by `uImageGeneration.Gemini.pas` (Nano Banana models) and added to both image demos
