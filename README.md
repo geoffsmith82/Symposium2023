@@ -63,17 +63,31 @@ The example programs below is an attempt to demonstrate the capabilities availab
 	
 ### Project Supports LLM Features
 
-| Feature              | GPT-5.3 | Azure OpenAI Service | Groq | xAI's Grok | Anthropic's Claude | Google's Gemini | Mistral | DeekSeek |
-|----------------------|--------|-----------------------|------|------------|--------------------|-----------------|--------|----------|
-| **Vision Support**   | ✔     |   ✔                  | ✔    | ✔         | ✔                 |  ✔              |  ✔    |  *       |
-| **Function Calling** | ✔     |   ✔                  | ✔    | ✔         | ✔                 |  ✔              |  ✔    |  ✔      |
-| **Image Generation** |        |                      |       | ✔ %       |                    |                  |       |          |
-| **Audio Output**     |        |                      |       |            |                    |                  |       |          |
-| **Structured Outputs**| ✔     |                      | ✔   | ✔        |                    |                  | ✔    |  ✔      |
- 
- *Feature not currently supported/implementated
- 
- % Supported via separate Image Generation API.
+| Provider | Streaming | Vision Support | Function Calling | Structured Outputs | Image Generation | Audio Output |
+|----------|:---------:|:--------------:|:----------------:|:------------------:|:----------------:|:------------:|
+| **OpenAI**               | ✔ | ✔   | ✔   | ✔   | ✔ % | ✔ % |
+| **Azure OpenAI Service** | ✔ | ✔   | ✔   | ✔   |     |     |
+| **Anthropic's Claude**   | ✔ | ✔   | ✔   | ✔   |     |     |
+| **Google's Gemini**      | ✔ | ✔   | ✔   | ✔   | ✔ % |     |
+| **xAI's Grok**           | ✔ | ✔   | ✔   | ✔   | ✔ % |     |
+| **Mistral**              | ✔ | ✔   | ✔   | ✔   |     |     |
+| **Groq**                 | ✔ | ✔ # | ✔   | ✔ + |     |     |
+| **DeepSeek**             | ✔ | ✔ # | ✔   | *   |     |     |
+| **OpenRouter**           | ✔ | ✔ # | ✔ # | ✔ # |     |     |
+| **Hugging Face**         | ✔ | ✔ # | ✔ # |     |     |     |
+| **Ollama** (local)       | ✔ | ✔ # | ✔ # |     |     |     |
+
+A blank means the feature is not implemented in this project. The provider itself may still offer it.
+
+ \# Depends on the model you choose. For example, Groq's default model in this project does not accept images, and only DeepSeek's `deepseek-flash` does.
+
+ % Supported via a separate class: [image generation](./Libs/ImageGeneration) or [text to speech](./Libs/TextToSpeech).
+
+ \+ Cannot be used in the same request as function calling.
+
+ \* DeepSeek can return JSON, but does not enforce a schema.
+
+[Replicate](https://www.replicate.com) and [Recraft](https://www.recraft.ai) are supported for image generation only.
 	
 ### Questions / Need Help?	
    Create an issue and I will respond to it.
