@@ -130,7 +130,7 @@ type
     procedure tblSessionsAfterScroll(DataSet: TDataSet);
     procedure New1Click(Sender: TObject);
     procedure btnDeleteSessionClick(Sender: TObject);
-    procedure Model2Click(Sender: TObject);
+    procedure miModelClick(Sender: TObject);
     procedure btnDeleteMessageClick(Sender: TObject);
     procedure sbMessagesViewMouseWheel(Sender: TObject; Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint; var Handled: Boolean);
     procedure miAPIKeysClick(Sender: TObject);
@@ -147,6 +147,9 @@ type
     FOpenAI : TOpenAI;
     FApiKeyStore : TApiKeyStore;
 
+    function ModelOf(AItem: TMenuItem): string;
+    procedure SetupModelMenu;
+    function SelectedModel: string;
     procedure LoadAudioInputsMenu;
 
     procedure OnHandleSpeechRecognitionCompletion(const Text: string);
@@ -158,6 +161,7 @@ type
     procedure AsyncSendChatMessagesToOpenAI(ASessionID: Int64;
       AChatMessages: TObjectList<TChatMessage>;
       AOnMessageResults: TOnChatMessageMessageResults);
+    procedure OnHandleChatError(const AMessage: string);
     procedure OnFinishedPlaying(Sender: TObject);
     function AddMessage(const user:string; const msg: string): TBubbleText;
     function LastHeight: Integer;
@@ -422,6 +426,7 @@ begin
   SetupTextToSpeechEngines;
   SetupSpeechRecognitionEngines;
   LoadAudioInputsMenu;
+  SetupModelMenu;
   tblSessionsAfterScroll(tblSessions);
 end;
 
@@ -468,22 +473,51 @@ begin
     FreeAndNil(AChatMessages);
     Exit;
   end;
+  ChatConfig.model := SelectedModel;
   FStatus := TRecognitionStatus.rsThinking;
   ShowThinking;
   FTask := TTask.Run(procedure ()
                var
                  ChatResponse: TChatResponse;
+                 ErrorText: string;
                begin
-                 ChatResponse := FOpenAI.ChatCompletion(ChatConfig, AChatMessages);
-                 if not Assigned(AOnMessageResults) then
-                   raise Exception.Create('No Message Results Event given');
+                 try
+                   try
+                     ChatResponse := FOpenAI.ChatCompletion(ChatConfig, AChatMessages);
+                     if not Assigned(AOnMessageResults) then
+                       raise Exception.Create('No Message Results Event given');
+                   finally
+                     FreeAndNil(AChatMessages);
+                   end;
 
-                 TThread.Queue(nil, procedure
+                   TThread.Queue(nil, procedure
+                     begin
+                       AOnMessageResults(ASessionID, ChatResponse);
+                     end);
+                 except
+                   // Nobody waits for the task, so an error would go unseen
+                   on E: Exception do
                    begin
-                     AOnMessageResults(ASessionID, ChatResponse);
-                   end);
-                 FreeAndNil(AChatMessages);
+                     ErrorText := E.Message;
+                     TThread.Queue(nil, procedure
+                       begin
+                         if not Application.Terminated then
+                           OnHandleChatError(ErrorText);
+                       end);
+                   end;
+                 end;
                end);
+end;
+
+// Shows the error in the conversation, but does not store it, or it would be
+// sent to the model with the next question. The microphone stays off until
+// Start is pressed.
+procedure TfrmVoiceRecognition.OnHandleChatError(const AMessage: string);
+begin
+  StopListening;
+  FStatus := TRecognitionStatus.rsStopped;
+  sbMessagesView.ScrollInView(AddMessage('System', 'No answer: ' + AMessage +
+    sLineBreak + 'Press Start to carry on.'));
 end;
 
 procedure TfrmVoiceRecognition.OnHandleChatResponse(SessionID: Int64 ;ChatResponse: TChatResponse);
@@ -652,9 +686,43 @@ begin
   Application.Terminate;
 end;
 
-procedure TfrmVoiceRecognition.Model2Click(Sender: TObject);
+procedure TfrmVoiceRecognition.miModelClick(Sender: TObject);
 begin
-  FSettings.WriteString('Settings', 'Model', (Sender as TMenuItem).Caption);
+  // Not left to AutoCheck, which unticks the item that is already chosen
+  (Sender as TMenuItem).Checked := True;
+  FSettings.WriteString('Settings', 'Model', ModelOf(Sender as TMenuItem));
+end;
+
+// The caption is the model name, but the menu can put an & in it
+function TfrmVoiceRecognition.ModelOf(AItem: TMenuItem): string;
+begin
+  Result := StripHotkey(AItem.Caption);
+end;
+
+// Ticks the model that was chosen last time, or the default when there is none
+// or it is no longer offered
+procedure TfrmVoiceRecognition.SetupModelMenu;
+var
+  LSaved: string;
+  LItem: TMenuItem;
+begin
+  LSaved := StripHotkey(FSettings.ReadString('Settings', 'Model', ''));
+  for LItem in Model1 do
+    if ModelOf(LItem) = DEFAULT_MODEL_OPENAI then
+      LItem.Checked := True;
+  for LItem in Model1 do
+    if ModelOf(LItem) = LSaved then
+      LItem.Checked := True; // unticks the other
+end;
+
+function TfrmVoiceRecognition.SelectedModel: string;
+var
+  LItem: TMenuItem;
+begin
+  for LItem in Model1 do
+    if LItem.Checked then
+      Exit(ModelOf(LItem));
+  Result := DEFAULT_MODEL_OPENAI;
 end;
 
 procedure TfrmVoiceRecognition.New1Click(Sender: TObject);

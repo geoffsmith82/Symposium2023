@@ -109,15 +109,14 @@ begin
   lSpeechEngine := FSettings.ReadString('Speech', 'SelectedEngine', 'TWindowsSpeechService');
   FTextToSpeechEngine.SelectEngine(lSpeechEngine);
   FTextToSpeechEngine.ActiveMenuItem.Checked := True;
-  currentModel := FSettings.ReadString('ChatGPT', 'Model', DEFAULT_MODEL_OPENAI).Replace('&', '');
+  // Tick the model chosen last time, or the default when it is no longer offered
+  currentModel := FSettings.ReadString('ChatGPT', 'Model', '').Replace('&', '');
   for i := 0 to miModelMenu.Count - 1 do
-  begin
-    if miModelMenu.Items[i].Caption = currentModel then
-    begin
-      miModelMenu.Items[i].Click;
-      break;
-    end;
-  end;
+    if miModelMenu.Items[i].Caption.Replace('&', '') = DEFAULT_MODEL_OPENAI then
+      miModelMenu.Items[i].Checked := True;
+  for i := 0 to miModelMenu.Count - 1 do
+    if miModelMenu.Items[i].Caption.Replace('&', '') = currentModel then
+      miModelMenu.Items[i].Checked := True; // unticks the other
 end;
 
 procedure TForm1.FormDestroy(Sender: TObject);
@@ -131,6 +130,7 @@ function TForm1.SelectedModel: string;
 var
   i : Integer;
 begin
+  Result := DEFAULT_MODEL_OPENAI;
   for i := 0 to miModelMenu.Count - 1 do
   begin
     if miModelMenu.Items[i].Checked then
@@ -216,6 +216,8 @@ var
   modelMenuItem : TMenuItem;
 begin
   modelMenuItem := Sender as TMenuItem;
+  // Not left to AutoCheck, which unticks the item that is already chosen
+  modelMenuItem.Checked := True;
   FSettings.WriteString('ChatGPT', 'Model', modelMenuItem.Caption.Replace('&', ''));
 end;
 

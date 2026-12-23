@@ -306,12 +306,16 @@ object frmVoiceRecognition: TfrmVoiceRecognition
     object Model1: TMenuItem
       Caption = 'Model'
       object Model2: TMenuItem
-        Caption = 'gpt-6-luna'
-        OnClick = Model2Click
+        Caption = 'gpt-5.2'
+        GroupIndex = 20
+        RadioItem = True
+        OnClick = miModelClick
       end
       object gpt41: TMenuItem
-        Caption = 'gpt-5.2'
-        OnClick = Model2Click
+        Caption = 'gpt-6-luna'
+        GroupIndex = 20
+        RadioItem = True
+        OnClick = miModelClick
       end
     end
     object miSetup: TMenuItem

@@ -409,21 +409,18 @@ object Form1: TForm1
     object miModelMenu: TMenuItem
       Caption = 'Model'
       object miModelGpt52: TMenuItem
-        AutoCheck = True
         Caption = 'gpt-5.2'
         GroupIndex = 1
         RadioItem = True
         OnClick = miModelClick
       end
       object miModelGpt6Luna: TMenuItem
-        AutoCheck = True
         Caption = 'gpt-6-luna'
         GroupIndex = 1
         RadioItem = True
         OnClick = miModelClick
       end
       object miModelGpt62Sol: TMenuItem
-        AutoCheck = True
         Caption = 'gpt-6.2-sol'
         GroupIndex = 1
         RadioItem = True
