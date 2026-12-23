@@ -46,10 +46,6 @@ type
 
 implementation
 
-uses
-  FMX.Types
-  ;
-
 
 { TTSendThread }
 
@@ -128,7 +124,6 @@ begin
   end;
 
   LConnectURL := wsURL.ToString.TrimRight([';']).Replace('%3CREPLACEME%3E', url).TrimRight([';']);
-  Log.d(LConnectURL);
 
   FWebSocket.ExtraHeaders.Add('Origin: http://api.rev.ai');
 
