@@ -245,37 +245,33 @@ object frmVoiceRecognition: TfrmVoiceRecognition
     object miTextToSpeechEngine: TMenuItem
       Caption = 'Text to Speech Engine'
       object miMicrosoftSpeechEngine: TMenuItem
-        AutoCheck = True
         Caption = 'Microsoft'
         RadioItem = True
         OnClick = SelectSpeechEngine
       end
       object miAmazonSpeechEngine: TMenuItem
-        AutoCheck = True
         Caption = 'Amazon'
         RadioItem = True
         OnClick = SelectSpeechEngine
       end
       object miGoogleSpeechEngine: TMenuItem
-        AutoCheck = True
         Caption = 'Google'
         RadioItem = True
         OnClick = SelectSpeechEngine
       end
       object miElevenLabsSpeechEngine: TMenuItem
-        AutoCheck = True
         Caption = 'Eleven Labs'
         RadioItem = True
         OnClick = SelectSpeechEngine
       end
       object miWindowsSpeechEngine: TMenuItem
-        AutoCheck = True
         Caption = 'Windows'
         RadioItem = True
         OnClick = SelectSpeechEngine
       end
       object miOpenAiTextToSpeech: TMenuItem
         Caption = 'OpenAI'
+        RadioItem = True
         OnClick = SelectSpeechEngine
       end
     end

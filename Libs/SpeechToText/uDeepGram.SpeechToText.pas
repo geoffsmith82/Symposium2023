@@ -31,6 +31,7 @@ type
     procedure ProcessMessages; override;
     function EndMessage: string; override;
   public
+    URL : string;
     procedure WriteData(data: string); override;
     procedure WriteDataStream(m: TStream); override;
     procedure HandlePacket(const APacket: string); override;
@@ -55,6 +56,11 @@ procedure TDeepGramSendThread.WSOnRecv(Sender: TSslWebSocketCli;
 var
   LPacket: string;
 begin
+  if AFrame.Kind = wsfkClose then
+  begin
+    NoteClose(AFrame.Data);
+    Exit;
+  end;
   LPacket := APacket;
   TThread.Queue(Self, procedure()
   begin
@@ -95,6 +101,8 @@ end;
 
 procedure TDeepGramSendThread.WSOnConnected(Sender: TObject);
 begin
+  if not (Sender as TSslWebSocketCli).IsWSConnected then
+    Exit; // this event also reports a refusal
   TThread.Queue(Self, procedure()
   begin
     if Assigned(OnConnect) then
@@ -119,11 +127,10 @@ constructor TDeepGramSendThread.Create(CreateSuspended: Boolean; const deepgram_
 begin
   inherited Create(CreateSuspended);
   FDeepGram_Key := deepgram_key;
+  URL := 'wss://api.deepgram.com/v1/listen?sample_rate=16000&encoding=linear16';
 end;
 
 procedure TDeepGramSendThread.Connect;
-const
-  DEEPGRAM_WS_URL = 'https://api.deepgram.com/v1/listen?sample_rate=16000&encoding=linear16';
 begin
   FreeAndNil(FWebSocket);
   FWebSocket := TSslWebSocketCli.Create(nil);
@@ -134,7 +141,8 @@ begin
   FWebSocket.OnWSConnected := WSOnConnected;
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
   // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
-  FWebSocket.WSConnect(DEEPGRAM_WS_URL);
+  if not FWebSocket.WSConnect(URL) then
+    RaiseRefused('Deepgram', FWebSocket.StatusCode, FWebSocket.ReasonPhrase);
 end;
 
 procedure TDeepGramSendThread.WriteData(data: string);
@@ -150,7 +158,7 @@ end;
 
 function TDeepGramSendThread.Connected: Boolean;
 begin
-  Result := Assigned(FWebSocket) and FWebSocket.Connected;
+  Result := Assigned(FWebSocket) and FWebSocket.IsWSConnected;
 end;
 
 procedure TDeepGramSendThread.Disconnect;

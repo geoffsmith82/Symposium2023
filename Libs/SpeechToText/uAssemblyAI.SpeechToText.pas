@@ -18,6 +18,7 @@ type
   strict private
     FAssemblyai_key : string;
     FWebSocket : TSslWebSocketCli;
+    procedure NoteError(const APacket: string);
     procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
     procedure WSOnConnected(Sender: TObject);
     procedure WSOnDisconnected(Sender: TObject);
@@ -64,6 +65,8 @@ end;
 
 procedure TAssemblyAiSendThread.WSOnConnected(Sender: TObject);
 begin
+  if not (Sender as TSslWebSocketCli).IsWSConnected then
+    Exit; // this event also reports a refusal
   TThread.Queue(Self, procedure()
   begin
     if Assigned(OnConnect) then
@@ -105,7 +108,8 @@ begin
   FWebSocket.OnWSConnected := WSOnConnected;
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
   // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
-  FWebSocket.WSConnect(ASSEMBLYAI_WS_URL);
+  if not FWebSocket.WSConnect(ASSEMBLYAI_WS_URL) then
+    RaiseRefused('AssemblyAI', FWebSocket.StatusCode, FWebSocket.ReasonPhrase);
 end;
 
 procedure TAssemblyAiSendThread.WSOnSent(Sender: TSslWebSocketCli; var AFrame: TWebSocketOutgoingFrame);
@@ -113,11 +117,31 @@ begin
   Log.d('Sent');
 end;
 
+// {"type":"Error","error":"..."} comes just before the connection is closed
+procedure TAssemblyAiSendThread.NoteError(const APacket: string);
+var
+  LMessage: TJSONValue;
+begin
+  LMessage := TJSONObject.ParseJSONValue(APacket);
+  try
+    if LMessage is TJSONObject then
+      FErrorMessage := LMessage.GetValue<string>('error', FErrorMessage);
+  finally
+    LMessage.Free;
+  end;
+end;
+
 procedure TAssemblyAiSendThread.WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
 var
   LPacket: string;
 begin
+  if AFrame.Kind = wsfkClose then
+  begin
+    NoteClose(AFrame.Data);
+    Exit;
+  end;
   LPacket := APacket;
+  NoteError(LPacket);
   TThread.Queue(Self, procedure()
   begin
     HandlePacket(LPacket);
@@ -145,7 +169,7 @@ end;
 
 function TAssemblyAiSendThread.Connected: Boolean;
 begin
-  Result := Assigned(FWebSocket) and FWebSocket.Connected;
+  Result := Assigned(FWebSocket) and FWebSocket.IsWSConnected;
 end;
 
 procedure TAssemblyAiSendThread.Disconnect;

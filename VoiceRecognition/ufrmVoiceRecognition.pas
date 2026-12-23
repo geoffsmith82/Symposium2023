@@ -151,10 +151,12 @@ type
     procedure SetupModelMenu;
     function SelectedModel: string;
     procedure LoadAudioInputsMenu;
+    procedure AudioInputClick(Sender: TObject);
 
     procedure OnHandleSpeechRecognitionCompletion(const Text: string);
     procedure OnHandleConnect(Connection: TObject);
     procedure OnHandleDisconnect(Connection: TObject);
+    procedure OnRecognitionError(const AMessage: string);
     procedure SetupTextToSpeechEngines;
     procedure SetupSpeechRecognitionEngines;
     procedure OnHandleChatResponse(SessionID: Int64 ;ChatResponse: TChatResponse);
@@ -190,13 +192,27 @@ uses ufrmChatSession,
 
 procedure TfrmVoiceRecognition.SelectSpeechEngine(Sender: TObject);
 begin
+  // Not left to AutoCheck, which unticks the item that is already chosen
+  (Sender as TMenuItem).Checked := True;
   FTextToSpeechEngines.SelectEngine(Sender as TMenuItem);
   FSettings.WriteString('Speech', 'SelectedTextToSpeechEngine', FTextToSpeechEngines.ActiveEngine.ClassName);
 end;
 
 procedure TfrmVoiceRecognition.SelectSpeechRecognitionClick(Sender: TObject);
+var
+  LListening: Boolean;
 begin
+  (Sender as TMenuItem).Checked := True;
+  if Sender = FSpeechRecognitionEngines.ActiveMenuItem then
+    Exit;
+  // The old engine has to finish and the new one to start, or nothing would
+  // act on what is said next
+  LListening := FShouldBeListening;
+  if LListening then
+    StopListening;
   FSpeechRecognitionEngines.SelectEngine(Sender as TMenuItem);
+  if LListening then
+    StartListening;
   FSettings.WriteString('Speech', 'SelectedRecognitionEngine', FSpeechRecognitionEngines.ActiveEngine.ClassName);
 end;
 
@@ -338,8 +354,14 @@ var
   devices : TAudioDevices;
 begin
   miAudioInput.Clear;
-  lAudioInput := FSettings.ReadInteger('Audio', 'Input', 0);
   devices := FAudio.GetAvailableDevices;
+  // Saved by name, as the numbers change when a device is plugged in or out.
+  // The first is used when none was chosen or it is not there now. Windows cuts
+  // long names short, perhaps after a space, which an ini file does not keep.
+  lAudioInput := 0;
+  for i := 0 to Length(devices) - 1 do
+    if Trim(StripHotkey(devices[i].DeviceName)) = Trim(FSettings.ReadString('Audio', 'InputName', '')) then
+      lAudioInput := i;
   for i := 0 to Length(devices) - 1 do
   begin
     mi := TMenuItem.Create(nil);
@@ -352,9 +374,21 @@ begin
     end;
     mi.GroupIndex := 10;
     mi.RadioItem := True;
-    mi.AutoCheck := True;
+    mi.OnClick := AudioInputClick;
     miAudioInput.Add(mi);
   end;
+end;
+
+procedure TfrmVoiceRecognition.AudioInputClick(Sender: TObject);
+var
+  LItem: TMenuItem;
+begin
+  LItem := Sender as TMenuItem;
+  LItem.Checked := True;
+  FSettings.WriteString('Audio', 'InputName', StripHotkey(LItem.Caption));
+  FAudio.SelectDevice(LItem.Tag);
+  if FShouldBeListening then
+    FAudio.Start; // again, now with this device
 end;
 
 procedure TfrmVoiceRecognition.SetupTextToSpeechEngines;
@@ -363,7 +397,10 @@ var
 begin
   FTextToSpeechEngines.RegisterEngine(TMicrosoftCognitiveService.Create(FApiKeyStore.LoadApiKey('ms_cognative_service_resource_key'), 'australiaeast.tts.speech.microsoft.com'), miMicrosoftSpeechEngine);
   FTextToSpeechEngines.RegisterEngine(TElevenLabsService.Create(FApiKeyStore.LoadApiKey('ElevenLabsAPIKey')), miElevenLabsSpeechEngine);
-  FTextToSpeechEngines.RegisterEngine(TAmazonPollyService.Create(FApiKeyStore.LoadApiKey('AWSAccessKey'), FApiKeyStore.LoadApiKey('AWSSecretkey'), FApiKeyStore.LoadSetting('AWSRegion')), miAmazonSpeechEngine);
+  // Without a region the service cannot be created, which would stop FormCreate
+  miAmazonSpeechEngine.Enabled := not FApiKeyStore.LoadSetting('AWSRegion').IsEmpty;
+  if miAmazonSpeechEngine.Enabled then
+    FTextToSpeechEngines.RegisterEngine(TAmazonPollyService.Create(FApiKeyStore.LoadApiKey('AWSAccessKey'), FApiKeyStore.LoadApiKey('AWSSecretkey'), FApiKeyStore.LoadSetting('AWSRegion')), miAmazonSpeechEngine);
   FTextToSpeechEngines.RegisterEngine(TWindowsSpeechService.Create, miWindowsSpeechEngine);
   FTextToSpeechEngines.RegisterEngine(TGoogleSpeechService.Create(FApiKeyStore.LoadApiKey('google_clientid'), FApiKeyStore.LoadApiKey('google_clientsecret'), 'ADUG Demo', '', FSettings), miGoogleSpeechEngine);
   FTextToSpeechEngines.RegisterEngine(TOpenAITextToSpeech.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey')), miOpenAiTextToSpeech);
@@ -383,18 +420,21 @@ var
 begin
   lRevAi := TRevAiRecognition.Create(FApiKeyStore.LoadApiKey('revai_key'));
   lRevAi.OnHandleSpeechRecognitionCompletion := OnHandleSpeechRecognitionCompletion;
+  lRevAi.OnError := OnRecognitionError;
   lRevAi.OnConnect := OnHandleConnect;
   lRevAi.OnDisconnect := OnHandleDisconnect;  
   FSpeechRecognitionEngines.RegisterEngine(lRevAi, miRevAI);
 
   lAssemblyAi := TAssemblyAiRecognition.Create(FApiKeyStore.LoadApiKey('assemblyai_key'));
   lAssemblyAi.OnHandleSpeechRecognitionCompletion := OnHandleSpeechRecognitionCompletion;
+  lAssemblyAi.OnError := OnRecognitionError;
   lAssemblyAi.OnConnect := OnHandleConnect;
   lAssemblyAi.OnDisconnect := OnHandleDisconnect;
   FSpeechRecognitionEngines.RegisterEngine(lAssemblyAi, miAssemblyAI);
 
   lDeepGram := TDeepGramRecognition.Create(FApiKeyStore.LoadApiKey('deepgram_key'));
   lDeepGram.OnHandleSpeechRecognitionCompletion := OnHandleSpeechRecognitionCompletion;
+  lDeepGram.OnError := OnRecognitionError;
   lDeepGram.OnConnect := OnHandleConnect;
   lDeepGram.OnDisconnect := OnHandleDisconnect;
   FSpeechRecognitionEngines.RegisterEngine(lDeepGram, miDeepGram);
@@ -451,6 +491,19 @@ end;
 procedure TfrmVoiceRecognition.OnHandleDisconnect(Connection: TObject);
 begin
   FConnected := False;
+end;
+
+procedure TfrmVoiceRecognition.OnRecognitionError(const AMessage: string);
+begin
+  if Application.Terminated then
+    Exit;
+  if FShouldBeListening then
+  begin
+    StopListening;
+    FStatus := TRecognitionStatus.rsStopped;
+  end;
+  sbMessagesView.ScrollInView(AddMessage('System', 'Could not listen: ' + AMessage +
+    sLineBreak + 'Press Start to try again.'));
 end;
 
 procedure TfrmVoiceRecognition.miAPIKeysClick(Sender: TObject);

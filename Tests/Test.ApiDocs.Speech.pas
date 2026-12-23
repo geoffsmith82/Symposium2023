@@ -62,6 +62,8 @@ type
     [Test] procedure End_Of_Recording_Is_Announced_After_The_Audio;
     [Test] procedure Each_Service_Has_Its_End_Message;
     [Test] procedure Deepgram_Joins_The_Final_Parts;
+    [Test] procedure Refused_Connection_Is_Reported_Once;
+    [Test] procedure Close_With_An_Error_Is_Noted;
     [Test] procedure AssemblyAI_Reports_The_End_Of_A_Turn;
     [Test] procedure RevAI_Joins_The_Elements;
   end;
@@ -850,6 +852,81 @@ end;
 procedure TStreamingSpeechDocTests.Hear(const AText: string);
 begin
   FHeard := FHeard + '[' + AText + ']';
+end;
+
+procedure TStreamingSpeechDocTests.Refused_Connection_Is_Reported_Once;
+var
+  LServer: TLocalServer;
+  LThread: TDeepGramSendThread;
+  LRecording, I: Integer;
+  LAudio: TMemoryStream;
+
+  procedure Wait(AMilliseconds: Integer);
+  var
+    LStart: UInt64;
+  begin
+    LStart := TThread.GetTickCount64;
+    while TThread.GetTickCount64 - LStart < UInt64(AMilliseconds) do
+      CheckSynchronize(10);
+  end;
+
+begin
+  FHeard := '';
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      AStatus := 401;
+      Result := '{"err_code":"INVALID_AUTH","err_msg":"Invalid credentials."}';
+    end);
+  LThread := TDeepGramSendThread.Create(True, 'wrong');
+  try
+    LThread.URL := LServer.URL + '/v1/listen';
+    LThread.OnError := Hear;
+    LThread.Start;
+    // It must be possible to try again after the recording has ended
+    for LRecording := 1 to 2 do
+    begin
+      FHeard := '';
+      for I := 1 to 5 do
+      begin
+        LAudio := TMemoryStream.Create;
+        LAudio.Size := 3200;
+        LThread.Add(LAudio);
+      end;
+      Wait(700);
+      Assert.Contains(FHeard, '401');
+      Assert.AreEqual(1, FHeard.CountChar('['), FHeard);
+      Assert.AreEqual(LRecording, LServer.CountOf('GET '));
+      LThread.Finish;
+    end;
+  finally
+    LThread.Free;
+    LServer.Free;
+  end;
+end;
+
+type
+  // NoteClose and FProblem are protected
+  TPeekClose = class(TDeepGramSendThread);
+
+procedure TStreamingSpeechDocTests.Close_With_An_Error_Is_Noted;
+var
+  LThread: TDeepGramSendThread;
+  LData: TBytesStream;
+begin
+  LThread := TDeepGramSendThread.Create(True, 'k');
+  LData := TBytesStream.Create(TBytes.Create($03, $E8)); // 1000
+  try
+    TPeekClose(LThread).NoteClose(LData);
+    Assert.AreEqual('', TPeekClose(LThread).FProblem);
+    LData.Free;
+    LData := TBytesStream.Create(TBytes.Create($03, $F0, Ord('n'), Ord('o'))); // 1008
+    TPeekClose(LThread).NoteClose(LData);
+    Assert.Contains(TPeekClose(LThread).FProblem, '1008 no');
+  finally
+    LData.Free;
+    LThread.Free;
+  end;
 end;
 
 procedure TStreamingSpeechDocTests.Deepgram_Joins_The_Final_Parts;

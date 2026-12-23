@@ -67,6 +67,8 @@ end;
 
 procedure TRevAiSendThread.WSOnConnected(Sender: TObject);
 begin
+  if not (Sender as TSslWebSocketCli).IsWSConnected then
+    Exit; // this event also reports a refusal
   TThread.Queue(Self, procedure()
   begin
     if Assigned(OnConnect) then
@@ -136,15 +138,20 @@ begin
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
   // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
   FReady := False;
-  FWebSocket.WSConnect(LConnectURL);
+  if not FWebSocket.WSConnect(LConnectURL) then
+    RaiseRefused('Rev AI', FWebSocket.StatusCode, FWebSocket.ReasonPhrase);
   // No audio may be sent before the "connected" message
   LWaited := 0;
-  while not FReady and FWebSocket.Connected and not Terminated and (LWaited < 5000) do
+  while not FReady and Connected and not Terminated and (LWaited < 5000) do
   begin
     FWebSocket.ProcessMessages;
     Sleep(20);
     Inc(LWaited, 20);
   end;
+  if not FReady and (FProblem = '') then
+    FProblem := 'Rev AI did not start the session';
+  if FProblem <> '' then
+    raise Exception.Create(FProblem);
 end;
 
 function TRevAiSendThread.CreateFinalResult(jsonA : TJSONArray):string;
@@ -163,6 +170,11 @@ procedure TRevAiSendThread.WSOnRecv(Sender: TSslWebSocketCli; const APacket: Str
 var
   LPacket: string;
 begin
+  if AFrame.Kind = wsfkClose then
+  begin
+    NoteClose(AFrame.Data);
+    Exit;
+  end;
   LPacket := APacket;
   if LPacket.Contains('"connected"') then
     FReady := True;
@@ -190,7 +202,7 @@ end;
 
 function TRevAiSendThread.Connected: Boolean;
 begin
-  Result := Assigned(FWebSocket) and FWebSocket.Connected;
+  Result := Assigned(FWebSocket) and FWebSocket.IsWSConnected;
 end;
 
 procedure TRevAiSendThread.Disconnect;
