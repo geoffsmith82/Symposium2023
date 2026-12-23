@@ -306,11 +306,11 @@ object frmVoiceRecognition: TfrmVoiceRecognition
     object Model1: TMenuItem
       Caption = 'Model'
       object Model2: TMenuItem
-        Caption = 'gpt-4o-mini'
+        Caption = 'gpt-6-luna'
         OnClick = Model2Click
       end
       object gpt41: TMenuItem
-        Caption = 'gpt-4o'
+        Caption = 'gpt-5.2'
         OnClick = Model2Click
       end
     end

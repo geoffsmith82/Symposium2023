@@ -24,6 +24,8 @@ type
     [Test] procedure ElevenLabs_Error_Is_Raised;
     [Test] procedure ElevenLabs_Voices_Are_Paged;
     [Test] procedure ElevenLabs_Default_Voice_Belongs_To_The_Account;
+    [Test] procedure ElevenLabs_Missing_Voice_Is_Replaced_When_Allowed;
+    [Test] procedure ElevenLabs_Other_Errors_Are_Not_Retried;
     [Test] procedure Microsoft_Token_Is_Reused;
     [Test] procedure Microsoft_Request_Is_Valid_SSML;
     [Test] procedure Microsoft_Error_Is_Raised;
@@ -228,7 +230,65 @@ begin
   end;
 end;
 
+// Speaks with voice "gone", which the service refuses with ACode
+function SayWithGoneVoice(const ACode: string; AAllowed: Boolean; out APosts: string): string;
+var
+  LServer: TLocalServer;
+  LService: TElevenLabsService;
+begin
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      if ARequest.StartsWith('GET') then
+        Result := '{"voices":[{"voice_id":"gone","name":"Gone"},{"voice_id":"mine","name":"Mine"}],"has_more":false}'
+      else if ARequest.EndsWith('/gone') then
+      begin
+        AStatus := 404;
+        Result := '{"detail":{"type":"not_found","code":"' + ACode + '","message":"No such voice","status":"' + ACode + '"}}';
+      end
+      else
+        Result := 'audio';
+    end);
+  LService := TElevenLabsService.Create('k');
+  try
+    LService.BaseURL := LServer.URL;
+    LService.ReplaceMissingVoice := AAllowed;
+    try
+      Result := Say(LService, 'hi', 'gone');
+    except
+      on E: Exception do
+        Result := E.Message;
+    end;
+    APosts := LServer.CountOf('POST ').ToString;
+  finally
+    LService.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure TTextToSpeechDocTests.ElevenLabs_Missing_Voice_Is_Replaced_When_Allowed;
+var
+  LPosts: string;
+begin
+  Assert.AreEqual('audio', SayWithGoneVoice('voice_not_found', True, LPosts));
+  Assert.AreEqual('2', LPosts);
+  Assert.AreEqual('audio', SayWithGoneVoice('voice_access_denied', True, LPosts));
+  Assert.AreEqual('audio', SayWithGoneVoice('subscription_required', True, LPosts));
+  // Speaking with another voice must be asked for
+  Assert.Contains(SayWithGoneVoice('voice_not_found', False, LPosts), 'No such voice');
+  Assert.AreEqual('1', LPosts);
+end;
+
+procedure TTextToSpeechDocTests.ElevenLabs_Other_Errors_Are_Not_Retried;
+var
+  LPosts: string;
+begin
+  Assert.Contains(SayWithGoneVoice('rate_limit_exceeded', True, LPosts), 'No such voice');
+  Assert.AreEqual('1', LPosts);
+end;
+
 function MicrosoftServer: TLocalServer;
+
 begin
   Result := TLocalServer.Create(
     function(const ARequest, ABody: string; var AStatus: Integer): string

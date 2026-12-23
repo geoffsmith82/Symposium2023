@@ -13,9 +13,13 @@ uses
   ;
 
 type
+  EElevenLabsVoiceUnavailable = class(Exception);
+
   TElevenLabsService = class(TBaseTextToSpeech)
   private
     FBaseURL: string;
+    FReplaceMissingVoice: Boolean;
+    function AccountVoice(const AExcept: string): string;
   protected
     function GetVoiceList(VoicesInfo: TObjectList<TVoiceInfo>): Boolean;
     function GetVoices: TObjectList<TVoiceInfo>; override;
@@ -25,6 +29,9 @@ type
     procedure SendTextToSpeechRequest(const apiKey: string; const voice: string; const text: string; out responseStream: TMemoryStream);
     function TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream; override;
     property BaseURL: string read FBaseURL write FBaseURL;
+    // Speak with the first voice of the account when the requested one no
+    // longer exists or is not in the plan. False raises the error instead.
+    property ReplaceMissingVoice: Boolean read FReplaceMissingVoice write FReplaceMissingVoice;
   end;
 
 implementation
@@ -102,6 +109,27 @@ begin
   Result := True;
 end;
 
+// Whether an error reply says that this account cannot use the voice, by the
+// codes in https://elevenlabs.io/docs/eleven-api/resources/errors
+function IsVoiceUnavailable(const ABody: string): Boolean;
+var
+  LReply: TJSONValue;
+  LCode: string;
+begin
+  LReply := TJSONObject.ParseJSONValue(ABody);
+  try
+    Result := False;
+    if Assigned(LReply) then
+    begin
+      LCode := LReply.GetValue<string>('detail.code', '');
+      Result := (LCode = 'voice_not_found') or (LCode = 'voice_access_denied') or
+        (LCode = 'subscription_required'); // library voices need a paid plan
+    end;
+  finally
+    LReply.Free;
+  end;
+end;
+
 procedure TElevenLabsService.SendTextToSpeechRequest(const apiKey: string; const voice: string; const text: string; out responseStream: TMemoryStream);
 var
   LRESTClient: TRESTClient;
@@ -129,6 +157,9 @@ begin
     LRESTRequest.Response := LRESTResponse;
 
     LRESTRequest.Execute;
+    if (LRESTResponse.StatusCode >= 400) and IsVoiceUnavailable(LRESTResponse.Content) then
+      raise EElevenLabsVoiceUnavailable.CreateFmt('%s: voice %s is not available: %s',
+        [ClassName, voice, LRESTResponse.Content]);
     CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     responseStream := TMemoryStream.Create;
     LSize := Length(LRESTResponse.RawBytes);
@@ -140,17 +171,32 @@ begin
   end;
 end;
 
+// The first voice of the account other than AExcept. The voices built into every
+// account end on 31 December 2026, so no voice id can be relied on.
+function TElevenLabsService.AccountVoice(const AExcept: string): string;
+var
+  LVoice: TVoiceInfo;
+begin
+  for LVoice in Voices do
+    if LVoice.VoiceId <> AExcept then
+      Exit(LVoice.VoiceId);
+  raise Exception.Create('The ElevenLabs account has no other voice. Add one in the voice library');
+end;
+
 function TElevenLabsService.TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream;
 begin
   if VoiceName.IsEmpty then
-  begin
-    // The voices built into every account end on 31 December 2026, and those of
-    // the voice library are for paid plans only, so ask what this account has.
-    if Voices.Count = 0 then
-      raise Exception.Create('The ElevenLabs account has no voices. Add one in the voice library');
-    VoiceName := Voices[0].VoiceId;
+    VoiceName := AccountVoice('');
+  try
+    SendTextToSpeechRequest(FResourceKey, VoiceName, text, Result);
+  except
+    on EElevenLabsVoiceUnavailable do
+    begin
+      if not FReplaceMissingVoice then
+        raise;
+      SendTextToSpeechRequest(FResourceKey, AccountVoice(VoiceName), text, Result);
+    end;
   end;
-  SendTextToSpeechRequest(FResourceKey, VoiceName, text, Result);
 end;
 
 end.

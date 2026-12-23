@@ -99,6 +99,8 @@ procedure TfrmWeatherWindow.FormCreate(Sender: TObject);
 begin
   FApiKeyStore := TApiKeyStore.GetInstance;
   FElevenLabsVoiceService := TElevenLabsService.Create(FApiKeyStore.LoadApiKey('ElevenLabsAPIKey'));
+  // The voice chosen in ChatResponse may not exist in every account, or any more
+  FElevenLabsVoiceService.ReplaceMissingVoice := True;
   if not FApiKeyStore.LoadSetting('AWSRegion').IsEmpty then
     FAmazon := TAmazonPollyService.Create(FApiKeyStore.LoadApiKey('AWSAccessKey'), FApiKeyStore.LoadApiKey('AWSSecretKey'), FApiKeyStore.LoadSetting('AWSRegion'));
   FConnection := TIntelligenceConnection.Create(Self);
@@ -143,7 +145,7 @@ begin
     ' Include the names of the days based on the date of the start time local. Do it in the style of Jane Bunn' + System.sLineBreak + System.sLineBreak;
 
 
-  model := 'gpt-4o';
+  model := DEFAULT_MODEL_OPENAI;
 
   location := 'Bendigo';
   state := 'Victoria';

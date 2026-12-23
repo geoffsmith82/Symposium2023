@@ -72,7 +72,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 
 - [x] **OpenAI TTS** — moved from `/v1/audio/speech`, which ends on 6 January 2027, to `gpt-audio-1.5` on Chat Completions. The voices `nova`, `onyx` and `fable` are gone
 - [ ] **Google Custom Search** — closes on 1 January 2027 (`uGoogleCustomSearch.pas`)
-- [ ] **ElevenLabs** — the default voices end on 31 December 2026; `Weather/frmWeatherMain.pas` has a fixed voice id
+- [x] **ElevenLabs** — the default voices end on 31 December 2026; `ReplaceMissingVoice` speaks with a voice of the account instead, and the Weather demo uses it
 - [x] **Imagen** — replaced by `uImageGeneration.Gemini.pas` (Nano Banana models) and added to both image demos
 - [ ] **Azure** — the `gpt-4o` default deployment name follows a model that is being retired
 - [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so

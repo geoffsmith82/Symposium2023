@@ -542,7 +542,7 @@ begin
   Keys := TApiKeyStore.GetInstance;
   LLM := TOpenAI.Create(Keys.LoadApiKey('chatgpt_apikey'));
   Assert.IsTrue(LLM.SupportsStructuredOutput, 'OpenAI should support native structured output');
-  RunStructuredOutputTest(LLM, 'gpt-4o-mini', TRecipe, 'recipe',
+  RunStructuredOutputTest(LLM, DEFAULT_MODEL_OPENAI, TRecipe, 'recipe',
     'Give me a recipe for a classic Italian carbonara pasta.', SYSTEM_PROMPT);
 end;
 
@@ -554,7 +554,7 @@ begin
   RequireLiveTests;
   Keys := TApiKeyStore.GetInstance;
   LLM := TOpenAI.Create(Keys.LoadApiKey('chatgpt_apikey'));
-  RunStructuredOutputTest(LLM, 'gpt-4o-mini', TContactInfo, 'contact_info',
+  RunStructuredOutputTest(LLM, DEFAULT_MODEL_OPENAI, TContactInfo, 'contact_info',
     'Extract the contact information from this text:' + sLineBreak + sLineBreak +
     'Hi, my name is Sarah Johnson. I work as a Senior Developer at TechCorp Industries. ' +
     'You can reach me at sarah.johnson@techcorp.com or call me at +61 412 345 678.',
@@ -569,7 +569,7 @@ begin
   RequireLiveTests;
   Keys := TApiKeyStore.GetInstance;
   LLM := TOpenAI.Create(Keys.LoadApiKey('chatgpt_apikey'));
-  RunStructuredOutputTest(LLM, 'gpt-4o-mini', TMovieReview, 'movie_review',
+  RunStructuredOutputTest(LLM, DEFAULT_MODEL_OPENAI, TMovieReview, 'movie_review',
     'Write a review of the movie "The Shawshank Redemption" (1994).', SYSTEM_PROMPT);
 end;
 
@@ -632,7 +632,7 @@ begin
   Keys := TApiKeyStore.GetInstance;
   LLM := TDeepSeek.Create(Keys.LoadApiKey('Deepseek_Key'));
   // DeepSeek json_schema format currently unavailable; test via fallback
-  RunStructuredOutputTest(LLM, 'deepseek-v4-flash', TRecipe, 'recipe',
+  RunStructuredOutputTest(LLM, DEFAULT_MODEL_DEEPSEEK, TRecipe, 'recipe',
     'Give me a recipe for a classic Italian carbonara pasta.', SYSTEM_PROMPT);
 end;
 

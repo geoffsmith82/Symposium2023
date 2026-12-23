@@ -30,7 +30,7 @@ end;
 
 function TOpenAILLMTests.DefaultVisionModel: string;
 begin
-  Result := 'gpt-4o';
+  Result := DEFAULT_MODEL_OPENAI;
 end;
 
 procedure TOpenAILLMTests.Setup;
