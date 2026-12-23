@@ -14,7 +14,7 @@ const
   // Default model per provider, used when TChatSettings.model is left empty.
   // Kept together so refreshing models is a one-file change.
   DEFAULT_MODEL_OPENAI      = 'gpt-5.2';
-  DEFAULT_MODEL_AZURE       = 'gpt-4o';  // doubles as the default deployment name
+  DEFAULT_MODEL_AZURE       = 'gpt-5.4';  // doubles as the default deployment name
   DEFAULT_MODEL_ANTHROPIC   = 'claude-opus-5';
   DEFAULT_MODEL_GEMINI      = 'gemini-3.6-flash';
   DEFAULT_MODEL_GROQ        = 'openai/gpt-oss-120b';

@@ -74,7 +74,8 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] **Google Custom Search** — closes on 1 January 2027 (`uGoogleCustomSearch.pas`)
 - [x] **ElevenLabs** — the default voices end on 31 December 2026; `ReplaceMissingVoice` speaks with a voice of the account instead, and the Weather demo uses it
 - [x] **Imagen** — replaced by `uImageGeneration.Gemini.pas` (Nano Banana models) and added to both image demos
-- [ ] **Azure** — the `gpt-4o` default deployment name follows a model that is being retired
+- [x] **Azure** — default is now `gpt-5.4`, and chat uses the v1 API with `max_completion_tokens`
+- [ ] **Azure tool calls on GPT-6** — a `gpt-4o` deployment may be upgraded to `gpt-6-luna` by 14 April 2027, which refuses `tools` in chat completions unless `reasoning_effort` is `none`
 - [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so
 - [ ] **MCP** — revision 2026-07-28 is not supported yet
 

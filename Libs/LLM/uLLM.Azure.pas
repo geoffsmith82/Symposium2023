@@ -16,7 +16,7 @@ uses
   ;
 
 const
-  AZURE_OPENAI_API_VERSION = '2024-10-21';
+  AZURE_OPENAI_API_VERSION = '2024-10-21'; // for the list of models; chat uses the v1 API
 
 type
   EAzureOpenAIError = class(ELLMException);
@@ -62,6 +62,8 @@ type
     function DefaultModel: string; override;
     class function ErrorClass: ELLMExceptionClass; override;
     function ChatCompletionsResource: string; override;
+    function MaxTokensParamName: string; override;
+    function BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject; override;
     // Azure authenticates with an api-key header, not a Bearer token
     procedure ConfigureStreamRequest(ARequest: IHTTPRequest); override;
     procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse); override;
@@ -88,7 +90,7 @@ end;
 
 function TMicrosoftOpenAI.BaseURL: string;
 begin
-  Result := FEndpoint;
+  Result := FEndpoint.TrimRight(['/']); // the portal shows it with a slash
 end;
 
 function TMicrosoftOpenAI.DefaultModel: string;
@@ -103,9 +105,21 @@ end;
 
 function TMicrosoftOpenAI.ChatCompletionsResource: string;
 begin
-  // Used verbatim by the streaming path (full URL join); the REST path builds
-  // the same URL via CreateRESTClientAndRequest below.
-  Result := '/openai/deployments/' + FDeploymentId + '/chat/completions?api-version=' + AZURE_OPENAI_API_VERSION;
+  Result := '/openai/v1/chat/completions';
+end;
+
+function TMicrosoftOpenAI.MaxTokensParamName: string;
+begin
+  // Reasoning models, which replace gpt-4o, do not accept max_tokens
+  Result := 'max_completion_tokens';
+end;
+
+function TMicrosoftOpenAI.BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
+begin
+  // The v1 API finds the deployment by the model name in the body
+  if FDeploymentId <> '' then
+    ChatConfig.model := FDeploymentId;
+  Result := inherited BuildRequestBodyJSON(ChatConfig, AMessages);
 end;
 
 procedure TMicrosoftOpenAI.ConfigureStreamRequest(ARequest: IHTTPRequest);
@@ -119,7 +133,7 @@ begin
   ARequest := TRESTRequest.Create(nil);
   AResponse := TRESTResponse.Create(nil);
 
-  AClient.BaseURL := FEndPoint;
+  AClient.BaseURL := BaseURL;
   AClient.Accept := 'application/json';
   AClient.AcceptCharset := 'UTF-8';
 
@@ -127,10 +141,8 @@ begin
   ARequest.Response := AResponse;
   ARequest.Method := TRESTRequestMethod.rmPOST;
   ARequest.Timeout := 80000;
-  ARequest.Resource := 'openai/deployments/{deploymentId}/chat/completions';
+  ARequest.Resource := ChatCompletionsResource;
   ARequest.Params.AddItem('Content-Type', 'application/json', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
-  ARequest.Params.AddItem('api-version', AZURE_OPENAI_API_VERSION, TRESTRequestParameterKind.pkQUERY);
-  ARequest.Params.AddItem('deploymentId', FDeploymentId, TRESTRequestParameterKind.pkURLSEGMENT);
   ARequest.AddParameter('api-key', FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER);
   NotifyRESTClientCreated(AClient, ARequest);
 end;

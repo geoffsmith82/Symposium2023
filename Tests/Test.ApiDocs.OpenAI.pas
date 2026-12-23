@@ -24,6 +24,9 @@ type
     [Test] procedure Conforming_Schema_Is_Sent_As_Strict;
     [Test] procedure Refusal_Is_Returned_As_The_Answer;
     [Test] procedure Streaming_Http_Error_Carries_The_Api_Message;
+    [Test] procedure Azure_Request_Matches_The_V1_Api;
+    [Test] procedure Azure_Stream_Matches_The_V1_Api;
+    [Test] procedure Azure_Default_Model_Is_Not_Retiring;
   end;
 
   [TestFixture]
@@ -77,6 +80,7 @@ uses
   uLLM,
   uLLM.Functions,
   uLLM.OpenAI,
+  uLLM.Azure,
   uLLM.OpenAI.Responses,
   uLLM.OpenAI.Responses.Types,
   uImageGeneration,
@@ -581,6 +585,72 @@ begin
   finally
     LLLM.Free;
   end;
+end;
+
+// https://learn.microsoft.com/azure/foundry/openai/latest#create-chat-completion
+procedure CheckAzureChat(AStream: Boolean);
+const
+  REPLY = '{"id":"x","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}';
+  STREAMED = 'data: {"id":"x","model":"m","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}'#10#10'data: [DONE]'#10#10;
+var
+  LServer: TLocalServer;
+  LLLM: TMicrosoftOpenAI;
+  LMessages: TObjectList<TChatMessage>;
+  LSettings: TChatSettings;
+  LResponse: TChatResponse;
+  LBody: TJSONValue;
+begin
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      if AStream then
+        Result := STREAMED
+      else
+        Result := REPLY;
+    end);
+  LLLM := TMicrosoftOpenAI.Create('azure-key', LServer.URL + '/', 'my-deployment');
+  LMessages := OneMessage('hi');
+  LBody := nil;
+  try
+    LSettings.model := 'another-model';
+    LSettings.max_tokens := 50;
+    if AStream then
+      LResponse := LLLM.ChatCompletionStream(LSettings, LMessages, nil)
+    else
+      LResponse := LLLM.ChatCompletion(LSettings, LMessages);
+    Assert.AreEqual('hello', LResponse.Content);
+    Assert.AreEqual('POST /openai/v1/chat/completions', LServer.Request(0));
+    Assert.AreEqual('azure-key', LServer.Header(0, 'api-key'));
+    LBody := TJSONObject.ParseJSONValue(LServer.Body(0));
+    // The model of a v1 request is the name of the deployment
+    Assert.AreEqual('my-deployment', LBody.GetValue<string>('model', ''));
+    // Reasoning models do not accept max_tokens
+    Assert.AreEqual(50, LBody.GetValue<Integer>('max_completion_tokens', 0));
+    Assert.IsNull(LBody.FindValue('max_tokens'));
+  finally
+    LBody.Free;
+    LMessages.Free;
+    LLLM.Free;
+    LServer.Free;
+  end;
+end;
+
+procedure TOpenAIChatDocTests.Azure_Request_Matches_The_V1_Api;
+begin
+  CheckAzureChat(False);
+end;
+
+procedure TOpenAIChatDocTests.Azure_Stream_Matches_The_V1_Api;
+begin
+  CheckAzureChat(True);
+end;
+
+procedure TOpenAIChatDocTests.Azure_Default_Model_Is_Not_Retiring;
+const
+  // Azure's retirement schedule: gone by April 2027
+  GONE = ',o3,o4-mini,gpt-5,gpt-5-nano,gpt-4o,gpt-4o-mini,gpt-4.1,gpt-4.1-mini,';
+begin
+  Assert.IsFalse(GONE.Contains(',' + DEFAULT_MODEL_AZURE + ','), DEFAULT_MODEL_AZURE);
 end;
 
 { TOpenAIMediaDocTests }
