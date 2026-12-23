@@ -163,6 +163,7 @@ type
       AOnMessageResults: TOnChatMessageMessageResults);
     procedure OnHandleChatError(const AMessage: string);
     procedure OnFinishedPlaying(Sender: TObject);
+    procedure OnSpeechError(Sender: TObject; const AMessage: string);
     function AddMessage(const user:string; const msg: string): TBubbleText;
     function LastHeight: Integer;
     procedure OnAudioData(Sender: TObject; Data: TMemoryStream);
@@ -547,12 +548,22 @@ begin
   sbMessagesView.ScrollInView(bubble);
   ShowSpeaking;
   FTextToSpeechEngines.ActiveEngine.OnFinishedPlaying := OnFinishedPlaying;
+  FTextToSpeechEngines.ActiveEngine.OnPlayError := OnSpeechError;
   FTextToSpeechEngines.ActiveEngine.PlayText(ChatResponse.Content);
 end;
 
 procedure TfrmVoiceRecognition.OnFinishedPlaying(Sender: TObject);
 begin
   // Change back to listening
+  StartListening;
+end;
+
+// The answer is on the screen, so the conversation can go on without the voice
+procedure TfrmVoiceRecognition.OnSpeechError(Sender: TObject; const AMessage: string);
+begin
+  if Application.Terminated then
+    Exit;
+  sbMessagesView.ScrollInView(AddMessage('System', 'Could not speak: ' + AMessage));
   StartListening;
 end;
 

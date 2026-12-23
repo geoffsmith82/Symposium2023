@@ -69,6 +69,7 @@ type
     FApiKeyStore : TApiKeyStore;
     FOpenAI : TBaseLLM;
     function SelectedModel: string;
+    procedure SpeechError(Sender: TObject; const AMessage: string);
     { Private declarations }
   public
     { Public declarations }
@@ -177,11 +178,18 @@ begin
     Update;
     if chkSpeak.Checked then
     begin
+      FTextToSpeechEngine.ActiveEngine.OnPlayError := SpeechError;
       FTextToSpeechEngine.ActiveEngine.PlayText(mmoOutput.Lines.Text);
     end;
   finally
     Screen.Cursor := OldCursor;
   end;
+end;
+
+procedure TForm1.SpeechError(Sender: TObject; const AMessage: string);
+begin
+  if not Application.Terminated then
+    ShowMessage('Could not speak: ' + AMessage);
 end;
 
 procedure TForm1.btnGoogleAuthClick(Sender: TObject);
@@ -191,6 +199,7 @@ end;
 
 procedure TForm1.btnSpeakQuestionClick(Sender: TObject);
 begin
+  FTextToSpeechEngine.ActiveEngine.OnPlayError := SpeechError;
   FTextToSpeechEngine.ActiveEngine.PlayText(mmoPrompt.Lines.Text);
 end;
 

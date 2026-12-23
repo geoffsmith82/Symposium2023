@@ -187,6 +187,7 @@
         <DCCReference Include="Test.ApiDocs.Providers.pas"/>
         <DCCReference Include="Test.ApiDocs.MCP.pas"/>
         <DCCReference Include="Test.ApiDocs.Speech.pas"/>
+        <DCCReference Include="Test.Speech.Playback.pas"/>
         <DCCReference Include="Test.ApiDocs.Services.pas"/>
         <DCCReference Include="Test.ApiDocs.GeminiImages.pas"/>
         <DCCReference Include="..\DelphiIdeProxy\uOpenAIRelay.pas"/>

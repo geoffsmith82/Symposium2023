@@ -150,7 +150,8 @@ begin
     CoUnInitialize;
 
     // Delete the temporary file
-    TFile.Delete(LFileName);
+    if LFileName <> '' then // or it would hide why there is no file
+      TFile.Delete(LFileName);
   end;
 end;
 

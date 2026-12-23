@@ -53,6 +53,7 @@ type
     FApiKeyStore : TApiKeyStore;
     procedure ChatResponse(Sender: TObject; const AResponse: TChatResponse);
     procedure ChatError(Sender: TObject; AException: Exception);
+    procedure SpeechError(Sender: TObject; const AMessage: string);
   public
     { Public declarations }
   end;
@@ -101,6 +102,7 @@ begin
   FElevenLabsVoiceService := TElevenLabsService.Create(FApiKeyStore.LoadApiKey('ElevenLabsAPIKey'));
   // The voice chosen in ChatResponse may not exist in every account, or any more
   FElevenLabsVoiceService.ReplaceMissingVoice := True;
+  FElevenLabsVoiceService.OnPlayError := SpeechError;
   if not FApiKeyStore.LoadSetting('AWSRegion').IsEmpty then
     FAmazon := TAmazonPollyService.Create(FApiKeyStore.LoadApiKey('AWSAccessKey'), FApiKeyStore.LoadApiKey('AWSSecretKey'), FApiKeyStore.LoadSetting('AWSRegion'));
   FConnection := TIntelligenceConnection.Create(Self);
@@ -120,6 +122,14 @@ begin
   // The second parameter needs to be the voice id for the voice you want to use.
   FElevenLabsVoiceService.PlayText(AResponse.Content, '7ikeV0TLG4sgVpT58eeU');
   // FAmazon.PlayText(AResponse.Content, 'Olivia');
+end;
+
+procedure TfrmWeatherWindow.SpeechError(Sender: TObject; const AMessage: string);
+begin
+  if Application.Terminated then
+    Exit;
+  mmWeatherAnswer.Lines.Add('');
+  mmWeatherAnswer.Lines.Add('Could not speak: ' + AMessage);
 end;
 
 procedure TfrmWeatherWindow.ChatError(Sender: TObject; AException: Exception);

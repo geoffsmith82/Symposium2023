@@ -75,6 +75,7 @@ type
 
     procedure TestOpenAITTS;
     procedure TestElevenLabsTTS;
+    procedure SpeechError(Sender: TObject; const AMessage: string);
     procedure TestConquiVoices;
     procedure TestAmazonPolly;
     procedure TestWindowsVoice;
@@ -426,6 +427,7 @@ begin
   Memo1.Lines.Add('======== Google Voices');
   voice := Fgooglespeech.Voices[1];
   Memo1.Lines.Add(voice.VoiceId + ' | ' + voice.VoiceName + ' | ' + voice.VoiceGender);
+  Fgooglespeech.OnPlayError := SpeechError;
   Fgooglespeech.PlayText('Hello from voice ' + voice.VoiceName, voice.VoiceId);
   ticks := GetTickCount64;
   repeat
@@ -444,6 +446,7 @@ begin
   try
     voice := msvoice.Voices[1];
     Memo1.Lines.Add(voice.VoiceId + ' | ' + voice.VoiceName + ' | ' + voice.VoiceGender);
+    msvoice.OnPlayError := SpeechError;
     msvoice.PlayText('Hello from voice ' + voice.VoiceName, voice.VoiceId);
     ticks := GetTickCount64;
     repeat
@@ -932,6 +935,7 @@ begin
   try
     voice := openAIVoice.Voices[1];
     Memo1.Lines.Add(voice.VoiceId + ' | ' + voice.VoiceName + ' | ' + voice.VoiceGender);
+    openAIVoice.OnPlayError := SpeechError;
     openAIVoice.PlayText('Hello from voice ' + voice.VoiceName, voice.VoiceId);
     ticks := GetTickCount64;
     repeat
@@ -940,6 +944,12 @@ begin
   finally
     FreeAndNil(openAIVoice);
   end;
+end;
+
+procedure TfrmTestApiWindow.SpeechError(Sender: TObject; const AMessage: string);
+begin
+  if not Application.Terminated then
+    Memo1.Lines.Add('Could not speak: ' + AMessage);
 end;
 
 procedure TfrmTestApiWindow.TestElevenLabsTTS;
@@ -953,6 +963,7 @@ begin
   try
     voice := elevenlabs.Voices[1];
     Memo1.Lines.Add(voice.VoiceId + ' | ' + voice.VoiceName + ' | ' + voice.VoiceGender);
+    elevenlabs.OnPlayError := SpeechError;
     elevenlabs.PlayText('Hello from voice ' + voice.VoiceName, voice.VoiceId);
     ticks := GetTickCount64;
     repeat
@@ -1506,6 +1517,7 @@ begin
     begin
       Memo1.Lines.Add(voice.VoiceId + ' | ' + voice.VoiceName + ' | ' + voice.VoiceGender);
     end;
+    conqui.OnPlayError := SpeechError;
     conqui.PlayText('How Long is a piece of string?', '');
   finally
     FreeAndNil(conqui);
@@ -1523,6 +1535,7 @@ begin
   try
     voice := polly.Voices[1];
     Memo1.Lines.Add(voice.VoiceId + ' | ' + voice.VoiceName + ' | ' + voice.VoiceGender);
+    polly.OnPlayError := SpeechError;
     polly.PlayText('Hello from voice ' + voice.VoiceName, voice.VoiceId);
     ticks := GetTickCount64;
     repeat
@@ -1561,6 +1574,7 @@ begin
   try
     voice := mswindows.Voices[1];
     Memo1.Lines.Add(voice.VoiceId + ' | ' + voice.VoiceName + ' | ' + voice.VoiceGender);
+    mswindows.OnPlayError := SpeechError;
     mswindows.PlayText('Hello from voice ' + voice.VoiceName, voice.VoiceId);
     ticks := GetTickCount64;
     repeat

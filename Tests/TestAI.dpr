@@ -33,6 +33,7 @@ uses
   Test.ApiDocs.Providers in 'Test.ApiDocs.Providers.pas',
   Test.ApiDocs.MCP in 'Test.ApiDocs.MCP.pas',
   Test.ApiDocs.Speech in 'Test.ApiDocs.Speech.pas',
+  Test.Speech.Playback in 'Test.Speech.Playback.pas',
   Test.ApiDocs.Services in 'Test.ApiDocs.Services.pas',
   Test.ApiDocs.GeminiImages in 'Test.ApiDocs.GeminiImages.pas',
   uOpenAIRelay in '..\DelphiIdeProxy\uOpenAIRelay.pas',

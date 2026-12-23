@@ -19,6 +19,8 @@ type
 
   TSpeechStatus = (ssPlayStarting, ssPlayStopping);
 
+  TSpeechErrorEvent = procedure(Sender: TObject; const AMessage: string) of object;
+
   TBaseTextToSpeech = class abstract
   strict protected
     FVoicesInfo : TObjectList<TVoiceInfo>;
@@ -33,6 +35,9 @@ type
     procedure CheckStatus(AStatusCode: Integer; const AStatusText, ABody: string);
   public
     OnFinishedPlaying:  TNotifyEvent;
+    // Called on the main thread when PlayText could not make or play the
+    // speech. OnFinishedPlaying is not called then.
+    OnPlayError: TSpeechErrorEvent;
     constructor Create(const AResourceKey: string; const AHost: string);
     destructor Destroy; override;
     function TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream; virtual; abstract;
@@ -66,21 +71,38 @@ end;
 procedure TBaseTextToSpeech.PlayText(const text:string; const VoiceName: string = '');
 var
   LTask : ITask;
+  LOnError: TSpeechErrorEvent;
 begin
+  LOnError := OnPlayError;
   // Playback goes through the pluggable player (Windows MCI by default, or
   // FMX.Media on any platform when uAudioPlayer.FMX is in the project), so
   // this class no longer depends on DirectShow.
   LTask := TTask.Create(procedure ()
              var
                Stream: TMemoryStream;
+               ErrorText: string;
              begin
-               Stream := TextToSpeech(text, VoiceName);
-               if not Assigned(Stream) then
-                 Exit;
                try
-                 TAudioPlayer.PlayStream(Stream, FFormatExt);
-               finally
-                 FreeAndNil(Stream);
+                 Stream := TextToSpeech(text, VoiceName);
+                 if not Assigned(Stream) then
+                   raise Exception.Create('The service returned no audio');
+                 try
+                   TAudioPlayer.PlayStream(Stream, FFormatExt);
+                 finally
+                   FreeAndNil(Stream);
+                 end;
+               except
+                 // Nobody waits for the task, so an error would go unseen
+                 on E: Exception do
+                 begin
+                   ErrorText := E.Message;
+                   if Assigned(LOnError) then
+                     TThread.Queue(nil, procedure ()
+                       begin
+                         LOnError(nil, ErrorText);
+                       end);
+                   Exit;
+                 end;
                end;
                TThread.Queue(nil, procedure ()
                  begin
