@@ -13,7 +13,7 @@ uses
   ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
   uAPIKeyNameList in '..\Libs\ApiKeyStore\uAPIKeyNameList.pas',
   ApiKeyStore.Windows in '..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas',
-  uImageGeneration.Imagen in '..\Libs\ImageGeneration\uImageGeneration.Imagen.pas',
+  uImageGeneration.Gemini in '..\Libs\ImageGeneration\uImageGeneration.Gemini.pas',
   ApiKeyStore.OSX in '..\Libs\ApiKeyStore\ApiKeyStore.OSX.pas',
   FMX.frmApiKeyStore in '..\Libs\ApiKeyStore\FMX.frmApiKeyStore.pas' {frmApiKeyStores};
 

@@ -73,7 +73,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] **OpenAI TTS** — `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` shut down on 6 January 2027. The replacement is the Realtime API, which is a different protocol
 - [ ] **Google Custom Search** — closes on 1 January 2027 (`uGoogleCustomSearch.pas`)
 - [ ] **ElevenLabs** — the default voices end on 31 December 2026; `Weather/frmWeatherMain.pas` has a fixed voice id
-- [ ] **Imagen** — every model is shut down; use the Gemini image models
+- [x] **Imagen** — replaced by `uImageGeneration.Gemini.pas` (Nano Banana models) and added to both image demos
 - [ ] **Azure** — the `gpt-4o` default deployment name follows a model that is being retired
 - [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so
 - [ ] **MCP** — revision 2026-07-28 is not supported yet

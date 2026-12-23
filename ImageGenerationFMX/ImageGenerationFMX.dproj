@@ -143,7 +143,7 @@
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\uAPIKeyNameList.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas"/>
-        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Imagen.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Gemini.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.OSX.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\FMX.frmApiKeyStore.pas">
             <Form>frmApiKeyStores</Form>

@@ -34,7 +34,7 @@ uses
   uImageGeneration.Replicate,
   uImageGeneration.XAI,
   uImageGeneration.Recraft,
-  uImageGeneration.Imagen,
+  uImageGeneration.Gemini,
   uImageGeneration,
   uDALLe2.DTO
   ;
@@ -84,6 +84,7 @@ type
     FReplicate : TImageGenerationReplicate;
     FXAI : TImageGenerationXAI;
     FRecraft : TImageGenerationRecraft;
+    FGemini : TImageGenerationGemini;
     FModels: TObjectList<TImageModelInfo>;
     FImageGenerator : TBaseImageGeneration;
     FBusy : Boolean; // a request is running on a worker thread
@@ -150,23 +151,11 @@ begin
     AddModels(FRecraft, 'Recraft');
   end;
 
-//  if not FApiKeyStore.LoadApiKey('X_AI').IsEmpty then
-{  begin
-    FImagen := TImageGenerationImagen.Create(FApiKeyStore.LoadApiKey('X_AI'){ {'http://192.168.1.18:8080'}//);
-{    FModels := FImagen.ModelInfo;
-    for I := 0 to FModels.Count - 1 do
-    begin
-      mi := TModelMenuItem.Create(nil);
-      mi.Caption := FModels[i].modelName;
-      mi.Model := FModels[i].modelName;
-      mi.Version := FModels[i].version;
-      mi.RadioItem := True;
-      mi.AutoCheck := True;
-      mi.GroupIndex := 100;
-      mi.Engine := FImagen;
-      miGenerator.Add(mi)
-    end;
-  end; }
+  if not FApiKeyStore.LoadApiKey('google_AI_APIKey').IsEmpty then
+  begin
+    FGemini := TImageGenerationGemini.Create(FApiKeyStore.LoadApiKey('google_AI_APIKey'));
+    AddModels(FGemini, 'Gemini');
+  end;
   FCurrentImage := nil;
 end;
 
@@ -177,6 +166,7 @@ begin
   FreeAndNil(FReplicate);
   FreeAndNil(FXAI);
   FreeAndNil(FRecraft);
+  FreeAndNil(FGemini);
 end;
 
 {------------------------------------------------------------------------------}

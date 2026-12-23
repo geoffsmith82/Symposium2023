@@ -144,7 +144,7 @@
         </DCCReference>
         <DCCReference Include="..\Libs\ApiKeyStore\uAPIKeyNameList.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas"/>
-        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Imagen.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Gemini.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

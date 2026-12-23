@@ -188,6 +188,7 @@
         <DCCReference Include="Test.ApiDocs.MCP.pas"/>
         <DCCReference Include="Test.ApiDocs.Speech.pas"/>
         <DCCReference Include="Test.ApiDocs.Services.pas"/>
+        <DCCReference Include="Test.ApiDocs.GeminiImages.pas"/>
         <DCCReference Include="..\DelphiIdeProxy\uOpenAIRelay.pas"/>
         <DCCReference Include="..\Libs\PorcupineDelphi\Picovoice.pas"/>
         <DCCReference Include="..\Libs\PorcupineDelphi\Pv_Porcupine.pas"/>
@@ -231,7 +232,7 @@
         <DCCReference Include="..\Libs\LLM\uLLM.Replicate.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.X.Ai.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uDALLe2.DTO.pas"/>
-        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Imagen.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Gemini.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Replicate.pas"/>

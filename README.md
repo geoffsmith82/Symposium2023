@@ -52,7 +52,7 @@ The example programs below is an attempt to demonstrate the capabilities availab
 	read back to you.
 	![image](./VoiceRecognition/screenshot-hal9000.png)
   - [Image generation](./ImageGeneration)
-    - generate an image using text that you provide using OpenAI's DALLE-2 and DALLE-3 API, xAI, Replicate or Recraft.
+    - generate an image using text that you provide using OpenAI's image API, Google Gemini, xAI, Replicate or Recraft.
   - [MCP](./MCP)
     - creates a Media Context Protocol (MCP) Server demonstrates the MCP protocol querying for current weather conditions.
   - [ProcessInvoice](./ProcessInvoice)

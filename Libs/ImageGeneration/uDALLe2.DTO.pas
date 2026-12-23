@@ -28,7 +28,7 @@ type
     property url: String read FUrl write FUrl;
     // The image itself, base64 encoded, when the provider returns bytes rather
     // than a link. The OpenAI gpt-image models only ever answer this way, and
-    // Imagen does too. Exactly one of url and b64 is normally set.
+    // the Gemini models do too. Exactly one of url and b64 is normally set.
     property b64: String read FB64 write FB64;
     // Media type of b64 when the provider states one, for example 'image/png'.
     // Empty means unknown; sniff the bytes.
