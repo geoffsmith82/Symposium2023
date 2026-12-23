@@ -79,20 +79,30 @@ begin
 end;
 
 // Long speech arrives as several parts with is_final set. Only the last one
-// has speech_final too, so its text alone is not the whole utterance.
+// has speech_final too, so its text alone is not the whole utterance. With
+// noise there may be no speech_final at all. UtteranceEnd, or a part in which
+// nothing was said, then marks the end.
 procedure TDeepGramSendThread.HandlePacket(const APacket: string);
 var
   LMessage: TJSONValue;
+  LType, LText: string;
+  LEnded: Boolean;
 begin
   LMessage := TJSONObject.ParseJSONValue(APacket);
   try
     if not (LMessage is TJSONObject) then
       Exit;
-    if LMessage.GetValue<Boolean>('is_final', False) then
-      FUtterance := FUtterance + ' ' + LMessage.GetValue<string>('channel.alternatives[0].transcript', '');
+    LType := LMessage.GetValue<string>('type', '');
     // Metadata is the last message of a stream
-    if LMessage.GetValue<Boolean>('speech_final', False) or
-       (LMessage.GetValue<string>('type', '') = 'Metadata') then
+    LEnded := LMessage.GetValue<Boolean>('speech_final', False) or
+      (LType = 'UtteranceEnd') or (LType = 'Metadata');
+    if LMessage.GetValue<Boolean>('is_final', False) then
+    begin
+      LText := LMessage.GetValue<string>('channel.alternatives[0].transcript', '');
+      FUtterance := FUtterance + ' ' + LText;
+      LEnded := LEnded or (LText = '');
+    end;
+    if LEnded then
       CompleteUtterance;
   finally
     LMessage.Free;
@@ -127,7 +137,10 @@ constructor TDeepGramSendThread.Create(CreateSuspended: Boolean; const deepgram_
 begin
   inherited Create(CreateSuspended);
   FDeepGram_Key := deepgram_key;
-  URL := 'wss://api.deepgram.com/v1/listen?sample_rate=16000&encoding=linear16';
+  // Without a model the service uses its oldest. Its default of 10 ms for
+  // endpointing splits sentences. utterance_end_ms needs the interim results.
+  URL := 'wss://api.deepgram.com/v1/listen?sample_rate=16000&encoding=linear16' +
+    '&model=nova-3&endpointing=300&interim_results=true&utterance_end_ms=1000';
 end;
 
 procedure TDeepGramSendThread.Connect;

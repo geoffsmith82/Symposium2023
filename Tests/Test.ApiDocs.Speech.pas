@@ -62,6 +62,7 @@ type
     [Test] procedure End_Of_Recording_Is_Announced_After_The_Audio;
     [Test] procedure Each_Service_Has_Its_End_Message;
     [Test] procedure Deepgram_Joins_The_Final_Parts;
+    [Test] procedure Deepgram_Does_Not_Wait_For_Speech_Final;
     [Test] procedure Refused_Connection_Is_Reported_Once;
     [Test] procedure Close_With_An_Error_Is_Noted;
     [Test] procedure AssemblyAI_Reports_The_End_Of_A_Turn;
@@ -852,6 +853,33 @@ end;
 procedure TStreamingSpeechDocTests.Hear(const AText: string);
 begin
   FHeard := FHeard + '[' + AText + ']';
+end;
+
+// With noise, a pause may go unnoticed, and speech_final is then never sent
+procedure TStreamingSpeechDocTests.Deepgram_Does_Not_Wait_For_Speech_Final;
+const
+  PART = '{"type":"Results","is_final":true,"speech_final":false,"channel":{"alternatives":[{"transcript":"%s"}]}}';
+var
+  LThread: TDeepGramSendThread;
+begin
+  FHeard := '';
+  LThread := TDeepGramSendThread.Create(True, 'k');
+  try
+    Assert.Contains(LThread.URL, 'utterance_end_ms=');
+    Assert.Contains(LThread.URL, 'interim_results=true'); // which that needs
+    LThread.OnHandleSpeechRecognitionCompletion := Hear;
+    LThread.HandlePacket(Format(PART, ['turn the lights off']));
+    LThread.HandlePacket('{"type":"UtteranceEnd","channel":[0,1],"last_word_end":2.0}');
+    Assert.AreEqual('[turn the lights off]', FHeard);
+    // Nothing was said in the part after it
+    LThread.HandlePacket(Format(PART, ['and on']));
+    LThread.HandlePacket(Format(PART, ['']));
+    Assert.AreEqual('[turn the lights off][and on]', FHeard);
+    LThread.HandlePacket('{"type":"UtteranceEnd","channel":[0,1],"last_word_end":2.0}');
+    Assert.AreEqual('[turn the lights off][and on]', FHeard);
+  finally
+    LThread.Free;
+  end;
 end;
 
 procedure TStreamingSpeechDocTests.Refused_Connection_Is_Reported_Once;
