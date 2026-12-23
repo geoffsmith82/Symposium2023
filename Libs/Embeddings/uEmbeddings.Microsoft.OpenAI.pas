@@ -23,6 +23,10 @@ type
 
 implementation
 
+const
+  DEFAULT_DEPLOYMENT = 'text-embedding-ada-002';
+  API_VERSION = '2024-10-21'; // same as uLLM.Azure
+
 constructor TEmbeddingMicrosoftOpenAI.Create(const APIKey, Endpoint: string);
 begin
   inherited Create(APIKey);
@@ -38,8 +42,13 @@ var
   LDataArray, LEmbeddingArray: TJSONArray;
   LJsonResponse : TJSONObject;
   LJson: TJSONObject;
+  LDeployment: string;
   I, J: Integer;
 begin
+  // Model is the name of the deployment, which the Azure user chooses
+  LDeployment := FModel;
+  if LDeployment = '' then
+    LDeployment := DEFAULT_DEPLOYMENT;
   LJson := nil;
   LRestClient := nil;
   LRestRequest := nil;
@@ -51,11 +60,10 @@ begin
     LRestRequest.Client := LRestClient;
     LRestRequest.Response := LRestResponse;
     LRestRequest.Method := TRESTRequestMethod.rmPOST;
-    LRestRequest.Resource := '/openai/deployments/{deployment-id}/embeddings?api-version={api-version}';
+    LRestRequest.Resource := '/openai/deployments/{deployment-id}/embeddings';
 
-    LRestRequest.AddParameter('deployment-id', 'text-embedding-ada-002', pkURLSEGMENT);
-    LRestRequest.AddParameter('api-version', '2023-03-15-preview', pkQUERY);
-
+    LRestRequest.AddParameter('deployment-id', LDeployment, pkURLSEGMENT);
+    LRestRequest.AddParameter('api-version', API_VERSION, pkQUERY);
 
     LJsonRequest := TJSONArray.Create;
     for I := 0 to High(Texts) do
@@ -64,10 +72,11 @@ begin
     LJson := TJSONObject.Create;
     LJson.AddPair('input', LJsonRequest);
 
-    LJson.AddPair('model', 'text-embedding-ada-002');
+    LJson.AddPair('model', LDeployment);
 
     LRestRequest.AddBody(LJson.ToString, TRESTContentType.ctAPPLICATION_JSON);
-    LRestRequest.AddAuthParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
+    // Authorization: Bearer is only for Entra ID tokens
+    LRestRequest.AddAuthParameter('api-key', FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
     LRestRequest.Execute;
 
     if LRestResponse.StatusCode = 200 then
@@ -92,6 +101,7 @@ begin
   finally
     FreeAndNil(LJson);
     FreeAndNil(LRestRequest);
+    FreeAndNil(LRestResponse);
     FreeAndNil(LRestClient);
   end;
 end;

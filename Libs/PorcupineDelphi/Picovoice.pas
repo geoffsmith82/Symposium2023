@@ -15,6 +15,9 @@ unit Picovoice;
 
 interface
 
+{$WARN SYMBOL_PLATFORM OFF} // delayed: a program can start without the library
+{$MINENUMSIZE 4} // as in C
+
 const
   // Audio sample rate accepted by Picovoice.
   PV_API: integer = 0; // dummy value; you may want to replace it with the actual value or function call.
@@ -37,10 +40,10 @@ type
   );
 
 // Function to get the sample rate accepted by Picovoice.
-function pv_sample_rate: Integer; cdecl; external 'libpv_porcupine.dll';
+function pv_sample_rate: Integer; cdecl; external 'libpv_porcupine.dll' delayed;
 
 // Function to get string representation of status codes.
-function pv_status_to_string(status: pv_status_t): PAnsiChar; cdecl; external 'libpv_porcupine.dll';
+function pv_status_to_string(status: pv_status_t): PAnsiChar; cdecl; external 'libpv_porcupine.dll' delayed;
 
 implementation
 

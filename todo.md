@@ -51,8 +51,8 @@ All library default models are now centralized as `DEFAULT_MODEL_*` constants in
 - [x] **OpenAI TTS** — new `Model` property, defaults to `gpt-4o-mini-tts` (was hardcoded `tts-1`)
 - [x] `README.md` Anthropic model list updated to current generation
 - [x] **Defaults verified against live `/models` endpoints** (2026-08-29, via a throwaway checker tool) and corrected from real catalog data: Groq → `openai/gpt-oss-120b` (all Llama chat models retired), xAI → `grok-4.6`, DeepSeek → `deepseek-v4-flash` (the `deepseek-chat` alias is gone; catalog is now `deepseek-v4-flash`/`-pro`/`-flash-vision-exp`), Gemini → `gemini-3.6-flash` (2.5 retired for new users, per the API's own error). Confirmed valid: OpenAI `gpt-5.2`, Anthropic `claude-opus-5`, Mistral `mistral-small-latest`. OpenRouter unverified (no key configured). Groq currently has **no vision-capable chat model**; its vision test now skips
-- [ ] Remaining stale pins: Anthropic tests on `claude-sonnet-4-5-20250929`, `DescribePicture` ini default `text-davinci-003`, Whisper demo `whisper-1`, ElevenLabs sends no `model_id`, DeepGram no `model=` param, OpenAI TTS voice list missing newer voices
-- [ ] **HuggingFace host** — `api-inference.huggingface.co` is the legacy Inference API; migrate to the HF router
+- [ ] Remaining stale pins: `DescribePicture` ini default `text-davinci-003`, Whisper demo `whisper-1`, ElevenLabs sends no `model_id`, DeepGram no `model=` param, OpenAI TTS voice list missing newer voices
+- [x] **HuggingFace host** — moved to `router.huggingface.co` (2026-12-23)
 
 Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win64) build clean after these changes.
 
@@ -64,7 +64,19 @@ Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win
 - [ ] **Anthropic API version** — `uLLM.Anthropic.pas:137` pinned to `2023-06-01` (original GA version; gates newer response fields). Note current Anthropic models also removed assistant-prefill and use adaptive thinking
 - [x] **Azure api-version unified** (2026-08-29) — single `AZURE_OPENAI_API_VERSION = '2024-10-21'` const used by chat, models and streaming. Azure embeddings still on `2023-03-15-preview` with hardcoded `text-embedding-ada-002` deployment (open)
 - [x] **MCP protocol version negotiation** (2026-08-29) — server echoes the client's requested revision when known (`2024-11-05`/`2025-03-26`/`2025-06-18`), otherwise offers `2025-06-18`
-- [ ] `DelphiChatGPT` still defaults to `text-davinci-003` with a curie/babbage/ada menu
+- [x] `DelphiChatGPT` menu now lists current models (2026-12-23)
+
+## Public documentation review (2026-12-23)
+
+Every client was compared with its vendor's documentation. The mismatches are fixed and covered by `Tests/Test.ApiDocs.*.pas`, which play the service on 127.0.0.1. Nothing was checked against the live services.
+
+- [ ] **OpenAI TTS** — `tts-1`, `tts-1-hd` and `gpt-4o-mini-tts` shut down on 6 January 2027. The replacement is the Realtime API, which is a different protocol
+- [ ] **Google Custom Search** — closes on 1 January 2027 (`uGoogleCustomSearch.pas`)
+- [ ] **ElevenLabs** — the default voices end on 31 December 2026; `Weather/frmWeatherMain.pas` has a fixed voice id
+- [ ] **Imagen** — every model is shut down; use the Gemini image models
+- [ ] **Azure** — the `gpt-4o` default deployment name follows a model that is being retired
+- [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so
+- [ ] **MCP** — revision 2026-07-28 is not supported yet
 
 ## High Priority: Ollama / local models (done 2026-08-29)
 

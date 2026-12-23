@@ -22,8 +22,12 @@ type
   public
     function TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream; override;
     constructor Create(const AResourceKey: string);
-    // TTS model to use; e.g. 'gpt-4o-mini-tts', 'tts-1-hd', 'tts-1'
+    // TTS model to use; e.g. 'gpt-4o-mini-tts', 'tts-1-hd', 'tts-1'.
+    // NOTE: OpenAI shuts down all of these on 6 January 2027. Its replacement,
+    // gpt-realtime-2.1-mini, is not available on /v1/audio/speech; it needs
+    // the Realtime API, which this unit does not implement.
     property Model: string read FModel write FModel;
+    property BaseURL: string read FHost write FHost;
   end;
 
 const
@@ -35,7 +39,7 @@ implementation
 
 constructor TOpenAITextToSpeech.Create(const AResourceKey: string);
 begin
-  inherited Create(AResourceKey, '');
+  inherited Create(AResourceKey, 'https://api.openai.com');
   FDefaultVoice := 'nova';
   FModel := DEFAULT_TTS_MODEL_OPENAI;
 end;
@@ -100,7 +104,7 @@ begin
 
   try
     // Configure RESTClient
-    RESTClient.BaseURL := 'https://api.openai.com/v1/audio/speech';
+    RESTClient.BaseURL := FHost + '/v1/audio/speech';
 
     // Configure RESTRequest
     RESTRequest.Client := RESTClient;
@@ -115,8 +119,11 @@ begin
     try
       JSONPayload.AddPair('model', FModel);
       JSONPayload.AddPair('input', text);
+      // Required by the API
       if VoiceName <> '' then
-        JSONPayload.AddPair('voice', VoiceName);
+        JSONPayload.AddPair('voice', VoiceName)
+      else
+        JSONPayload.AddPair('voice', FDefaultVoice);
 
       RESTRequest.Body.Add(JSONPayload);
 

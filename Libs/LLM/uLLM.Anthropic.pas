@@ -22,27 +22,17 @@ uses
 type
   EAnthropicError = class(ELLMException);
 
-  TClaudeJSONFunctionMessage = class(TChatMessage)
+  // One turn made of content blocks: an assistant turn exactly as the model
+  // produced it, or the user turn that carries the tool results.
+  TClaudeBlocksMessage = class(TChatMessage)
   private
-    FJson: TJSONObject;
+    FBlocks: TJSONArray;
   public
-    constructor Create(json:TJSONObject);
+    // Keeps its own copy of ABlocks
+    constructor Create(const ARole: string; ABlocks: TJSONArray);
     destructor Destroy; override;
     function AsJSON: TJSONObject; override;
   end;
-
-{$M+}
-  TClaudeFunctionMessage = class(TChatMessage)
-  private
-    FId : string;
-  public
-    constructor Create;
-    destructor Destroy; override;
-    function AsJSON: TJSONObject; override;
-  published
-    property Id : string read FId write FId;
-  end;
-{$M-}
 
   TClaudeVisionMessage = class(TChatVisionMessage)
     function AsJSON: TJSONObject; override;
@@ -60,11 +50,12 @@ type
   protected
     function GetModelInfo: TObjectList<TBaseModelInfo>; override;
   private
-    FStructuredToolName: string;
+    FBaseURL: string;
     procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse);
     function BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
     procedure BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
-    procedure ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; out FunctionReturnValue: string; AMessages : TObjectList<TChatMessage>);
+    procedure ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; AMessages: TObjectList<TChatMessage>; out AHadToolCall: Boolean);
+    function RunTools(ABlocks: TJSONArray; AMessages: TObjectList<TChatMessage>): Boolean;
     procedure HandleErrorResponse(AResponse: TRESTResponse);
   public
     constructor Create(const APIKey: string);
@@ -77,6 +68,7 @@ type
 
     class function CreateChatVisionMessage: TChatVisionMessage; override;
     class function SupportsStructuredOutput: Boolean; override;
+    property BaseURL: string read FBaseURL write FBaseURL;
   end;
 
 implementation
@@ -89,7 +81,7 @@ var
   LRESTRequest: TRESTRequest;
   LRESTResponse: TRESTResponse;
   LJSONResponse: TJSONObject;
-  FunctionReturnValue: string;
+  LHadToolCall: Boolean;
 begin
   Result := Default(TChatResponse);
   Result.Content := '';
@@ -106,8 +98,8 @@ begin
     if LRESTResponse.StatusCode = 200 then
     begin
       LJSONResponse := LRESTResponse.JSONValue as TJSONObject;
-      ProcessResponse(LJSONResponse, Result, FunctionReturnValue, AMessages);
-      if Result.Finish_Reason = 'tool_use' then
+      ProcessResponse(LJSONResponse, Result, AMessages, LHadToolCall);
+      if LHadToolCall then
       begin
         EnterToolCall;
         try
@@ -134,7 +126,7 @@ begin
   ARequest := TRESTRequest.Create(nil);
   AResponse := TRESTResponse.Create(nil);
 
-  AClient.BaseURL := 'https://api.anthropic.com/';
+  AClient.BaseURL := FBaseURL;
   AClient.Accept := 'application/json';
   AClient.AcceptCharset := 'UTF-8';
 
@@ -150,11 +142,59 @@ begin
   NotifyRESTClientCreated(AClient, ARequest);
 end;
 
+// The API rejects numeric limits and most array limits in a schema. As its
+// SDKs do, tell the model about them in the description instead.
+// https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
+procedure MoveLimitsToDescription(ASchema: TJSONValue);
+const
+  LIMITS: array[0..5] of string = ('minimum', 'maximum', 'multipleOf', 'minItems', 'maxItems', 'uniqueItems');
+var
+  LObject: TJSONObject;
+  LPair: TJSONPair;
+  LItem: TJSONValue;
+  LName, LText: string;
+begin
+  if ASchema is TJSONArray then
+    for LItem in TJSONArray(ASchema) do
+      MoveLimitsToDescription(LItem);
+  if not (ASchema is TJSONObject) then
+    Exit;
+  LObject := TJSONObject(ASchema);
+
+  LText := '';
+  for LName in LIMITS do
+    if Assigned(LObject.GetValue(LName)) then
+    begin
+      LPair := LObject.RemovePair(LName);
+      if LText <> '' then
+        LText := LText + ', ';
+      LText := LText + LName + ' ' + LPair.JsonValue.ToJSON;
+      LPair.Free;
+    end;
+  if LText <> '' then
+  begin
+    LPair := LObject.RemovePair('description');
+    if Assigned(LPair) then
+      LText := LPair.JsonValue.Value + ' (' + LText + ')';
+    LPair.Free;
+    LObject.AddPair('description', LText);
+  end;
+
+  // Property names are the caller's, so look at the schemas, not the names
+  if LObject.GetValue('properties') is TJSONObject then
+    for LPair in TJSONObject(LObject.GetValue('properties')) do
+      MoveLimitsToDescription(LPair.JsonValue);
+  MoveLimitsToDescription(LObject.GetValue('items'));
+  MoveLimitsToDescription(LObject.GetValue('anyOf'));
+end;
+
 function TAnthropic.BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
 var
   LJSONMessages: TJSONArray;
   LMessage: TChatMessage;
   LMsgNo: Integer;
+  LFormat: TJSONObject;
+  LSchema: TJSONObject;
 begin
   Result := TJSONObject.Create;
   try
@@ -177,41 +217,21 @@ begin
       Result.AddPair('max_tokens', ChatConfig.max_tokens)
     else
       Result.AddPair('max_tokens', 20000);
+    // There is no seed parameter; the user id has its own object
     if ChatConfig.user.Length > 0 then
-      Result.AddPair('user', ChatConfig.user);
+      Result.AddPair('metadata', TJSONObject.Create.AddPair('user_id', ChatConfig.user));
 
-    if ChatConfig.seed > 0 then
-      Result.AddPair('seed', ChatConfig.seed);
-    // The Anthropic messages API has no response_format parameter. Structured
-    // output is enforced by forcing a single tool whose input_schema is the
-    // requested schema; the model's tool_use input becomes the answer.
     if Assigned(ChatConfig.ResponseSchema) then
     begin
-      if ChatConfig.ResponseSchemaName.IsEmpty then
-        FStructuredToolName := 'structured_output'
-      else
-        FStructuredToolName := ChatConfig.ResponseSchemaName;
-
-      var LTool := TJSONObject.Create;
-      LTool.AddPair('name', FStructuredToolName);
-      LTool.AddPair('description', 'Record the answer using the required structure.');
-      LTool.AddPair('input_schema', BuildSchemaJSON(ChatConfig.ResponseSchema));
-      var LTools := TJSONArray.Create;
-      LTools.AddElement(LTool);
-      Result.AddPair('tools', LTools);
-
-      var LToolChoice := TJSONObject.Create;
-      LToolChoice.AddPair('type', 'tool');
-      LToolChoice.AddPair('name', FStructuredToolName);
-      Result.AddPair('tool_choice', LToolChoice);
-    end
-    else
-    begin
-      FStructuredToolName := '';
-      // Include available functions in the request
-      if Functions.Count > 0 then
-        Result.AddPair('tools', Functions.GetAvailableFunctionsJSON(False));
+      LFormat := TJSONObject.Create;
+      Result.AddPair('output_config', TJSONObject.Create.AddPair('format', LFormat));
+      LFormat.AddPair('type', 'json_schema');
+      LSchema := BuildSchemaJSON(ChatConfig.ResponseSchema);
+      LFormat.AddPair('schema', LSchema);
+      MoveLimitsToDescription(LSchema);
     end;
+    if Functions.Count > 0 then
+      Result.AddPair('tools', Functions.GetAvailableFunctionsJSON(False));
   except
     Result.Free;
     raise;
@@ -231,6 +251,50 @@ begin
   end;
 end;
 
+// Puts what the deltas delivered into the blocks they belong to.
+procedure CompleteBlocks(ABlocks: TJSONArray; const ATexts, ASignatures: TArray<string>);
+
+  procedure Put(ABlock: TJSONObject; const AName: string; AValue: TJSONValue);
+  var
+    LPair: TJSONPair;
+  begin
+    LPair := ABlock.Get(AName);
+    if Assigned(LPair) then
+      LPair.JsonValue := AValue
+    else
+      ABlock.AddPair(AName, AValue);
+  end;
+
+var
+  LBlock: TJSONObject;
+  LInput: TJSONValue;
+  LKind: string;
+  I: Integer;
+begin
+  for I := 0 to ABlocks.Count - 1 do
+  begin
+    LBlock := ABlocks.Items[I] as TJSONObject;
+    LKind := LBlock.GetValue<string>('type', '');
+    if ATexts[I] <> '' then
+    begin
+      if (LKind = 'text') or (LKind = 'thinking') then
+        Put(LBlock, LKind, TJSONString.Create(ATexts[I]))
+      else if LKind = 'tool_use' then
+      begin
+        LInput := TJSONObject.ParseJSONValue(ATexts[I]);
+        if not (LInput is TJSONObject) then
+        begin
+          LInput.Free;
+          raise EAnthropicError.Create('Anthropic sent tool input that is not a JSON object');
+        end;
+        Put(LBlock, 'input', LInput);
+      end;
+    end;
+    if ASignatures[I] <> '' then
+      Put(LBlock, 'signature', TJSONString.Create(ASignatures[I]));
+  end;
+end;
+
 function TAnthropic.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
 var
   LHttp: THTTPClient;
@@ -245,15 +309,10 @@ var
   LStopReason: string;
   LInputTokens: Cardinal;
   LOutputTokens: Cardinal;
-  // Accumulated tool_use blocks, indexed by the stream's content-block index
-  LToolIds: TArray<string>;
-  LToolNames: TArray<string>;
-  LToolInputs: TArray<string>;
-  LBlock: TJSONObject;
-  LInputObj: TJSONObject;
-  LReturnValue: string;
-  LHadToolCall: Boolean;
-  i: Integer;
+  // The content blocks so far, and what their deltas have added to each
+  LBlocks: TJSONArray;
+  LTexts: TArray<string>;
+  LSignatures: TArray<string>;
 begin
   Result := Default(TChatResponse);
   LContent := '';
@@ -262,9 +321,8 @@ begin
   LStopReason := '';
   LInputTokens := 0;
   LOutputTokens := 0;
-  LToolIds := nil;
-  LToolNames := nil;
-  LToolInputs := nil;
+  LTexts := nil;
+  LSignatures := nil;
 
   LBody := BuildRequestBodyJSON(ChatConfig, AMessages);
   LBody.AddPair('stream', TJSONBool.Create(True));
@@ -272,12 +330,13 @@ begin
 
   LSink := nil;
   LReqStream := nil;
+  LBlocks := TJSONArray.Create;
   LHttp := THTTPClient.Create;
   try
     LHttp.ConnectionTimeout := 60000;
     LHttp.ResponseTimeout := 300000;
 
-    LReq := LHttp.GetRequest('POST', 'https://api.anthropic.com/v1/messages');
+    LReq := LHttp.GetRequest('POST', FBaseURL + '/v1/messages');
     LReq.AddHeader('x-api-key', FAPIKey);
     LReq.AddHeader('anthropic-version', '2023-06-01');
     LReq.AddHeader('Content-Type', 'application/json');
@@ -293,6 +352,8 @@ begin
         LMsg: TJSONObject;
         LDelta: TJSONObject;
         LUsage: TJSONObject;
+        LCB: TJSONObject;
+        LIdx: Integer;
         LChunk: string;
         LStr: string;
       begin
@@ -312,47 +373,36 @@ begin
           end
           else if AEventName = 'content_block_start' then
           begin
-            // tool_use blocks announce their id/name here; the input JSON
-            // follows as input_json_delta fragments
-            var LIdx := LJSON.GetValue<Integer>('index', 0);
-            var LCB: TJSONObject;
-            if LJSON.TryGetValue<TJSONObject>('content_block', LCB) and
-               (LCB.GetValue<string>('type', '') = 'tool_use') then
+            // The block as it starts out; its text, reasoning or tool input
+            // follows in deltas
+            if LJSON.TryGetValue<TJSONObject>('content_block', LCB) then
             begin
-              if LIdx >= Length(LToolIds) then
-              begin
-                SetLength(LToolIds, LIdx + 1);
-                SetLength(LToolNames, LIdx + 1);
-                SetLength(LToolInputs, LIdx + 1);
-              end;
-              LToolIds[LIdx] := LCB.GetValue<string>('id', '');
-              LToolNames[LIdx] := LCB.GetValue<string>('name', '');
+              LBlocks.AddElement(LCB.Clone as TJSONObject);
+              SetLength(LTexts, LBlocks.Count);
+              SetLength(LSignatures, LBlocks.Count);
             end;
           end
           else if AEventName = 'content_block_delta' then
           begin
-            var LIdx := LJSON.GetValue<Integer>('index', 0);
-            if LJSON.TryGetValue<TJSONObject>('delta', LDelta) then
+            LIdx := LJSON.GetValue<Integer>('index', 0);
+            if LJSON.TryGetValue<TJSONObject>('delta', LDelta) and
+               (LIdx >= 0) and (LIdx < LBlocks.Count) then
             begin
-              LChunk := '';
-              LDelta.TryGetValue<string>('text', LChunk);
-              if LChunk <> '' then
+              LStr := LDelta.GetValue<string>('type', '');
+              if LStr = 'text_delta' then
               begin
+                LChunk := LDelta.GetValue<string>('text', '');
+                LTexts[LIdx] := LTexts[LIdx] + LChunk;
                 LContent := LContent + LChunk;
-                if Assigned(AOnChunk) then
+                if (LChunk <> '') and Assigned(AOnChunk) then
                   AOnChunk(LChunk, False);
-              end;
-              // Tool input arrives as JSON fragments
-              LChunk := '';
-              if LDelta.TryGetValue<string>('partial_json', LChunk) and (LChunk <> '') and
-                 (LIdx < Length(LToolNames)) then
-              begin
-                LToolInputs[LIdx] := LToolInputs[LIdx] + LChunk;
-                // A forced structured-output tool IS the answer: stream it
-                if (FStructuredToolName <> '') and (LToolNames[LIdx] = FStructuredToolName) and
-                   Assigned(AOnChunk) then
-                  AOnChunk(LChunk, False);
-              end;
+              end
+              else if LStr = 'thinking_delta' then
+                LTexts[LIdx] := LTexts[LIdx] + LDelta.GetValue<string>('thinking', '')
+              else if LStr = 'signature_delta' then
+                LSignatures[LIdx] := LSignatures[LIdx] + LDelta.GetValue<string>('signature', '')
+              else if LStr = 'input_json_delta' then
+                LTexts[LIdx] := LTexts[LIdx] + LDelta.GetValue<string>('partial_json', '');
             end;
           end
           else if AEventName = 'message_delta' then
@@ -379,62 +429,24 @@ begin
 
     LResp := LHttp.Execute(LReq, LSink);
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
-      raise EAnthropicError.CreateFmt('', LResp.StatusCode, LResp.StatusText);
+    begin
+      LSink.Flush;
+      raise EAnthropicError.CreateFmt('', LResp.StatusCode,
+        ApiErrorMessage(LSink.OtherText, LResp.StatusText));
+    end;
     LSink.Flush;
 
     if LStopReason = 'tool_use' then
     begin
-      // Forced structured-output tool: its input IS the answer
-      if FStructuredToolName <> '' then
+      CompleteBlocks(LBlocks, LTexts, LSignatures);
+      if RunTools(LBlocks, AMessages) then
       begin
-        for i := 0 to High(LToolNames) do
-          if LToolNames[i] = FStructuredToolName then
-          begin
-            LContent := LToolInputs[i];
-            LStopReason := 'end_turn';
-            Break;
-          end;
-      end
-      else
-      begin
-        // Replay the tool_use blocks, invoke the functions and continue the
-        // streamed conversation.
-        LHadToolCall := False;
-        for i := 0 to High(LToolNames) do
-        begin
-          if LToolNames[i] = '' then
-            Continue;
-          LHadToolCall := True;
-          if LToolInputs[i] = '' then
-            LToolInputs[i] := '{}';
-          LInputObj := TJSONObject.ParseJSONValue(LToolInputs[i]) as TJSONObject;
-          if not Assigned(LInputObj) then
-            LInputObj := TJSONObject.Create;
-          LBlock := TJSONObject.Create;
-          try
-            LBlock.AddPair('type', 'tool_use');
-            LBlock.AddPair('id', LToolIds[i]);
-            LBlock.AddPair('name', LToolNames[i]);
-            LBlock.AddPair('input', LInputObj);
-            AMessages.Add(TClaudeJSONFunctionMessage.Create(LBlock));
-            Functions.InvokeFunction(LBlock, LReturnValue);
-          finally
-            FreeAndNil(LBlock);
-          end;
-          var LFuncMsg := TClaudeFunctionMessage.Create;
-          LFuncMsg.Content := LReturnValue;
-          LFuncMsg.Id := LToolIds[i];
-          AMessages.Add(LFuncMsg);
-        end;
-        if LHadToolCall then
-        begin
-          EnterToolCall;
-          try
-            // The recursive call fires the final done chunk
-            Exit(ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
-          finally
-            LeaveToolCall;
-          end;
+        EnterToolCall;
+        try
+          // The recursive call fires the final done chunk
+          Exit(ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
+        finally
+          LeaveToolCall;
         end;
       end;
     end;
@@ -451,73 +463,74 @@ begin
       AOnChunk('', True);
   finally
     FreeAndNil(LSink);
+    FreeAndNil(LBlocks);
     FreeAndNil(LReqStream);
     FreeAndNil(LBody);
     FreeAndNil(LHttp);
   end;
 end;
 
-procedure TAnthropic.ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; out FunctionReturnValue: string; AMessages : TObjectList<TChatMessage>);
+// Runs every tool the model asked for in one assistant turn. That turn and the
+// results are added to AMessages together, once all the tools have succeeded:
+// the API rejects a tool_use without its tool_result.
+function TAnthropic.RunTools(ABlocks: TJSONArray; AMessages: TObjectList<TChatMessage>): Boolean;
 var
-  LChoices: TJSONArray;
-  LChoice: TJSONValue;
-  LUsage: TJSONObject;
-  FunctionId: string;
-  FunctionName: string;
-  txt : string;
+  LBlock: TJSONValue;
+  LResults: TJSONArray;
+  LResult: TJSONObject;
+  LReturnValue: string;
 begin
-  if not LJSONResponse.TryGetValue<TJSONArray>('content', LChoices) then
-    raise EAnthropicError.Create('Invalid response: missing content array');
-  if LJSONResponse.TryGetValue<string>('model', txt) then
-    AResponse.Model := txt;
-  Log('Choices  ' + LChoices.ToJSON);
+  LResults := TJSONArray.Create;
+  try
+    for LBlock in ABlocks do
+      if LBlock.GetValue<string>('type', '') = 'tool_use' then
+      begin
+        Functions.InvokeFunction(LBlock as TJSONObject, LReturnValue);
+        LResult := TJSONObject.Create;
+        LResults.AddElement(LResult);
+        LResult.AddPair('type', 'tool_result');
+        LResult.AddPair('tool_use_id', LBlock.GetValue<string>('id'));
+        LResult.AddPair('content', LReturnValue);
+      end;
+    Result := LResults.Count > 0;
+    if Result then
+    begin
+      AMessages.Add(TClaudeBlocksMessage.Create('assistant', ABlocks));
+      AMessages.Add(TClaudeBlocksMessage.Create('user', LResults));
+    end;
+  finally
+    LResults.Free;
+  end;
+end;
 
-  Log('');
-  Log('');
+procedure TAnthropic.ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; AMessages: TObjectList<TChatMessage>; out AHadToolCall: Boolean);
+var
+  LBlocks: TJSONArray;
+  LBlock: TJSONValue;
+  LUsage: TJSONObject;
+begin
+  AHadToolCall := False;
+  if not LJSONResponse.TryGetValue<TJSONArray>('content', LBlocks) then
+    raise EAnthropicError.Create('Invalid response: missing content array');
   Log(LJSONResponse.ToJSON);
 
-  if LJSONResponse.TryGetValue<string>('id', txt) then
-    AResponse.Log_Id := txt;
+  AResponse.Model := LJSONResponse.GetValue<string>('model', '');
+  AResponse.Log_Id := LJSONResponse.GetValue<string>('id', '');
+  AResponse.Finish_Reason := LJSONResponse.GetValue<string>('stop_reason', '');
 
   LUsage := LJSONResponse.GetValue<TJSONObject>('usage');
   LUsage.TryGetValue('input_tokens', AResponse.Prompt_Tokens);
   LUsage.TryGetValue('output_tokens', AResponse.Completion_Tokens);
   AResponse.Total_Tokens := AResponse.Prompt_Tokens + AResponse.Completion_Tokens;
-  if LChoices.Count > 0 then      
-  begin
-    if (LChoices.Items[0] as TJSONObject).TryGetValue<string>('text', txt) then
-      AResponse.Content := txt;
-    LChoice := LChoices.Items[0] as TJSONObject;
-  end;
 
-  LJSONResponse.TryGetValue<string>('stop_reason', AResponse.Finish_Reason);
-  for LChoice in LChoices do
-  begin
-      var msgType : string;
-      if LChoice.TryGetValue<string>('type', msgType) then
-      begin
-        if msgType = 'tool_use' then
-        begin
-          FunctionName := LChoice.GetValue<string>('name');
-          // Forced structured-output tool: its input IS the answer
-          if (FStructuredToolName <> '') and (FunctionName = FStructuredToolName) then
-          begin
-            AResponse.Content := LChoice.GetValue<TJSONObject>('input').ToJSON;
-            AResponse.Finish_Reason := 'end_turn';
-            Continue;
-          end;
-          var msg := TClaudeJSONFunctionMessage.Create(LChoice as TJSONObject);
-          AMessages.Add(msg);
-          FunctionId := LChoice.GetValue<string>('id');
-          // Invoke the function with the arguments
-          Functions.InvokeFunction(LChoice as TJSONObject, FunctionReturnValue);
-          var funcMsg := TClaudeFunctionMessage.Create;
-          funcMsg.Content := FunctionReturnValue;
-          funcMsg.Id := FunctionId;
-          AMessages.Add(funcMsg);
-        end;
-      end;
-  end;
+  // Thinking and tool_use blocks may come before, between or after the text
+  for LBlock in LBlocks do
+    if LBlock.GetValue<string>('type', '') = 'text' then
+      AResponse.Content := AResponse.Content + LBlock.GetValue<string>('text', '');
+
+  // With any other stop reason a tool call may be cut short
+  if AResponse.Finish_Reason = 'tool_use' then
+    AHadToolCall := RunTools(LBlocks, AMessages);
 end;
 
 procedure TAnthropic.HandleErrorResponse(AResponse: TRESTResponse);
@@ -546,6 +559,7 @@ end;
 constructor TAnthropic.Create(const APIKey: string);
 begin
   inherited Create(APIKey);
+  FBaseURL := 'https://api.anthropic.com';
   FFunctions := TClaudeFunctionRegistry.Create;
   FFunctions.OnLog :=
     procedure(const AMessage: string)
@@ -582,7 +596,7 @@ begin
   try
     LMessages := TObjectList<TChatMessage>.Create;
     LMsg := TChatMessage.Create;
-    LMsg.Role := 'Human';
+    LMsg.Role := 'user';
     LMsg.Content := AQuestion;
     LMessages.Add(LMsg);
     Result := ChatCompletion(LChatConfig, LMessages).Content;
@@ -601,55 +615,53 @@ var
   LBaseJSONObject: TJSONObject;
   i: Integer;
   LModelObj : TBaseModelInfo;
+  LAfter: string;
+  LMore: Boolean;
 begin
-  Result := nil;
   if FModelInfo.Count > 0 then
   begin
     Result := FModelInfo;
     Exit;
   end;
   
-  LRESTClient := nil;
-  LRESTRequest := nil;
-  LRESTResponse := nil;
-  LBaseJSONObject := nil;
-
-  try
+  LAfter := '';
+  repeat
+    LMore := False;
     CreateRESTClientAndRequest(LRESTClient, LRESTRequest, LRESTResponse);
-    LRESTRequest.Resource := '/v1/models';
-    LRESTRequest.Method := rmGET;
-    LRESTRequest.Response := LRESTResponse;
+    LBaseJSONObject := nil;
+    try
+      LRESTRequest.Resource := '/v1/models';
+      LRESTRequest.Method := rmGET;
+      LRESTRequest.AddParameter('limit', '1000', pkQUERY); // the maximum
+      if LAfter <> '' then
+        LRESTRequest.AddParameter('after_id', LAfter, pkQUERY);
+      LRESTRequest.Execute;
+      if LRESTResponse.StatusCode <> 200 then
+        HandleErrorResponse(LRESTResponse);
 
-    // Add your API key to the request header
-    LRESTRequest.Params.AddItem('Authorization', 'Bearer ' + FAPIKey, pkHTTPHEADER, [poDoNotEncode]);
-
-    LRESTRequest.Execute;
-
-    if LRESTResponse.StatusCode = 200 then
-    begin
       LBaseJSONObject := TJSONObject.ParseJSONValue(LRESTResponse.JSONText) as TJSONObject;
-      try
-        if LBaseJSONObject.TryGetValue<TJSONArray>('data', LJSONArray) then
+      if Assigned(LBaseJSONObject) and LBaseJSONObject.TryGetValue<TJSONArray>('data', LJSONArray) then
+      begin
+        for i := 0 to LJSONArray.Count - 1 do
         begin
-          for i := 0 to LJSONArray.Count - 1 do
-          begin
-            LJSONModel := LJSONArray.Items[i] as TJSONObject;
-            LModelObj := TBaseModelInfo.Create;
-            LModelObj.modelName := LJSONModel.GetValue<string>('id');
-            LModelObj.version := LJSONModel.GetValue<string>('created_at');
-            FModelInfo.Add(LModelObj);
-          end;
-          Result := FModelInfo;
+          LJSONModel := LJSONArray.Items[i] as TJSONObject;
+          LModelObj := TBaseModelInfo.Create;
+          LModelObj.modelName := LJSONModel.GetValue<string>('id');
+          LModelObj.version := LJSONModel.GetValue<string>('created_at');
+          FModelInfo.Add(LModelObj);
         end;
-      finally
-        FreeAndNil(LBaseJSONObject);
+        LAfter := LBaseJSONObject.GetValue<string>('last_id', '');
+        LMore := LBaseJSONObject.GetValue<Boolean>('has_more', False) and
+          (LAfter <> '') and (LJSONArray.Count > 0);
       end;
+    finally
+      FreeAndNil(LBaseJSONObject);
+      FreeAndNil(LRESTResponse);
+      FreeAndNil(LRESTRequest);
+      FreeAndNil(LRESTClient);
     end;
-  finally
-    FreeAndNil(LRESTResponse);
-    FreeAndNil(LRESTRequest);
-    FreeAndNil(LRESTClient);
-  end;
+  until not LMore;
+  Result := FModelInfo;
 end;
 
 { TClaudeVisionMessage }
@@ -665,7 +677,7 @@ begin
   msg := TJSONObject.Create;
   if FImageURLs.Count = 0 then
   begin
-    msg.AddPair('role', Role);
+    msg.AddPair('role', Role.ToLower);
     msg.AddPair('content', content);
   end
   else
@@ -676,16 +688,27 @@ begin
       contentObj:= TJSONObject.Create;
       contentObj.AddPair('type', 'image');
       source := TJSONObject.Create;
-      source.AddPair('type', 'base64');
-      source.AddPair('media_type', FImageURLs[i].mimeType);
-      source.AddPair('data', FImageURLs[i].data);
+      if (FImageURLs[i].url <> '') and (FImageURLs[i].data = '') then
+      begin
+        source.AddPair('type', 'url');
+        source.AddPair('url', FImageURLs[i].url);
+      end
+      else
+      begin
+        source.AddPair('type', 'base64');
+        source.AddPair('media_type', FImageURLs[i].mimeType);
+        source.AddPair('data', FImageURLs[i].data);
+      end;
       contentObj.AddPair('source', source);
       contentArr.AddElement(contentObj);
     end;
-    contentObj:= TJSONObject.Create;
-    contentObj.AddPair('type', 'text');
-    contentObj.AddPair('text', content);
-    contentArr.AddElement(contentObj);
+    if content <> '' then // an empty text block is not allowed
+    begin
+      contentObj:= TJSONObject.Create;
+      contentObj.AddPair('type', 'text');
+      contentObj.AddPair('text', content);
+      contentArr.AddElement(contentObj);
+    end;
     msg.AddPair('role', 'user');
     msg.AddPair('content', contentArr);
   end;
@@ -693,69 +716,29 @@ begin
   Result := msg;
 end;
 
-{ TClaudeFunctionMessage }
+{ TClaudeBlocksMessage }
 
-function TClaudeFunctionMessage.AsJSON: TJSONObject;
-var
-  LJSONMsg : TJSONObject;
-  LSubMsg : TJSONObject;
-  Arr: TJSONArray;
-begin
-  LJSONMsg := TJSONObject.Create;
-  LJSONMsg.AddPair('role', 'user');
-  LSubMsg := TJSONObject.Create;
-  LSubMsg.AddPair('type', 'tool_result');
-  LSubMsg.AddPair('tool_use_id', FId);
-  LSubMsg.AddPair('content', Content);
-  Arr := TJSONArray.Create;
-  Arr.AddElement(LSubMsg);
-  LJSONMsg.AddPair('content', Arr);
-
-  Result := LJSONMsg;
-end;
-
-constructor TClaudeFunctionMessage.Create;
-begin
-  inherited;
-end;
-
-destructor TClaudeFunctionMessage.Destroy;
-begin
-
-  inherited;
-end;
-
-{ TClaudeJSONFunctionMessage }
-
-function TClaudeJSONFunctionMessage.AsJSON: TJSONObject;
-begin
-  Result := FJSON.Clone as TJSONObject;
-end;
-
-constructor TClaudeJSONFunctionMessage.Create(json: TJSONObject);
-var
-  content : TJSONObject;
-  arr : TJSONArray;
-  c : TJSONOBject;
+constructor TClaudeBlocksMessage.Create(const ARole: string; ABlocks: TJSONArray);
 begin
   inherited Create;
-  content := TJSONObject.Create;
-  arr := TJSONArray.Create;
-  content.AddPair('content', arr);
-  content.AddPair('role', 'assistant');
-  c := TJSONOBject.Create;
-  c.AddPair('type', 'text');
-  c.AddPair('text', 'Thinking');
-  arr.AddElement(c);
-  FJSON := content;
-  arr.AddElement(json.Clone as TJSONObject);
+  Role := ARole;
+  FBlocks := ABlocks.Clone as TJSONArray;
 end;
 
-destructor TClaudeJSONFunctionMessage.Destroy;
+destructor TClaudeBlocksMessage.Destroy;
 begin
-  FreeAndNil(FJSON);
+  FBlocks.Free;
   inherited;
 end;
+
+function TClaudeBlocksMessage.AsJSON: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('role', Role);
+  Result.AddPair('content', FBlocks.Clone as TJSONArray);
+end;
+
+{ TClaudeFunctionRegistry }
 
 function TClaudeFunctionRegistry.ExtractArguments(const AJSONObject: TJSONObject): TJSONObject;
 var

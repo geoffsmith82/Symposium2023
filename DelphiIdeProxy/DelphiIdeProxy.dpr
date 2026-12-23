@@ -13,6 +13,7 @@ uses
   MVCFramework.Commons,
   WebModuleUnit1 in 'WebModuleUnit1.pas' {WebModule1: TWebModule},
   ServerConst1 in 'ServerConst1.pas',
+  uOpenAIRelay in 'uOpenAIRelay.pas',
   DelphiIdeProxyController in 'DelphiIdeProxyController.pas';
 
 {$R *.res}

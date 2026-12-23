@@ -138,15 +138,20 @@ begin
   Seed := AValue;
 end;
 
+function IsV2OrV3(const AModel: string): Boolean;
+begin
+  Result := AModel.StartsWith('recraftv2') or AModel.StartsWith('recraftv3');
+end;
+
 procedure TImageGenerationRecraft.AddModel(const AName: string);
 var
   LCaps: TImageCapabilities;
 begin
-  // Every model takes several images, a style, a seed and an aspect ratio. The
-  // negative prompt is honoured only by V2 and V3.
-  LCaps := [icMultiple, icAspect, icSeed, icStyle];
-  if AName.StartsWith('recraftv2') or AName.StartsWith('recraftv3') then
-    Include(LCaps, icNegativePrompt);
+  // Every model takes several images, a seed and an aspect ratio. The curated
+  // styles and the negative prompt belong to V2 and V3.
+  LCaps := [icMultiple, icAspect, icSeed];
+  if IsV2OrV3(AName) then
+    LCaps := LCaps + [icStyle, icNegativePrompt];
   if AName.EndsWith('_vector') then
     Include(LCaps, icVectorOutput);
   AddModelInfo(AName, AName, LCaps, 6);
@@ -208,15 +213,9 @@ begin
   if LAspect = iaDefault then
     LAspect := iaSquare;
 
-  // Vector models only accept aspect ratios. Pro models render at 2048 on the
-  // long edge, everything else at 1024. Test for _vector first, because
-  // 'recraftv4_1_pro_vector' matches both suffixes.
-  if modelVersion.EndsWith('_vector') then
-    Result := AspectRatioText(LAspect)
-  else if modelVersion.Contains('_pro') then
-    Result := AspectSizeText(LAspect, 2048)
-  else
-    Result := AspectSizeText(LAspect, 1024);
+  // A ratio works with every model. An exact size has to be one from the
+  // model's own list, which follows no formula.
+  Result := AspectRatioText(LAspect);
 end;
 
 function TImageGenerationRecraft.DeserializeResponse(const AJsonStr: string): TRecraftResponse;
@@ -259,9 +258,13 @@ begin
         LJSONBody.AddPair('n', TJSONNumber.Create(ClampCount(modelVersion, n)));
         LJSONBody.AddPair('size', ResolveSize(modelVersion));
         LJSONBody.AddPair('response_format', 'url');
-        if not FStyle.IsEmpty then
+        // WebP is the default, and needs a codec to display. Vector output is
+        // always SVG.
+        if not modelVersion.EndsWith('_vector') then
+          LJSONBody.AddPair('image_format', 'png');
+        if not FStyle.IsEmpty and IsV2OrV3(modelVersion) then
           LJSONBody.AddPair('style', FStyle);
-        if not FNegativePrompt.IsEmpty then
+        if not FNegativePrompt.IsEmpty and IsV2OrV3(modelVersion) then
           LJSONBody.AddPair('negative_prompt', FNegativePrompt);
         if not FStyleId.IsEmpty then
           LJSONBody.AddPair('style_id', FStyleId);

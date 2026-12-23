@@ -45,12 +45,12 @@ implementation
 
 function TOpenAIResponsesLLMTests.DefaultModel: string;
 begin
-  Result := 'gpt-4o-mini';
+  Result := DEFAULT_MODEL_OPENAI;
 end;
 
 function TOpenAIResponsesLLMTests.DefaultVisionModel: string;
 begin
-  Result := 'gpt-4o-mini';
+  Result := DEFAULT_MODEL_OPENAI;
 end;
 
 procedure TOpenAIResponsesLLMTests.Setup;
@@ -165,21 +165,15 @@ procedure TOpenAIResponsesLLMTests.BuildCreateBody_StreamFlag;
 var
   LParams: TResponseCreateParams;
   LBody: TJSONObject;
-  LOpts: TJSONObject;
 begin
   LParams := TResponseCreateParams.Create;
   try
     LParams.Model := 'gpt-4o-mini';
     LParams.InputText := 'hi';
-    LParams.HasStreamIncludeUsage := True;
-    LParams.StreamIncludeUsage := True;
 
     LBody := TOpenAIResponses.BuildCreateBody(LParams, True);
     try
       Assert.AreEqual('true', LBody.GetValue('stream').Value);
-      LOpts := LBody.GetValue('stream_options') as TJSONObject;
-      Assert.IsNotNull(LOpts);
-      Assert.AreEqual('true', LOpts.GetValue('include_usage').Value);
     finally
       LBody.Free;
     end;

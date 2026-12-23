@@ -84,6 +84,7 @@ type
     procedure OnCodeProjectSelected(Sender: TObject);
     procedure OnMicrosoftSelected(Sender: TObject);
     procedure OnGoogleSelected(Sender: TObject);
+    procedure ShowFaces(const AReply: string);
     procedure DrawBoxAroundFace(AImage: TImage; ARect: TRect);
     procedure DrawOvalAroundEye(AImage: TImage; ARect: TRect);
     procedure DrawOvalAroundLips(AImage: TImage; ARect: TRect);
@@ -103,44 +104,56 @@ uses
   frmApiKeyStore
   ;
 
-procedure TfrmFaceDetection.btnDetectFacesFromLocalFileClick(Sender: TObject);
+procedure TfrmFaceDetection.ShowFaces(const AReply: string);
 var
-  results : string;
   faces : TMicrosoftFaceClass;
   I: Integer;
   FaceRect : TRect;
   EyeRect: TRect;
   MouthRect: TRect;
 begin
+  for FaceRect in FaceRectangles(AReply) do
+    DrawBoxAroundFace(imgDetectedPhoto, FaceRect);
+
+  // Only the Microsoft reply has the landmarks that are drawn here
+  if FFaceRecognitionEngines.ActiveEngine is TMicrosoftFaceRecognition then
+  begin
+    faces := TMicrosoftFaceClass.FromJsonString(AReply);
+    try
+      for I := Low(faces.Items) to High(faces.Items) do
+      begin
+        EyeRect.Top := Trunc(faces.Items[i].faceLandmarks.eyeLeftTop.y);
+        EyeRect.Left := Trunc(faces.Items[i].faceLandmarks.eyeLeftOuter.x);
+        EyeRect.Right := Trunc(faces.Items[i].faceLandmarks.eyeLeftInner.x);
+        EyeRect.Bottom := Trunc(faces.Items[i].faceLandmarks.eyeLeftBottom.y);
+        DrawOvalAroundEye(imgDetectedPhoto, EyeRect);
+        EyeRect.Top := Trunc(faces.Items[i].faceLandmarks.eyeRightTop.y);
+        EyeRect.Left := Trunc(faces.Items[i].faceLandmarks.eyeRightOuter.x);
+        EyeRect.Right := Trunc(faces.Items[i].faceLandmarks.eyeRightInner.x);
+        EyeRect.Bottom := Trunc(faces.Items[i].faceLandmarks.eyeRightBottom.y);
+        DrawOvalAroundEye(imgDetectedPhoto, EyeRect);
+        MouthRect.Top :=  Trunc(faces.Items[i].faceLandmarks.upperLipTop.y);
+        MouthRect.Bottom :=  Trunc(faces.Items[i].faceLandmarks.underLipBottom.y);
+        MouthRect.Left :=  Trunc(faces.Items[i].faceLandmarks.mouthLeft.x);
+        MouthRect.Right :=  Trunc(faces.Items[i].faceLandmarks.mouthRight.x);
+        DrawOvalAroundLips(imgDetectedPhoto, MouthRect);
+      end;
+    finally
+      faces.Free;
+    end;
+  end;
+  imgDetectedPhoto.Update;
+end;
+
+procedure TfrmFaceDetection.btnDetectFacesFromLocalFileClick(Sender: TObject);
+var
+  results : string;
+begin
   results := FFaceRecognitionEngines.ActiveEngine.DetectFacesFromFile(JvFilenameEdit1.Filename);
   mmoResults.Text := results;
   LoadImage(JvFilenameEdit1.Filename, imgOriginal);
   LoadImage(JvFilenameEdit1.Filename, imgDetectedPhoto);
-  faces := TMicrosoftFaceClass.FromJsonString(results);
-  for I := Low(faces.Items) to High(faces.Items) do
-  begin
-    FaceRect.Top  := Trunc(faces.Items[i].faceRectangle.top);
-    FaceRect.Left := Trunc(faces.Items[i].faceRectangle.left);
-    FaceRect.Width := Trunc(faces.Items[i].faceRectangle.width);
-    FaceRect.Height := Trunc(faces.Items[i].faceRectangle.height);
-    DrawBoxAroundFace(imgDetectedPhoto, FaceRect);
-    EyeRect.Top := Trunc(faces.Items[i].faceLandmarks.eyeLeftTop.y);
-    EyeRect.Left := Trunc(faces.Items[i].faceLandmarks.eyeLeftOuter.x);
-    EyeRect.Right := Trunc(faces.Items[i].faceLandmarks.eyeLeftInner.x);
-    EyeRect.Bottom := Trunc(faces.Items[i].faceLandmarks.eyeLeftBottom.y);
-    DrawOvalAroundEye(imgDetectedPhoto, EyeRect);
-    EyeRect.Top := Trunc(faces.Items[i].faceLandmarks.eyeRightTop.y);
-    EyeRect.Left := Trunc(faces.Items[i].faceLandmarks.eyeRightOuter.x);
-    EyeRect.Right := Trunc(faces.Items[i].faceLandmarks.eyeRightInner.x);
-    EyeRect.Bottom := Trunc(faces.Items[i].faceLandmarks.eyeRightBottom.y);
-    DrawOvalAroundEye(imgDetectedPhoto, EyeRect);
-    MouthRect.Top :=  Trunc(faces.Items[i].faceLandmarks.upperLipTop.y);
-    MouthRect.Bottom :=  Trunc(faces.Items[i].faceLandmarks.underLipBottom.y);
-    MouthRect.Left :=  Trunc(faces.Items[i].faceLandmarks.mouthLeft.x);
-    MouthRect.Right :=  Trunc(faces.Items[i].faceLandmarks.mouthRight.x);
-    DrawOvalAroundLips(imgDetectedPhoto, MouthRect);
-  end;
-  imgDetectedPhoto.Update;
+  ShowFaces(results);
 end;
 
 procedure TfrmFaceDetection.LoadImage(const AFilename: string; AImage: TImage);
@@ -275,41 +288,12 @@ end;
 procedure TfrmFaceDetection.btnDetectFacesClick(Sender: TObject);
 var
   results : string;
-  faces : TMicrosoftFaceClass;
-  I: Integer;
-  FaceRect : TRect;
-  EyeRect: TRect;
-  MouthRect: TRect;
 begin
   results := FFaceRecognitionEngines.ActiveEngine.DetectFacesFromURL(edtImageURL.Text);
   mmoResults.Text := results;
   DownloadAndLoadImage(edtImageURL.Text, imgOriginal);
   DownloadAndLoadImage(edtImageURL.Text, imgDetectedPhoto);
-  faces := TMicrosoftFaceClass.FromJsonString(results);
-  for I := Low(faces.Items) to High(faces.Items) do
-  begin
-    FaceRect.Top  := Trunc(faces.Items[i].faceRectangle.top);
-    FaceRect.Left := Trunc(faces.Items[i].faceRectangle.left);
-    FaceRect.Width := Trunc(faces.Items[i].faceRectangle.width);
-    FaceRect.Height := Trunc(faces.Items[i].faceRectangle.height);
-    DrawBoxAroundFace(imgDetectedPhoto, FaceRect);
-    EyeRect.Top := Trunc(faces.Items[i].faceLandmarks.eyeLeftTop.y);
-    EyeRect.Left := Trunc(faces.Items[i].faceLandmarks.eyeLeftOuter.x);
-    EyeRect.Right := Trunc(faces.Items[i].faceLandmarks.eyeLeftInner.x);
-    EyeRect.Bottom := Trunc(faces.Items[i].faceLandmarks.eyeLeftBottom.y);
-    DrawOvalAroundEye(imgDetectedPhoto, EyeRect);
-    EyeRect.Top := Trunc(faces.Items[i].faceLandmarks.eyeRightTop.y);
-    EyeRect.Left := Trunc(faces.Items[i].faceLandmarks.eyeRightOuter.x);
-    EyeRect.Right := Trunc(faces.Items[i].faceLandmarks.eyeRightInner.x);
-    EyeRect.Bottom := Trunc(faces.Items[i].faceLandmarks.eyeRightBottom.y);
-    DrawOvalAroundEye(imgDetectedPhoto, EyeRect);
-    MouthRect.Top :=  Trunc(faces.Items[i].faceLandmarks.upperLipTop.y);
-    MouthRect.Bottom :=  Trunc(faces.Items[i].faceLandmarks.underLipBottom.y);
-    MouthRect.Left :=  Trunc(faces.Items[i].faceLandmarks.mouthLeft.x);
-    MouthRect.Right :=  Trunc(faces.Items[i].faceLandmarks.mouthRight.x);
-    DrawOvalAroundLips(imgDetectedPhoto, MouthRect);
-  end;
-  imgDetectedPhoto.Update;
+  ShowFaces(results);
 end;
 
 procedure TfrmFaceDetection.FormDestroy(Sender: TObject);

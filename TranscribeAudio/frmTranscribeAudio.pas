@@ -101,7 +101,7 @@ begin
   googleEngine := TGoogleSpeechToText.Create(FApiKeyStore.LoadApiKey('google_clientid'), FApiKeyStore.LoadApiKey('google_clientsecret'), 'ADUG Demo', '', FSettings);
   FSpeechToTextEngines.RegisterEngine(googleEngine, miGoogle, HandleGoogleEngineSelected);
 
-  microsoftEngine := TMicrosoftSpeechToText.Create('', '', '');
+  microsoftEngine := TMicrosoftSpeechToText.Create(FApiKeyStore.LoadApiKey('ms_cognative_service_resource_key'), '', 'australiaeast.stt.speech.microsoft.com');
   FSpeechToTextEngines.RegisterEngine(microsoftEngine, miMicrosoft, HandleMicrosoftEngineSelected);
 
   amazonEngine := TAmazonSpeechToText.Create(nil, FApiKeyStore.LoadApiKey('AWSAccessKey'), FApiKeyStore.LoadApiKey('AWSSecretKey'), FApiKeyStore.LoadSetting('AWSRegion'), 'bucket');
@@ -139,7 +139,7 @@ var
   filename : string;
 begin
   filename := edtFilename.Text;
-  Memo1.Text := FSpeechToTextEngines.ActiveEngine.TranscribeAudio(filename, 'whisper-1');
+  Memo1.Text := FSpeechToTextEngines.ActiveEngine.TranscribeAudio(filename, 'gpt-transcribe');
 end;
 
 procedure TVoiceRecognitionForm.miExitClick(Sender: TObject);

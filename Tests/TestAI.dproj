@@ -99,7 +99,7 @@
         <UsingDelphiRTL>true</UsingDelphiRTL>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
         <Icns_MainIcns>$(BDS)\bin\delphi_PROJECTICNS.icns</Icns_MainIcns>
-        <DCC_UnitSearchPath>C:\Programming\Components\PasDantic\Source;C:\Programming\Components\FastMM4;C:\Programming\Components\DUnitX\Source;$(DPMSearch);$(DUnitX);$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>C:\Programming\Components\PasDantic\Source;C:\Programming\Components\FastMM4;C:\Programming\Components\DUnitX\Source;$(DPMSearch);$(DUnitX);..\Libs\aws-sdk-delphi\Source\Core;..\Libs\aws-sdk-delphi\Source;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base\Model;..\Libs\aws-sdk-delphi\Source\Services\Polly\Base\Transform;..\Libs\aws-sdk-delphi\Source\Services\Translate\Base;..\Libs\aws-sdk-delphi\Source\Services\Translate\Base\Model;..\Libs\aws-sdk-delphi\Source\Services\Translate\Base\Transform;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <SanitizedProjectName>TestAI</SanitizedProjectName>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Android)'!=''">
@@ -182,6 +182,38 @@
         <DCCReference Include="Test.ImageGen.Replicate.pas"/>
         <DCCReference Include="Test.ImageGen.Neutral.pas"/>
         <DCCReference Include="Test.LocalServer.pas"/>
+        <DCCReference Include="Test.ApiDocs.OpenAI.pas"/>
+        <DCCReference Include="Test.ApiDocs.AnthropicGemini.pas"/>
+        <DCCReference Include="Test.ApiDocs.Providers.pas"/>
+        <DCCReference Include="Test.ApiDocs.MCP.pas"/>
+        <DCCReference Include="Test.ApiDocs.Speech.pas"/>
+        <DCCReference Include="Test.ApiDocs.Services.pas"/>
+        <DCCReference Include="..\DelphiIdeProxy\uOpenAIRelay.pas"/>
+        <DCCReference Include="..\Libs\PorcupineDelphi\Picovoice.pas"/>
+        <DCCReference Include="..\Libs\PorcupineDelphi\Pv_Porcupine.pas"/>
+        <DCCReference Include="..\Libs\PorcupineDelphi\Pv_Recorder.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.Coqui.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.GoogleSpeech.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.GoogleSpeech.DTO.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.Amazon.Polly.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uSTT.Google.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uSTT.Google.DTO.pas"/>
+        <DCCReference Include="..\Libs\REST.Authenticator.EnhancedOAuth.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uBaseSpeechRecognition.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uDeepGram.SpeechToText.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uAssemblyAI.SpeechToText.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uRevAI.SpeechToText.pas"/>
+        <DCCReference Include="..\Libs\Translate\uTranslate.pas"/>
+        <DCCReference Include="..\Libs\Translate\uTranslate.LanguageCodes.pas"/>
+        <DCCReference Include="..\Libs\Translate\uTranslate.Microsoft.pas"/>
+        <DCCReference Include="..\Libs\Translate\uTranslate.Google.pas"/>
+        <DCCReference Include="..\Libs\Translate\uTranslate.Amazon.pas"/>
+        <DCCReference Include="..\Libs\Search\uGoogleCustomSearch.pas"/>
+        <DCCReference Include="..\Libs\FaceRecognition\uBaseFaceRecognition.pas"/>
+        <DCCReference Include="..\Libs\FaceRecognition\uGoogle.FaceRecognition.pas"/>
+        <DCCReference Include="..\Libs\FaceRecognition\uCodeProject.FaceRecognition.pas"/>
+        <DCCReference Include="..\Libs\FaceRecognition\uMicrosoft.FaceRecognition.pas"/>
+        <DCCReference Include="..\MCP\WeatherApi.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Azure.pas"/>

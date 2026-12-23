@@ -42,7 +42,7 @@ type
     FClient: THTTPClient;
     function ParseWeatherResponse(const ResponseJSON: string): TWeatherData;
   public
-    constructor Create(const APIKey: string);
+    constructor Create(const APIKey: string; const ABaseURL: string = 'https://api.weatherapi.com/v1');
     destructor Destroy; override;
     function GetCurrentWeather(const Location: string): TWeatherData;
   end;
@@ -87,11 +87,11 @@ end;
 
 { TWeatherAPI }
 
-constructor TWeatherAPI.Create(const APIKey: string);
+constructor TWeatherAPI.Create(const APIKey: string; const ABaseURL: string);
 begin
   inherited Create;
   FAPIKey := APIKey;
-  FBaseURL := 'https://api.weatherapi.com/v1';
+  FBaseURL := ABaseURL;
   FClient := THTTPClient.Create;
 end;
 
@@ -108,28 +108,19 @@ var
 begin
   URL := Format('%s/current.json?key=%s&q=%s', [FBaseURL, FAPIKey, TNetEncoding.URL.Encode(Location)]);
 
-  try
-    Response := FClient.Get(URL);
-
-    if Response.StatusCode = 200 then
-      Result := ParseWeatherResponse(Response.ContentAsString)
-    else
-      raise Exception.Create(
-        Format('Weather API error: %d - %s', [Response.StatusCode, Response.ContentAsString])
-      );
-  except
-    on E: Exception do
-    begin
-      // Create empty weather data with error information
-      Result := TWeatherData.Create;
-      Result.Condition := 'Error: ' + E.Message;
-    end;
-  end;
+  // A failure is raised rather than returned as a report: the MCP server turns
+  // it into a tool result marked isError, and it does not get cached.
+  Response := FClient.Get(URL);
+  if Response.StatusCode <> 200 then
+    raise Exception.CreateFmt('Weather API error: %d - %s',
+      [Response.StatusCode, Response.ContentAsString]);
+  Result := ParseWeatherResponse(Response.ContentAsString);
 end;
 
 function TWeatherAPI.ParseWeatherResponse(const ResponseJSON: string): TWeatherData;
 var
   JSONObj, CurrentObj, ConditionObj, LocationObj: TJSONObject;
+  LFormat: TFormatSettings;
 begin
   Result := TWeatherData.Create;
 
@@ -146,7 +137,13 @@ begin
     Result.Location := LocationObj.GetValue<string>('name') + ', ' +
                       LocationObj.GetValue<string>('region') + ', ' +
                       LocationObj.GetValue<string>('country');
-    Result.LastUpdated := Now;
+    // Local time at the location, as '2026-12-01 09:30'
+    LFormat := TFormatSettings.Invariant;
+    LFormat.DateSeparator := '-';
+    LFormat.ShortDateFormat := 'yyyy-mm-dd';
+    LFormat.ShortTimeFormat := 'hh:nn';
+    Result.LastUpdated := StrToDateTimeDef(
+      CurrentObj.GetValue<string>('last_updated', ''), Now, LFormat);
   finally
     JSONObj.Free;
   end;

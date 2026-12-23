@@ -76,6 +76,8 @@ var
   LRestResponse: TRESTResponse;
   LJSONValue: TJSONValue;
   LJSONObj: TJSONObject;
+  LOutput, LPiece: TJSONValue;
+  LStatus: string;
 begin
   Result := '';
   IsCompleted := False;
@@ -97,7 +99,7 @@ begin
       LRestRequest.Method := rmGET;
 
       // Adding the Authorization header
-      LRestRequest.AddParameter('Authorization', 'Token ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
+      LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
       NotifyRESTClientCreated(LRestClient, LRestRequest);
 
       // Execute the request
@@ -110,11 +112,25 @@ begin
           if Assigned(LJSONValue) and (LJSONValue is TJSONObject) then
           begin
             LJSONObj := LJSONValue as TJSONObject;
-            if LJSONObj.GetValue<string>('status') = 'succeeded' then
+            LStatus := LJSONObj.GetValue<string>('status');
+            if LStatus = 'succeeded' then
             begin
               IsCompleted := True;
-              Result := LRestResponse.Content;
-            end;
+              // Language models give their text as a list of pieces
+              LOutput := LJSONObj.GetValue('output');
+              if LOutput is TJSONArray then
+              begin
+                for LPiece in TJSONArray(LOutput) do
+                  Result := Result + LPiece.Value;
+              end
+              else if LOutput is TJSONString then
+                Result := LOutput.Value
+              else if Assigned(LOutput) and not (LOutput is TJSONNull) then
+                Result := LOutput.ToJSON;
+            end
+            else if (LStatus = 'failed') or (LStatus = 'canceled') or (LStatus = 'aborted') then
+              raise EReplicateError.CreateFmt('Replicate: prediction %s: %s',
+                [LStatus, LJSONObj.GetValue<string>('error', '')]);
           end;
         finally
           LJSONValue.Free;
@@ -161,7 +177,7 @@ begin
       if Assigned(LInputObj) then
         Result.Prompt := LInputObj.GetValue<string>('prompt');
 
-      Result.Logs := LJsonObject.GetValue<string>('logs');
+      Result.Logs := LJsonObject.GetValue<string>('logs', '');
    //   Result.Error := JsonObject.GetValue<Variant>('error');
       Result.Status := LJsonObject.GetValue<string>('status');
 
@@ -219,7 +235,7 @@ begin
       LRestRequest.Resource := '/v1/predictions';
       LRestRequest.Method := rmPOST;
       // Adding headers
-      LRestRequest.AddParameter('Authorization', 'Token ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
+      LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
       // Create JSON body for POST request
       LJSONRoot := TJSONObject.Create;
       try
@@ -241,7 +257,12 @@ begin
             LOperationCompleted := False;
             repeat
               Result := GetPredictionDetails(LPrediction, LOperationCompleted);
-            until (LStopwatch.ElapsedMilliseconds > 30000) or LOperationCompleted;
+              if LOperationCompleted then
+                Break;
+              if LStopwatch.ElapsedMilliseconds > 120000 then
+                raise EReplicateError.Create('Replicate: timed out waiting for the prediction');
+              Sleep(500);
+            until False;
           finally
             FreeAndNil(LPrediction);
           end;
@@ -295,7 +316,7 @@ begin
 
       LRestRequest.Method := rmGET;
 
-      LRestRequest.AddParameter('Authorization', 'Token ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
+      LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
       NotifyRESTClientCreated(LRestClient, LRestRequest);
 
       LRestRequest.Execute;
@@ -310,8 +331,9 @@ begin
           begin
             LModelInfo := TBaseModelInfo.Create;
             LModelInfo.modelName := LJSONArray.Items[I].GetValue<string>('name');
-            LJSONVersion := LJSONArray.Items[I].GetValue<TJSONObject>('latest_version');
-            if Assigned(LJSONVersion.GetValue('id')) then
+            // null for a model that has no published version
+            if LJSONArray.Items[I].TryGetValue<TJSONObject>('latest_version', LJSONVersion) and
+               Assigned(LJSONVersion.GetValue('id')) then
               LModelInfo.version := LJSONVersion.GetValue<string>('id');
             FModelInfo.Add(LModelInfo);
           end;

@@ -13,6 +13,9 @@ unit pv_recorder;
 
 interface
 
+{$WARN SYMBOL_PLATFORM OFF} // delayed: a program can start without the library
+{$MINENUMSIZE 4} // as in C
+
 const
   PV_RECORDER_DEFAULT_DEVICE_INDEX = -1; // Default device index
 
@@ -37,44 +40,49 @@ type
     PV_RECORDER_STATUS_RUNTIME_ERROR
   );
 
-// Constructor for Picovoice Audio Recorder.
+// Constructor. The object is allocated by the library.
 function pv_recorder_init(
-        device_index: Int32; // The index of the audio device to use. A value of (-1) will resort to default device.
-        frame_length: Int32; // The length of audio frame to get for each read call.
-        buffer_size_msec: Int32; // Time in milliseconds to store audio frames to a temporary buffer.
-        log_overflow: Boolean; // Boolean variable to enable overflow logs. This will enable warning logs when buffer overflow occurs.
-        log_silence: Boolean; // Boolean variable to enable silence logs. This will log when continuous audio buffers are detected as silent.
-        out obj: Ppv_recorder_t // Audio Recorder object to initialize.
-      ): pv_recorder_status_t; stdcall; external 'libpv_recorder.dll';
+        frame_length: Int32; // Samples to return from each read call.
+        device_index: Int32; // The audio device. PV_RECORDER_DEFAULT_DEVICE_INDEX is the default device.
+        buffered_frames_count: Int32; // Frames to buffer internally, so that none are lost between reads.
+        out obj: Ppv_recorder_t
+      ): pv_recorder_status_t; cdecl; external 'libpv_recorder.dll' delayed;
 
 // Destructor.
-procedure pv_recorder_delete(obj: Ppv_recorder_t); stdcall; external 'libpv_recorder.dll';
+procedure pv_recorder_delete(obj: Ppv_recorder_t); cdecl; external 'libpv_recorder.dll' delayed;
 
-// Starts recording audio and processing audio frames.
-function pv_recorder_start(obj: Ppv_recorder_t): pv_recorder_status_t; stdcall; external 'libpv_recorder.dll';
+// Starts recording audio.
+function pv_recorder_start(obj: Ppv_recorder_t): pv_recorder_status_t; cdecl; external 'libpv_recorder.dll' delayed;
 
 // Stops recording audio.
-function pv_recorder_stop(obj: Ppv_recorder_t): pv_recorder_status_t; stdcall; external 'libpv_recorder.dll';
+function pv_recorder_stop(obj: Ppv_recorder_t): pv_recorder_status_t; cdecl; external 'libpv_recorder.dll' delayed;
 
-// Synchronous call to read frames. Copies param ${length} amount of frames to param ${pcm} array provided to input.
-function pv_recorder_read(obj: Ppv_recorder_t; pcm: PInt16): pv_recorder_status_t; stdcall; external 'libpv_recorder.dll';
+// Waits for a frame and copies it to frame, which must hold frame_length samples.
+function pv_recorder_read(obj: Ppv_recorder_t; frame: PInt16): pv_recorder_status_t; cdecl; external 'libpv_recorder.dll' delayed;
 
-// Getter to get the current selected audio device name.
-function pv_recorder_get_selected_device(obj: Ppv_recorder_t): PAnsiChar; stdcall; external 'libpv_recorder.dll';
+// Turns warnings about overflow and silence on or off.
+procedure pv_recorder_set_debug_logging(obj: Ppv_recorder_t; is_debug_logging_enabled: Boolean); cdecl; external 'libpv_recorder.dll' delayed;
 
-// Gets the input audio devices currently available. Each device name has a separate pointer, so the
-// caller must free each item in the output array individually and free the output array itself.
-function pv_recorder_get_audio_devices(out count: Int32; out devices: PPAnsiChar): pv_recorder_status_t; stdcall; external 'libpv_recorder.dll';
+// Whether it is recording.
+function pv_recorder_get_is_recording(obj: Ppv_recorder_t): Boolean; cdecl; external 'libpv_recorder.dll' delayed;
 
-// Frees the device list initialized by pv_recorder_get_audio_devices. The function does not do
-// any checks, providing correct count and pointer is up to the caller.
-procedure pv_recorder_free_device_list(count: Int32; devices: PPAnsiChar); stdcall; external 'libpv_recorder.dll';
+// The name of the audio device in use.
+function pv_recorder_get_selected_device(obj: Ppv_recorder_t): PAnsiChar; cdecl; external 'libpv_recorder.dll' delayed;
+
+// Gets the names of the input devices. Free them with pv_recorder_free_available_devices.
+function pv_recorder_get_available_devices(out device_list_length: Int32; out device_list: PPAnsiChar): pv_recorder_status_t; cdecl; external 'libpv_recorder.dll' delayed;
+
+// Frees the list from pv_recorder_get_available_devices.
+procedure pv_recorder_free_available_devices(device_list_length: Int32; device_list: PPAnsiChar); cdecl; external 'libpv_recorder.dll' delayed;
 
 // Provides string representations of status codes.
-function pv_recorder_status_to_string(status: pv_recorder_status_t): PAnsiChar; stdcall; external 'libpv_recorder.dll';
+function pv_recorder_status_to_string(status: pv_recorder_status_t): PAnsiChar; cdecl; external 'libpv_recorder.dll' delayed;
+
+// The sample rate of the recorded audio.
+function pv_recorder_sample_rate: Int32; cdecl; external 'libpv_recorder.dll' delayed;
 
 // Getter for version.
-function pv_recorder_version: PAnsiChar; stdcall; external 'libpv_recorder.dll';
+function pv_recorder_version: PAnsiChar; cdecl; external 'libpv_recorder.dll' delayed;
 
 implementation
 

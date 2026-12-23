@@ -109,6 +109,7 @@ begin
 
   porcupine_status := pv_porcupine_init(PAnsiChar(access_key),
         PAnsiChar(model_path),
+        'best',
         1,
         @keyword_ptr,
         @sensitivity,

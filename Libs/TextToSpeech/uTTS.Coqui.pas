@@ -28,6 +28,7 @@ implementation
 constructor TCoquiTTSService.Create(const AResourceKey: string; const AHost: string);
 begin
   inherited Create(AResourceKey, AHost);
+  FFormatExt := '.wav'; // the only format the server has
 end;
 
 function TCoquiTTSService.GetVoices: TObjectList<TVoiceInfo>;

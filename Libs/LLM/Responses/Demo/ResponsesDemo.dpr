@@ -51,7 +51,7 @@ begin
   LSvc := TOpenAIResponses.Create(AAPIKey);
   LParams := TResponseCreateParams.Create;
   try
-    LParams.Model := 'gpt-4o-mini';
+    LParams.Model := DEFAULT_MODEL_OPENAI;
     LParams.InputText :=
       'In one short sentence, what was the top technology news story today? Cite a source.';
     LParams.AddBuiltInTool(rtkWebSearch);
@@ -115,7 +115,7 @@ begin
   LParams := TResponseCreateParams.Create;
   try
     LSvc.Functions.RegisterFunction(@TDemoTools.GetWeather, LTools);
-    LParams.Model := 'gpt-4o-mini';
+    LParams.Model := DEFAULT_MODEL_OPENAI;
     LParams.Instructions := 'Use the provided tools when they can answer the user.';
     LParams.InputText :=
       'What is the weather in Sydney and Reykjavik right now? Answer in one short sentence.';
@@ -145,7 +145,7 @@ begin
   LStream := TOpenAIResponsesStream.Create(AAPIKey);
   LParams := TResponseCreateParams.Create;
   try
-    LParams.Model := 'gpt-4o-mini';
+    LParams.Model := DEFAULT_MODEL_OPENAI;
     LParams.InputText := 'Count from one to five slowly, one number per line.';
     LStream.OnEvent :=
       procedure(const E: TResponseStreamEvent)
@@ -192,7 +192,7 @@ begin
   try
     LParams := TResponseCreateParams.Create;
     try
-      LParams.Model := 'gpt-4o-mini';
+      LParams.Model := DEFAULT_MODEL_OPENAI;
       LParams.InputText := 'Say hi in exactly three words.';
       LResponse := LSvc.CreateResponse(LParams);
       try

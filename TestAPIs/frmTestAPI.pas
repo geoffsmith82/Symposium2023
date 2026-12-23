@@ -206,7 +206,7 @@ begin
       Memo1.Lines.Add('Model:' + Local_modelObj.modelName);
     end;
     settings.json_mode := False;
-    settings.model := 'claude-3-7-sonnet-20250219';
+    settings.model := 'claude-sonnet-5-6';
     settings.max_tokens := 1024;
     messages := TObjectList<TChatMessage>.Create;
     msg := TAnthropic.CreateChatVisionMessage;
@@ -306,7 +306,7 @@ begin
       Memo1.Lines.Add('Model:' + Local_modelObj.modelName);
     end;
     settings.json_mode := False;
-    settings.model := 'pixtral-12b-2409';
+    settings.model := 'ministral-14b-latest';
     settings.max_tokens := 1024;
     messages := TObjectList<TChatMessage>.Create;
     msg := TChatVisionMessage.Create;
@@ -332,7 +332,7 @@ var
 begin
   openAIVision := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
   try
-    config.model := 'gpt-4o';
+    config.model := DEFAULT_MODEL_OPENAI;
     config.json_mode := False;
     AMessages := TObjectList<TChatMessage>.Create;
     MessageVision := TChatVisionMessage.Create;
@@ -364,7 +364,7 @@ var
 begin
   deepseek := TDeepSeek.Create(FApiKeyStore.LoadApiKey('Deepseek_Key'));
   try
-    config.model := 'deepseek-v4-flash';
+    config.model := DEFAULT_MODEL_DEEPSEEK;
     config.json_mode := False;
     AMessages := TObjectList<TChatMessage>.Create;
     MessageVision := TChatVisionMessage.Create;
@@ -395,7 +395,7 @@ var
 begin
   gemini := TGemini.Create(FApiKeyStore.LoadApiKey('google_AI_APIKey'));
   try
-    config.model := 'gemini-2.0-flash-exp';
+    config.model := DEFAULT_MODEL_GEMINI;
     config.json_mode := False;
     config.top_p := 0;
     config.top_k := 0;
@@ -468,7 +468,7 @@ begin
   try
     openAI.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     openAI.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'gpt-4o';
+    settings.model := DEFAULT_MODEL_OPENAI;
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -523,7 +523,7 @@ begin
   try
     deepseek.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     deepseek.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'deepseek-v4-flash';
+    settings.model := DEFAULT_MODEL_DEEPSEEK;
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -901,7 +901,7 @@ begin
     begin
       Memo1.Lines.Add('Model:' + modelObj.modelName + ' ' + modelObj.version);
     end;
-    settings.model := 'gemini-2.0-flash-exp';
+    settings.model := DEFAULT_MODEL_GEMINI;
     settings.json_mode := False;
 
 
@@ -1136,7 +1136,7 @@ begin
   try
     gemini.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     gemini.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'gemini-2.0-flash-exp';
+    settings.model := DEFAULT_MODEL_GEMINI;
     settings.json_mode := False;
     settings.max_tokens := 4096;
     settings.top_p := 0;
@@ -1201,7 +1201,7 @@ begin
   try
     claude.Functions.RegisterFunction(@TfrmTestApiWindow.GetWeather, Self);
     claude.Functions.RegisterFunction(@TfrmTestApiWindow.GetTimeAt, Self);
-    settings.model := 'claude-sonnet-4-5-20250929';
+    settings.model := 'claude-sonnet-5-6';
     settings.json_mode := False;
     settings.max_tokens := 4096;
     messages := TObjectList<TChatMessage>.Create(True);
@@ -1354,7 +1354,7 @@ begin
     begin
       Memo1.Lines.Add('Model:' + modelObj.modelName + ' ' + modelObj.version);
     end;
-    settings.model := 'claude-sonnet-4-5';
+    settings.model := 'claude-sonnet-5-6';
     settings.json_mode := False;
     messages := TObjectList<TChatMessage>.Create;
     msg := TChatMessage.Create;
@@ -1426,7 +1426,7 @@ begin
     begin
       Memo1.Lines.Add('Model:' + modelObj.modelName + ' ' + modelObj.version);
     end;
-    settings.model := 'meta-llama/llama-4-maverick-17b-128e-instruct';
+    settings.model := DEFAULT_MODEL_GROQ;
     settings.json_mode := False;
     messages := TObjectList<TChatMessage>.Create;
     MessageVision := TChatVisionMessage.Create;
@@ -1612,7 +1612,7 @@ begin
     messages.Add(msg);
 
     config := Default(TChatSettings);
-    config.model := 'meta-llama/Llama-3.2-1B-Instruct';
+    config.model := DEFAULT_MODEL_HUGGINGFACE;
     answer := huggingFace.ChatCompletion(config, messages).Content;
     Memo1.Lines.Add('Answer : ' + answer);
   finally

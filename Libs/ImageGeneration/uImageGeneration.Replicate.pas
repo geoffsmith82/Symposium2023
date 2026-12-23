@@ -169,7 +169,7 @@ begin
       if Assigned(LInputObj) then
         Result.Prompt := LInputObj.GetValue<string>('prompt');
 
-      Result.Logs := LJsonObject.GetValue<string>('logs');
+      Result.Logs := LJsonObject.GetValue<string>('logs', '');
    //   Result.Error := JsonObject.GetValue<Variant>('error');
       Result.Status := LJsonObject.GetValue<string>('status');
 
@@ -219,7 +219,7 @@ begin
       LRestRequest.Method := rmGET;
 
       // Adding the Authorization header
-      LRestRequest.AddParameter('Authorization', 'Token ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
+      LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
 
       // Execute the request
       LRestRequest.Execute;
@@ -284,7 +284,7 @@ begin
     if Assigned(LJsonValue) and (LJsonValue is TJSONObject) then
       Input.Prompt := TJSONObject(LJsonValue).GetValue<string>('prompt');
 
-    Logs := LJsonObj.GetValue<string>('logs');
+    Logs := LJsonObj.GetValue<string>('logs', '');
 
     LJsonValue := LJsonObj.GetValue('output');
     if Assigned(LJsonValue) and (LJsonValue is TJSONArray) then
@@ -306,7 +306,9 @@ begin
     Status := LJsonObj.GetValue<string>('status');
 
     CreatedAt := ISO8601ToDate(LJsonObj.GetValue<string>('created_at'));
-    StartedAt := ISO8601ToDate(LJsonObj.GetValue<string>('started_at'));
+    // Not guaranteed to be present
+    if LJsonObj.GetValue<string>('started_at', '') <> '' then
+      StartedAt := ISO8601ToDate(LJsonObj.GetValue<string>('started_at'));
     CompletedAt := ISO8601ToDate(LJsonObj.GetValue<string>('completed_at'));
 
     LJsonValue := LJsonObj.GetValue('metrics');
@@ -367,7 +369,7 @@ begin
 
       // Set headers using AddParameter
       LRestRequest.AddParameter('Content-Type', 'application/json', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
-      LRestRequest.AddParameter('Authorization', 'Token ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
+      LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
 
       // Set JSON body
       LJSONBody := TJSONObject.Create;
@@ -468,7 +470,7 @@ begin
 
       LRestRequest.Method := rmGET;
 
-      LRestRequest.AddParameter('Authorization', 'Token ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
+      LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
 
       LRestRequest.Execute;
 
@@ -526,7 +528,7 @@ begin
 
       LRestRequest.Method := rmGET;
 
-      LRestRequest.AddParameter('Authorization', 'Token ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
+      LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
 
       LRestRequest.Execute;
 
@@ -544,8 +546,9 @@ begin
             // and MaxImages stays 1 until this unit reads that schema.
             LModelInfo := TImageModelInfo.Create;
             LModelInfo.modelName := LJSONArray.Items[I].GetValue<string>('name');
-            LJSONVersion := LJSONArray.Items[I].GetValue<TJSONObject>('latest_version');
-            if Assigned(LJSONVersion) and Assigned(LJSONVersion.GetValue('id')) then
+            // null for a model that has no published version
+            if LJSONArray.Items[I].TryGetValue<TJSONObject>('latest_version', LJSONVersion) and
+               Assigned(LJSONVersion.GetValue('id')) then
               LModelInfo.version := LJSONVersion.GetValue<string>('id');
             FModelInfo.Add(LModelInfo);
           end;

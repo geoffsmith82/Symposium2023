@@ -18,6 +18,10 @@ type
     FExpiryTime: TDateTime;
     FOutputFormat: string;
     function GetVoiceList: TMicrosoftCognitiveVoicesClass;
+    // The host as a URL; a bare name means https
+    function ServiceURL: string;
+    // Regional speech hosts have their tokens issued by another host
+    function TokenURL: string;
   strict protected
     function GetVoices: TObjectList<TVoiceInfo>; override;
   public
@@ -37,6 +41,38 @@ begin
   FOutputFormat := 'audio-24khz-48kbitrate-mono-mp3';
   FExpiryTime := 0;
   FDefaultVoice := 'en-US-ChristopherNeural';
+  FApplicationName := 'DelphiSpeech'; // the User-Agent, which is required
+end;
+
+function TMicrosoftCognitiveService.ServiceURL: string;
+begin
+  Result := FHost;
+  if not Result.Contains('://') then
+    Result := 'https://' + Result;
+end;
+
+function TMicrosoftCognitiveService.TokenURL: string;
+begin
+  Result := ServiceURL.Replace('.tts.speech.microsoft.com', '.api.cognitive.microsoft.com');
+end;
+
+// SSML is XML
+function EscapeXML(const AText: string): string;
+begin
+  Result := AText.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
+    .Replace('"', '&quot;').Replace('''', '&apos;');
+end;
+
+// 'en-AU' for 'en-AU-NatashaNeural'
+function VoiceLanguage(const AVoice: string): string;
+var
+  LParts: TArray<string>;
+begin
+  LParts := AVoice.Split(['-']);
+  if Length(LParts) > 2 then
+    Result := LParts[0] + '-' + LParts[1]
+  else
+    Result := 'en-US';
 end;
 
 procedure TMicrosoftCognitiveService.GetAccessToken;
@@ -45,7 +81,7 @@ var
   LRESTRequest: TRESTRequest;
   LRESTResponse: TRESTResponse;
 begin
-  LRESTClient := TRESTClient.Create('https://australiaeast.api.cognitive.microsoft.com');
+  LRESTClient := TRESTClient.Create(TokenURL);
   LRESTRequest := TRESTRequest.Create(LRESTClient);
   LRESTResponse := TRESTResponse.Create(LRESTClient);
   try
@@ -55,8 +91,9 @@ begin
     LRESTRequest.AddParameter('Ocp-Apim-Subscription-Key', FResourceKey, TRESTRequestParameterKind.pkHTTPHEADER);
     LRESTRequest.AddParameter('Content-Type', 'application/x-www-form-urlencoded', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
     LRESTRequest.Execute;
+    CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     FAccessToken := LRESTResponse.Content;
-    FExpiryTime := IncMinute(FExpiryTime, 8);
+    FExpiryTime := IncMinute(Now, 8); // it is valid for 10
   finally
     LRESTResponse.Free;
     LRESTRequest.Free;
@@ -71,7 +108,7 @@ var
   LRESTResponse: TRESTResponse;
   LResultString: string;
 begin
-  LRESTClient := TRESTClient.Create('https://australiaeast.tts.speech.microsoft.com');
+  LRESTClient := TRESTClient.Create(ServiceURL);
   LRESTRequest := TRESTRequest.Create(LRESTClient);
   LRESTResponse := TRESTResponse.Create(LRESTClient);
   try
@@ -80,6 +117,7 @@ begin
     LRESTRequest.Response := LRESTResponse;
     LRESTRequest.AddParameter('Ocp-Apim-Subscription-Key', FResourceKey, TRESTRequestParameterKind.pkHTTPHEADER);
     LRESTRequest.Execute;
+    CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     LResultString := '{ "items": ' + LRESTResponse.Content + '}';
     Result := TMicrosoftCognitiveVoicesClass.FromJsonString(LResultString);
   finally
@@ -127,9 +165,9 @@ begin
     GetAccessToken;
 
   if VoiceName.IsEmpty then
-    VoiceName := 'en-US-ChristopherNeural';
+    VoiceName := FDefaultVoice;
 
-  LRESTClient := TRESTClient.Create('https://' + FHost);
+  LRESTClient := TRESTClient.Create(ServiceURL);
   LRESTRequest := TRESTRequest.Create(LRESTClient);
   LRESTResponse := TRESTResponse.Create(LRESTClient);
   try
@@ -141,8 +179,9 @@ begin
     LRESTRequest.AddParameter('Authorization', 'Bearer ' + FAccessToken, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
     LRESTRequest.AddParameter('User-Agent', FApplicationName, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
 
-    LssmlText := '<speak version=''1.0'' xml:lang=''en-US''><voice xml:lang=''en-US'' xml:gender=''Male'' ' +
-      'name=''' + VoiceName +  '''>' + text + '</voice></speak>';
+    LssmlText := '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="' +
+      VoiceLanguage(VoiceName) + '"><voice name="' + EscapeXML(VoiceName) + '">' +
+      EscapeXML(text) + '</voice></speak>';
 //    RESTRequest.AddBody(ssmlText);
     LParam := LRESTRequest.Params.AddItem;
     LParam.Kind := pkREQUESTBODY;
@@ -150,6 +189,7 @@ begin
     LParam.Value := LssmlText;
     LRESTRequest.Execute;
 
+    CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     Result := TMemoryStream.Create;
     Result.Write(LRESTResponse.RawBytes, Length(LRESTResponse.RawBytes));
   finally

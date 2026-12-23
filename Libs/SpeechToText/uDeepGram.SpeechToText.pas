@@ -19,24 +19,27 @@ type
   strict private
     FDeepGram_Key : string;
     FWebSocket : TSslWebSocketCli;
+    FUtterance : string; // the final parts of what is being said
+    procedure CompleteUtterance;
     procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
     procedure WSOnConnected(Sender: TObject);
     procedure WSOnDisconnected(Sender: TObject);
-  private
-    procedure SetupWebSocket;
+  protected
+    function Connected: Boolean; override;
+    procedure Connect; override;
+    procedure Disconnect; override;
+    procedure ProcessMessages; override;
+    function EndMessage: string; override;
   public
     procedure WriteData(data: string); override;
     procedure WriteDataStream(m: TStream); override;
-    procedure Execute; override;
+    procedure HandlePacket(const APacket: string); override;
     constructor Create(CreateSuspended: Boolean; const deepgram_key: string); reintroduce;
   end;
 
   TDeepGramRecognition = class(TBaseSpeechRecognition)
   public
-    procedure Resume; override;
-    procedure Finish; override;
     constructor Create(const AResourceKey: string);
-    destructor Destroy; override;
   end;
 
 implementation
@@ -49,44 +52,50 @@ uses
 
 procedure TDeepGramSendThread.WSOnRecv(Sender: TSslWebSocketCli;
   const APacket: String; var AFrame: TWebSocketReceivedFrame);
+var
+  LPacket: string;
 begin
-  TThread.Queue(nil, procedure()
-  var
-    msg : TJSONObject;
-    channel : TJSONObject;
-    alternativeObj : TJSONObject;
-    alternativesArray : TJSONArray;
-    value : string;
-    finalValue : string;
+  LPacket := APacket;
+  TThread.Queue(Self, procedure()
   begin
-    msg := TJSONObject.ParseJSONValue(APacket) as TJSONObject;
-    if msg.TryGetValue('speech_final', Value) then
-    begin
-      if Assigned(OnHandleSpeechRecognitionCompletion) and (Value='true') then
-      begin
-        if msg.TryGetValue('channel', channel) then
-        begin
-          if channel.TryGetValue('alternatives', alternativesArray) then
-          begin
-            Log.d(alternativesArray.ToJSON);
-            if alternativesArray.Count > 0 then
-            begin
-              alternativeObj := alternativesArray[0] as TJSONObject;
-              finalValue := alternativeObj.Values['transcript'].Value;
-              if finalValue.IsEmpty then
-                Exit;
-              OnHandleSpeechRecognitionCompletion(finalValue);
-            end;
-          end;
-        end;
-      end;
-    end;
+    HandlePacket(LPacket);
   end);
+end;
+
+procedure TDeepGramSendThread.CompleteUtterance;
+var
+  LText: string;
+begin
+  LText := FUtterance.Trim;
+  FUtterance := '';
+  if (LText <> '') and Assigned(OnHandleSpeechRecognitionCompletion) then
+    OnHandleSpeechRecognitionCompletion(LText);
+end;
+
+// Long speech arrives as several parts with is_final set. Only the last one
+// has speech_final too, so its text alone is not the whole utterance.
+procedure TDeepGramSendThread.HandlePacket(const APacket: string);
+var
+  LMessage: TJSONValue;
+begin
+  LMessage := TJSONObject.ParseJSONValue(APacket);
+  try
+    if not (LMessage is TJSONObject) then
+      Exit;
+    if LMessage.GetValue<Boolean>('is_final', False) then
+      FUtterance := FUtterance + ' ' + LMessage.GetValue<string>('channel.alternatives[0].transcript', '');
+    // Metadata is the last message of a stream
+    if LMessage.GetValue<Boolean>('speech_final', False) or
+       (LMessage.GetValue<string>('type', '') = 'Metadata') then
+      CompleteUtterance;
+  finally
+    LMessage.Free;
+  end;
 end;
 
 procedure TDeepGramSendThread.WSOnConnected(Sender: TObject);
 begin
-  TThread.Queue(nil, procedure()
+  TThread.Queue(Self, procedure()
   begin
     if Assigned(OnConnect) then
     begin
@@ -97,7 +106,7 @@ end;
 
 procedure TDeepGramSendThread.WSOnDisconnected(Sender: TObject);
 begin
-  TThread.Queue(nil, procedure()
+  TThread.Queue(Self, procedure()
   begin
     if Assigned(OnDisconnect) then
     begin
@@ -112,7 +121,7 @@ begin
   FDeepGram_Key := deepgram_key;
 end;
 
-procedure TDeepGramSendThread.SetupWebSocket;
+procedure TDeepGramSendThread.Connect;
 const
   DEEPGRAM_WS_URL = 'https://api.deepgram.com/v1/listen?sample_rate=16000&encoding=linear16';
 begin
@@ -139,42 +148,25 @@ begin
   FWebSocket.WSSendBinaryStream(nil, m);
 end;
 
-procedure TDeepGramSendThread.Execute;
-var
-  m : TMemoryStream;
-  mm : TMemoryStream;
+function TDeepGramSendThread.Connected: Boolean;
 begin
-  inherited;
-  NameThreadForDebugging('DeepGram.Ai');
-  FWebSocket := nil;
-  try
-    mm := TMemoryStream.Create;
-    while not Terminated do
-    begin
-      m := FQueueItems.PopItem;
-      if mm.Size < 3000 then
-      begin
-        m.Position := 0;
-        mm.CopyFrom(m, m.Size);
-        FreeAndNil(m);
-        continue;
-      end;
-      mm.Position := 0;
-      Log.d('Size:' + mm.Size.ToString);
-      try
-        if not Assigned(FWebSocket) or not FWebSocket.Connected then
-          SetupWebSocket;
-        WriteDataStream(mm);
-        FWebSocket.ProcessMessages;
-      finally
-        FreeandNil(m);
-        mm.Clear;
-      end;
-    end;
-  finally
-    FreeAndNil(mm);
-    FreeAndNil(FWebSocket);
-  end;
+  Result := Assigned(FWebSocket) and FWebSocket.Connected;
+end;
+
+procedure TDeepGramSendThread.Disconnect;
+begin
+  FreeAndNil(FWebSocket);
+end;
+
+procedure TDeepGramSendThread.ProcessMessages;
+begin
+  if Assigned(FWebSocket) then
+    FWebSocket.ProcessMessages;
+end;
+
+function TDeepGramSendThread.EndMessage: string;
+begin
+  Result := '{"type":"CloseStream"}';
 end;
 
 { TDeepGramRecognition }
@@ -183,28 +175,6 @@ constructor TDeepGramRecognition.Create(const AResourceKey: string);
 begin
   inherited Create(AResourceKey, '');
   FSendThread := TDeepGramSendThread.Create(True, AResourceKey);
-end;
-
-destructor TDeepGramRecognition.Destroy;
-var
-  x : TExitStream;
-begin
-  x := TExitStream.Create;
-  FSendThread.Add(x);
-  FSendThread.Terminate;
-  FSendThread.WaitFor;
-  inherited;
-end;
-
-procedure TDeepGramRecognition.Finish;
-begin
-  inherited;
-end;
-
-procedure TDeepGramRecognition.Resume;
-begin
-  inherited;
-  FSendThread.Resume;
 end;
 
 end.

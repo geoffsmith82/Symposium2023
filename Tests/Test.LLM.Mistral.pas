@@ -30,7 +30,7 @@ end;
 
 function TMistralLLMTests.DefaultVisionModel: string;
 begin
-  Result := 'pixtral-12b-latest';
+  Result := 'ministral-14b-latest';
 end;
 
 procedure TMistralLLMTests.Setup;

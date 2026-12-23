@@ -81,9 +81,9 @@ begin
   LInfo.ApiKeyName := 'chatgpt_apikey';
   LInfo.DefaultModel := DEFAULT_MODEL_OPENAI;
   LInfo.DefaultEmbeddingModel := DEFAULT_EMBEDDING_MODEL_OPENAI;
-  LInfo.DefaultImageModel := 'gpt-image-1';
+  LInfo.DefaultImageModel := 'gpt-image-2.6-flare';
   LInfo.DefaultVoice := 'alloy';
-  LInfo.DefaultTranscribeModel := 'whisper-1';
+  LInfo.DefaultTranscribeModel := 'gpt-transcribe';
   LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings,
     icImageGeneration, icTextToSpeech, icSpeechToText];
   LInfo.ChatFactory :=
@@ -210,7 +210,7 @@ begin
   LInfo.Name := 'XAI';
   LInfo.ApiKeyName := 'X_AI';
   LInfo.DefaultModel := DEFAULT_MODEL_XAI;
-  LInfo.DefaultImageModel := 'grok-2-image-1212';
+  LInfo.DefaultImageModel := 'grok-imagine-image-2.0';
   LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icImageGeneration];
   LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM

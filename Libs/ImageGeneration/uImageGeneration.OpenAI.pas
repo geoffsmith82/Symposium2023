@@ -5,7 +5,8 @@ unit uImageGeneration.OpenAI;
 // Two things changed under this unit and are reflected here:
 //
 //   * DALL-E 2 and DALL-E 3 stopped answering API calls on 12 May 2026, so
-//     they are no longer listed.
+//     they are no longer listed. The gpt-image-1 family followed in October
+//     and December 2026; gpt-image-2 goes on 10 February 2027.
 //   * Every current gpt-image model returns base64 and never a URL, and
 //     rejects the response_format parameter outright. Results therefore come
 //     back in TDataClass.b64 rather than .url.
@@ -37,7 +38,7 @@ type
     function GetModelInfo: TObjectList<TImageModelInfo>; override;
   public
     constructor Create(const APIKey: string; const endpoint: string = 'https://api.openai.com');
-    function Generate(const prompt: string; n: Integer; size: TDALLESize; const modelVersion: string = 'gpt-image-2'): TGeneratedImagesClass; override;
+    function Generate(const prompt: string; n: Integer; size: TDALLESize; const modelVersion: string = 'gpt-image-2.6-flare'): TGeneratedImagesClass; override;
   end;
 
 implementation
@@ -71,10 +72,9 @@ begin
   // them, to drive a UI. Reading this property must never invalidate them.
   if FModelInfo.Count = 0 then
   begin
+    AddModelInfo('gpt-image-2.6-flare', 'gpt-image-2.6-flare', Caps, 10);
+    AddModelInfo('gpt-image-2.6-sunburst', 'gpt-image-2.6-sunburst', Caps, 10);
     AddModelInfo('gpt-image-2', 'gpt-image-2', Caps, 10);
-    AddModelInfo('gpt-image-1.5', 'gpt-image-1.5', Caps, 10);
-    AddModelInfo('gpt-image-1', 'gpt-image-1', Caps, 10);
-    AddModelInfo('gpt-image-1-mini', 'gpt-image-1-mini', Caps, 10);
   end;
   Result := FModelInfo;
 end;

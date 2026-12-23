@@ -15,6 +15,8 @@ unit Pv_Porcupine;
 
 interface
 
+{$WARN SYMBOL_PLATFORM OFF} // delayed: a program can start without the library
+
 uses
   System.SysUtils, picovoice;
 
@@ -26,8 +28,10 @@ type
   // 'pv_porcupine_frame_length()'. The incoming audio needs to have a sample rate
   // equal to 'pv_sample_rate()' and be 16-bit linearly-encoded. Porcupine
   // operates on single-channel audio.
-  pv_porcupine_t = record
+  pv_porcupine_object = record
   end;
+  // The library allocates the object and hands out a pointer to it
+  pv_porcupine_t = ^pv_porcupine_object;
 
   PInt16 = ^Int16;
 
@@ -36,26 +40,27 @@ type
 function pv_porcupine_init(
         access_key: PAnsiChar;
         model_path: PAnsiChar;
+        device: PAnsiChar; // 'best', 'gpu', 'gpu:0', 'cpu' or 'cpu:4'
         num_keywords: Int32;
         keyword_paths: PPAnsiChar;
         sensitivities: PSingle;
-        out object2: pv_porcupine_t): pv_status_t; cdecl; external 'libpv_porcupine.dll';
+        out obj: pv_porcupine_t): pv_status_t; cdecl; external 'libpv_porcupine.dll' delayed;
 
 // Destructor.
-procedure pv_porcupine_delete(var obj: pv_porcupine_t); cdecl; external 'libpv_porcupine.dll';
+procedure pv_porcupine_delete(obj: pv_porcupine_t); cdecl; external 'libpv_porcupine.dll' delayed;
 
 // Processes a frame of the incoming audio stream and emits the detection
 // result.
 function pv_porcupine_process(
-        var obj: pv_porcupine_t;
+        obj: pv_porcupine_t;
         pcm: PInt16;
-        out keyword_index: Int32): pv_status_t; cdecl; external 'libpv_porcupine.dll';
+        out keyword_index: Int32): pv_status_t; cdecl; external 'libpv_porcupine.dll' delayed;
 
 // Getter for version.
-function pv_porcupine_version: PAnsiChar; cdecl; external 'libpv_porcupine.dll';
+function pv_porcupine_version: PAnsiChar; cdecl; external 'libpv_porcupine.dll' delayed;
 
 // Getter for number of audio samples per frame.
-function pv_porcupine_frame_length: Int32; cdecl; external 'libpv_porcupine.dll';
+function pv_porcupine_frame_length: Int32; cdecl; external 'libpv_porcupine.dll' delayed;
 
 implementation
 

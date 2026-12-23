@@ -38,6 +38,7 @@ type
     destructor Destroy; override;
     function TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream; override;
     procedure Authenticate;
+    property OAuth2: TEnhancedOAuth2Authenticator read FOAuth2;
   end;
 
 implementation
@@ -73,11 +74,14 @@ end;
 constructor TGoogleSpeechService.Create(const AResourceKey: string; const ASecretKey: string; const AApplicationName: string; const AHost: string; Settings : TIniFile);
 begin
   inherited Create(AResourceKey, AHost);
+  if FHost = '' then
+    FHost := 'https://texttospeech.googleapis.com';
   FSecretKey := ASecretKey;
+  FDefaultVoice := 'en-US-Wavenet-C';
   FOAuth2 := TEnhancedOAuth2Authenticator.Create(nil);
   FOAuth2.Scope := 'https://www.googleapis.com/auth/cloud-platform';
-  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/auth?access_type=offline';
-  FOAuth2.AccessTokenEndpoint := 'https://accounts.google.com/o/oauth2/token';
+  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline';
+  FOAuth2.AccessTokenEndpoint := 'https://oauth2.googleapis.com/token';
   FOAuth2.RedirectionEndpoint := 'http://localhost:7779/';
   FOAuth2.ClientID := FResourceKey;
   FOAuth2.ClientSecret := FSecretKey;
@@ -152,7 +156,7 @@ begin
   LRESTRequest := TRESTRequest.Create(LRESTClient);
   LRESTResponse := TRESTResponse.Create(LRESTClient);
   try
-    LRESTClient.BaseURL := 'https://texttospeech.googleapis.com';
+    LRESTClient.BaseURL := FHost;
     LRESTRequest.Client := LRESTClient;
     LRESTRequest.Method := rmGET;
     LRESTRequest.Resource := '/v1/voices';
@@ -163,6 +167,7 @@ begin
       TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
 
     LRESTRequest.Execute;
+    CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
 
     LGoogleResponseString := TStringStream.Create;
     try
@@ -190,6 +195,7 @@ var
   LGoogleResponseString : TStringStream;
   LGoogleResponse : TGoogleTextToSpeechResponseClass;
   LAudioBytes : TBytes;
+  LNameParts : TArray<string>;
 begin
   LRESTClient := nil;
   LRESTRequest := nil;
@@ -201,7 +207,7 @@ begin
     LRESTClient := TRESTClient.Create(nil);
     LRESTRequest := TRESTRequest.Create(LRESTClient);
     LRESTResponse := TRESTResponse.Create(LRESTClient);
-    LRESTClient.BaseURL := 'https://texttospeech.googleapis.com/v1beta1/text:synthesize';
+    LRESTClient.BaseURL := FHost + '/v1beta1/text:synthesize';
     LRESTRequest.Client := LRESTClient;
     LRESTRequest.Method := rmPOST;
     LRESTRequest.Resource := '';
@@ -220,14 +226,22 @@ begin
       LJsonBody.AddPair('voice', LJsonVoice);
       LJsonBody.AddPair('audioConfig', LJsonAudioConfig);
       LJsonInput.AddPair('text', Text);
-      LJsonVoice.AddPair('languageCode', 'en-US');
-      LJsonVoice.AddPair('name', 'en-US-Wavenet-C');
+      if VoiceName.IsEmpty then
+        VoiceName := FDefaultVoice;
+      // Voice names start with their language, e.g. en-GB-Neural2-A
+      LNameParts := VoiceName.Split(['-']);
+      if Length(LNameParts) > 2 then
+        LJsonVoice.AddPair('languageCode', LNameParts[0] + '-' + LNameParts[1])
+      else
+        LJsonVoice.AddPair('languageCode', 'en-US');
+      LJsonVoice.AddPair('name', VoiceName);
       LJsonAudioConfig.AddPair('audioEncoding', 'MP3');
       LRESTRequest.AddBody(LJsonBody.ToJSON, ctAPPLICATION_JSON);
     finally
       FreeAndNil(LJsonBody);
     end;
     LRESTRequest.Execute;
+    CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     // Extract the audio data from the response and return it as a TMemoryStream
     Result := TMemoryStream.Create;
     LGoogleResponseString := TStringStream.Create;

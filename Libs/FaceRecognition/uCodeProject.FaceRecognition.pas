@@ -16,7 +16,6 @@ uses
 type
   TCodeProjectFaceRecognition = class(TBaseFaceRecognition)
   private
-    FBaseURL: string;
     FMinConfidence : Single;
   public
     function DetectFacesFromURL(imageUrl: string): string; override;
@@ -61,7 +60,7 @@ begin
   RESTResponse := nil;
   jsonError := nil;
   try
-    RESTClient := TRESTClient.Create(FBaseURL);
+    RESTClient := TRESTClient.Create(FHost);
     RESTRequest := TRESTRequest.Create(nil);
     RESTResponse := TRESTResponse.Create(nil);
     RESTRequest.Client := RESTClient;
@@ -74,12 +73,15 @@ begin
     fileParam.Name := 'image';
     fileParam.Kind := TRESTRequestParameterKind.pkFILE;
     fileParam.SetStream(imageStream);
-    RESTRequest.Params.AddItem('min_confidence', FMinConfidence.ToString, TRESTRequestParameterKind.pkGETorPOST);
+    fileParam.Value := 'image.jpg'; // sent as the file name, without which it is not a file
+    RESTRequest.Params.AddItem('min_confidence', FMinConfidence.ToString(TFormatSettings.Invariant), TRESTRequestParameterKind.pkGETorPOST);
 
     RESTRequest.Execute;
     Result := RESTResponse.Content;
+    if RESTResponse.StatusCode <> 200 then
+      raise Exception.CreateFmt('CodeProject.AI: %d %s', [RESTResponse.StatusCode, Result]);
     jsonError := TJSONObject.ParseJSONValue(Result) as TJSONObject;
-    if jsonError.TryGetValue('error', errorMsg) then
+    if Assigned(jsonError) and jsonError.TryGetValue('error', errorMsg) and (errorMsg <> '') then
       raise Exception.Create(errorMsg);
   finally
     FreeAndNil(jsonError);
@@ -108,7 +110,7 @@ begin
     end
     else
     begin
-      Result := 'Failed to fetch image from the URL.';
+      raise Exception.Create('Failed to fetch image from the URL.');
     end;
   finally
     FreeAndNil(ImageStream);

@@ -8,14 +8,11 @@ uses
   REST.Client,
   REST.Types,
   System.JSON,
-  System.Net.Mime,
   System.SysUtils
   ;
 
 type
   TMicrosoftSpeechToText = class(TBaseSpeechToText)
-  strict private
-    FSubscriptionKey : string;
   public
     function SupportedFormats(): TArray<string>; override;
     function TranscribeAudio(const FilePath, ModelName: string): string; override;
@@ -41,69 +38,57 @@ var
   LRestClient: TRESTClient;
   LRestRequest: TRESTRequest;
   LRestResponse: TRESTResponse;
-  LAccessToken: string;
-  LSpeechToTextEndpoint: string;
   LFileStream : TFileStream;
-  LMime : TMimeTypes;
-  LMimeType : string;
-  LKind : TMimeTypes.TKind;
+  LURL : string;
+  LContentType : string;
+  LReply : TJSONValue;
 begin
   Result := '';
 
   if not IsFileSupported(FilePath) then
-  begin
     raise Exception.Create('Unsupported file format');
-  end;
+  if FHost = '' then
+    raise Exception.Create('Set the host of the speech resource, e.g. australiaeast.stt.speech.microsoft.com');
 
-  // Get access token
-  LRestClient := TRESTClient.Create(nil);
+  LURL := FHost;
+  if not LURL.Contains('://') then
+    LURL := 'https://' + LURL;
+  // The only two types the service takes
+  if SameText(TPath.GetExtension(FilePath), '.ogg') then
+    LContentType := 'audio/ogg; codecs=opus'
+  else
+    LContentType := 'audio/wav; codecs=audio/pcm; samplerate=16000';
+
+  LFileStream := nil;
+  LRestClient := TRESTClient.Create(LURL);
   try
-    LRestClient.BaseURL := 'https://westus.api.cognitive.microsoft.com/sts/v1.0';
-    LRestRequest := TRESTRequest.Create(nil);
+    LRestRequest := TRESTRequest.Create(LRestClient);
+    LRestResponse := TRESTResponse.Create(LRestClient);
     LRestRequest.Client := LRestClient;
+    LRestRequest.Response := LRestResponse;
     LRestRequest.Method := rmPOST;
-    LRestRequest.Resource := '/issueToken';
-    LRestRequest.Params.AddItem('Subscription-Key', FSubscriptionKey, TRESTRequestParameterKind.pkHTTPHEADER);
-    LRestResponse := TRESTResponse.Create(nil);
+    LRestRequest.Resource := '/speech/recognition/conversation/cognitiveservices/v1';
+    LRestRequest.AddParameter('language', 'en-US', pkQUERY);
+    LRestRequest.AddParameter('format', 'simple', pkQUERY);
+    LRestRequest.Params.AddItem('Ocp-Apim-Subscription-Key', FResourceKey, pkHTTPHEADER, [poDoNotEncode]);
+    LRestRequest.Params.AddItem('Accept', 'application/json', pkHTTPHEADER, [poDoNotEncode]);
+    LFileStream := TFileStream.Create(FilePath, fmOpenRead or fmShareDenyWrite);
+    LRestRequest.AddBody(LFileStream, ctAPPLICATION_OCTET_STREAM);
+    LRestRequest.Params.AddItem('Content-Type', LContentType, pkHTTPHEADER, [poDoNotEncode]);
+    LRestRequest.Execute;
+    CheckStatus(LRestResponse.StatusCode, LRestResponse.StatusText, LRestResponse.Content);
+
+    // DisplayText is only there when speech was recognised
+    LReply := TJSONObject.ParseJSONValue(LRestResponse.Content);
     try
-      LRestRequest.Execute;
-      LAccessToken := LRestResponse.Content;
+      if Assigned(LReply) then
+        Result := LReply.GetValue<string>('DisplayText', '');
     finally
-      LRestResponse.Free;
+      LReply.Free;
     end;
   finally
-    LRestClient.Free;
-  end;
-
-  // Convert speech to text
-  LRestClient := TRESTClient.Create(nil);
-  try
-    LSpeechToTextEndpoint := 'https://westus.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US';
-    LRestClient.BaseURL := LSpeechToTextEndpoint;
-    LRestRequest := TRESTRequest.Create(nil);
-    LRestRequest.Client := LRestClient;
-    LRestRequest.Method := rmPOST;
-
-    LMime := TMimeTypes.Default;
-    LMime.GetExtInfo(TPath.GetExtension(FilePath), LMimeType, LKind);
-    LRestRequest.Params.AddItem('Authorization', 'Bearer ' + LAccessToken, TRESTRequestParameterKind.pkHTTPHEADER);
-    LRestRequest.Params.AddItem('Content-Type', LMimeType, TRESTRequestParameterKind.pkHTTPHEADER);
-    LFileStream := TFileStream.Create(filepath, fmOpenRead);
-    try
-      LRestRequest.AddBody(LFileStream);
-    finally
-      FreeAndNil(LFileStream);
-    end;
-
-    LRestResponse := TRESTResponse.Create(nil);
-    try
-      LRestRequest.Execute;
-      Result := LRestResponse.Content;
-    finally
-      FreeAndNil(LRestResponse);
-    end;
-  finally
-    FreeAndNil(LRestClient);
+    LRestClient.Free; // and what it owns
+    LFileStream.Free;
   end;
 end;
 

@@ -28,6 +28,8 @@ type
     SearchInformation: TGoogleSearchInformation;
   end;
 
+  // Google closes this API on 1 January 2027. It names Vertex AI Search as the
+  // replacement for searching up to 50 sites.
   TGoogleCustomSearch = class
   strict private
     FApiKey: string;
@@ -35,10 +37,13 @@ type
     FRestClient: TRESTClient;
     FRestRequest: TRESTRequest;
     FRestResponse: TRESTResponse;
+    function GetBaseURL: string;
+    procedure SetBaseURL(const AValue: string);
   public
     constructor Create(const AApiKey, ACx: string);
     destructor Destroy; override;
     function Search(const AQuery: string; AStart: Integer = 1): TGoogleSearchResult;
+    property BaseURL: string read GetBaseURL write SetBaseURL;
   end;
 
 implementation
@@ -59,6 +64,16 @@ begin
   FRestRequest.Method := TRESTRequestMethod.rmGET;
 end;
 
+function TGoogleCustomSearch.GetBaseURL: string;
+begin
+  Result := FRestClient.BaseURL;
+end;
+
+procedure TGoogleCustomSearch.SetBaseURL(const AValue: string);
+begin
+  FRestClient.BaseURL := AValue;
+end;
+
 destructor TGoogleCustomSearch.Destroy;
 begin
   FreeAndNil(FRestRequest);
@@ -71,11 +86,11 @@ end;
 function TGoogleCustomSearch.Search(const AQuery: string; AStart: Integer = 1): TGoogleSearchResult;
 var
   LJsonResult, LJsonItem: TJSONObject;
-  LJsonSearchInformation: TJSONObject;
   LJsonItems: TJSONArray;
   LSearchItem: TGoogleSearchItem;
   i : Integer;
 begin
+  Result := Default(TGoogleSearchResult);
   FRestRequest.Params.Clear;
 
   FRestRequest.AddParameter('key', FApiKey, TRESTRequestParameterKind.pkGETorPOST);
@@ -88,22 +103,23 @@ begin
   if FRestResponse.StatusCode = 200 then
   begin
     LJsonResult := TJSONObject.ParseJSONValue(FRestResponse.JSONText) as TJSONObject;
-    LJsonSearchInformation := LJsonResult.GetValue<TJSONObject>('searchInformation');
     try
-      LJsonItems := LJsonResult.GetValue<TJSONArray>('items');
-      SetLength(Result.Items, LJsonItems.Count);
-
-      for i := 0 to LJsonItems.Count - 1 do
+      // There is no "items" when nothing was found
+      if LJsonResult.TryGetValue<TJSONArray>('items', LJsonItems) then
       begin
-        LJsonItem := LJsonItems[i] as TJSONObject;
-        LSearchItem.Title := LJsonItem.GetValue<string>('title');
-        LSearchItem.Link := LJsonItem.GetValue<string>('link');
-        LSearchItem.Snippet := LJsonItem.GetValue<string>('snippet');
-        Result.Items[i] := LSearchItem;
+        SetLength(Result.Items, LJsonItems.Count);
+        for i := 0 to LJsonItems.Count - 1 do
+        begin
+          LJsonItem := LJsonItems[i] as TJSONObject;
+          LSearchItem.Title := LJsonItem.GetValue<string>('title', '');
+          LSearchItem.Link := LJsonItem.GetValue<string>('link', '');
+          LSearchItem.Snippet := LJsonItem.GetValue<string>('snippet', '');
+          Result.Items[i] := LSearchItem;
+        end;
       end;
-
-      LJsonSearchInformation.GetValue('searchTime', Result.SearchInformation.searchTime);
-      LJsonSearchInformation.GetValue('totalResults', Result.SearchInformation.totalResults);
+      Result.SearchInformation.searchTime := LJsonResult.GetValue<Double>('searchInformation.searchTime', 0);
+      Result.SearchInformation.totalResults :=
+        StrToInt64Def(LJsonResult.GetValue<string>('searchInformation.totalResults', ''), 0);
     finally
       FreeAndNil(LJsonResult);
     end;

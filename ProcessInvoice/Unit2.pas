@@ -105,7 +105,7 @@ begin
   LParams := TResponseCreateParams.Create;
   LResponse := nil;
   try
-    LParams.Model := 'gpt-4o-mini';
+    LParams.Model := 'gpt-6-luna';
     LParams.Instructions :=
       'You are an expert at extracting information from invoices. Extract key ' +
       'details such as invoice number, date, total amount, and line items and ' +

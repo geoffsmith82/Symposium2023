@@ -1,5 +1,8 @@
 unit uImageGeneration.Imagen;
 
+// Google has shut down every Imagen model, so this only gets errors now. Its
+// documentation names the Gemini image models as the replacement.
+
 interface
 
 uses

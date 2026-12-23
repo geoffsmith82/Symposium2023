@@ -513,7 +513,7 @@ begin
   sbMessagesView.ScrollInView(bubble);
   ShowSpeaking;
   FTextToSpeechEngines.ActiveEngine.OnFinishedPlaying := OnFinishedPlaying;
-  FTextToSpeechEngines.ActiveEngine.PlayText(ChatResponse.Content, 'nova');
+  FTextToSpeechEngines.ActiveEngine.PlayText(ChatResponse.Content);
 end;
 
 procedure TfrmVoiceRecognition.OnFinishedPlaying(Sender: TObject);

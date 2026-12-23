@@ -54,7 +54,7 @@ type
     function ListInputItems(const AResponseID: string;
       const ALimit: Integer = 20;
       const AAfter: string = '';
-      const ABefore: string = ''): TResponseInputItemList;
+      const ABefore: string = ''): TResponseInputItemList; // ABefore: not in the API, ignored
     // Uploads a file via the Files API and returns its file_id, for use with
     // TResponseInputItem.AddFile (e.g. PDFs as input_file content parts).
     function UploadFile(const AFilePath: string; const APurpose: string = 'user_data'): string;
@@ -110,14 +110,13 @@ const
   // Minimal static list of Responses-API-capable models. The real /v1/models
   // endpoint returns everything including embeddings/audio models, so this
   // keeps the list focused on models you'd actually pass to CreateResponse.
-  SeedModels: array[0..6] of string = (
-    'gpt-4o',
-    'gpt-4o-mini',
-    'gpt-4.1',
-    'gpt-4.1-mini',
-    'o4-mini',
-    'o3',
-    'gpt-5.3-codex'
+  // Shutdown dates: https://developers.openai.com/api/docs/deprecations
+  SeedModels: array[0..4] of string = (
+    'gpt-6.3-astra',
+    'gpt-6.2-sol',
+    'gpt-6.1-terra',
+    'gpt-6-luna',
+    'gpt-5.2'
   );
 var
   i: Integer;
@@ -223,7 +222,10 @@ var
 begin
   Result := TJSONObject.Create;
   try
-    Result.AddPair('model', AParams.Model);
+    if AParams.Model = '' then
+      Result.AddPair('model', DEFAULT_MODEL_OPENAI)
+    else
+      Result.AddPair('model', AParams.Model);
 
     if AParams.Instructions <> '' then
       Result.AddPair('instructions', AParams.Instructions);
@@ -291,16 +293,7 @@ begin
       Result.AddPair('parallel_tool_calls', TJSONBool.Create(AParams.ParallelToolCalls));
 
     if AStream then
-    begin
       Result.AddPair('stream', TJSONBool.Create(True));
-      if AParams.HasStreamIncludeUsage then
-      begin
-        var LStreamOpts := TJSONObject.Create;
-        LStreamOpts.AddPair('include_usage',
-          TJSONBool.Create(AParams.StreamIncludeUsage));
-        Result.AddPair('stream_options', LStreamOpts);
-      end;
-    end;
 
     if AParams.Include.Count > 0 then
     begin
@@ -335,21 +328,8 @@ begin
       Result.AddPair('top_logprobs', TJSONNumber.Create(AParams.TopLogprobs));
 
     if AParams.PromptID <> '' then
-    begin
-      var LPromptObj := TJSONObject.Create;
-      LPromptObj.AddPair('id', AParams.PromptID);
-      if AParams.PromptVersion <> '' then
-        LPromptObj.AddPair('version', AParams.PromptVersion);
-      if AParams.PromptVariables.Count > 0 then
-      begin
-        var LVars := TJSONObject.Create;
-        for i := 0 to AParams.PromptVariables.Count - 1 do
-          LVars.AddPair(AParams.PromptVariables.Names[i],
-            AParams.PromptVariables.ValueFromIndex[i]);
-        LPromptObj.AddPair('variables', LVars);
-      end;
-      Result.AddPair('prompt', LPromptObj);
-    end;
+      raise EOpenAIResponsesError.Create('OpenAI shut down saved prompts on ' +
+        '30 November 2026. Put the prompt text in Instructions or Input instead.');
 
     if AParams.Metadata.Count > 0 then
     begin
@@ -472,8 +452,8 @@ begin
       end;
 
       // Build a follow-up request using the previous response as context.
+      // Instructions stay: the server does not carry them over.
       AParams.ClearInput;
-      AParams.Instructions := '';
       AParams.PreviousResponseID := LCurrent.ID;
       for LPair in LCallOutputs do
         AParams.AddFunctionCallOutput(LPair.Key, LPair.Value);
@@ -616,8 +596,7 @@ begin
       LRequest.Params.AddItem('limit', IntToStr(ALimit), pkQUERY);
     if AAfter <> '' then
       LRequest.Params.AddItem('after', AAfter, pkQUERY);
-    if ABefore <> '' then
-      LRequest.Params.AddItem('before', ABefore, pkQUERY);
+
 
     LRequest.Execute;
     if (LResponse.StatusCode >= 200) and (LResponse.StatusCode < 300) then
@@ -758,6 +737,8 @@ begin
     else
       LResponseObj := CreateResponse(LParams);
     try
+      if SameText(LResponseObj.Status, 'failed') then
+        raise EOpenAIResponsesError.Create(LResponseObj.ErrorCode, LResponseObj.ErrorMessage);
       Result.Content := LResponseObj.OutputText;
       Result.Role := 'assistant';
       Result.Model := LResponseObj.Model;
@@ -827,7 +808,7 @@ begin
               LType, LName, LCallID, LMsg: TJSONValue;
             begin
               case AEvent.Kind of
-                rseOutputTextDelta:
+                rseOutputTextDelta, rseRefusalDelta:
                   begin
                     LText := LText + AEvent.Delta;
                     if Assigned(AOnChunk) then
@@ -877,7 +858,12 @@ begin
                       LFinal.Total_Tokens := AEvent.FinalResponse.Usage.TotalTokens;
                     end;
                     if (AEvent.Kind = rseFailed) and (LErrorMsg = '') then
-                      LErrorMsg := 'Responses stream failed';
+                    begin
+                      if Assigned(AEvent.FinalResponse) then
+                        LErrorMsg := AEvent.FinalResponse.ErrorMessage;
+                      if LErrorMsg = '' then
+                        LErrorMsg := 'Responses stream failed';
+                    end;
                   end;
                 rseError:
                   if LErrorMsg = '' then
@@ -911,8 +897,8 @@ begin
         // Invoke the tools and chain a follow-up turn carrying their output.
         // previous_response_id supplies the conversation, so the input is
         // reset to just the function results.
+        // The instructions stay, as the server does not carry them over.
         LParams.ClearInput;
-        LParams.Instructions := '';
         LParams.PreviousResponseID := LFinal.Log_Id;
         for i := 0 to LPending.Count - 1 do
         begin

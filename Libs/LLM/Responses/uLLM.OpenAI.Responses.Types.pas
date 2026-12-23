@@ -34,6 +34,8 @@ type
     StartIndex: Integer;
     EndIndex: Integer;
     FileID: string;
+    FileName: string;
+    Index: Integer;       // file_citation: position in the list of files
     FilePath: string;
     ContainerID: string;
     Quote: string;
@@ -107,8 +109,11 @@ type
     FileSearchRanker: string;
     FileSearchScoreThreshold: Double;
     HasFileSearchScoreThreshold: Boolean;
-    // computer_use
-    ComputerDisplayWidth: Integer;  // 0 = unset
+    // code_interpreter: an existing container's id; '' creates one as needed
+    ContainerID: string;
+    // Ignored: the released computer tool takes no options, only the
+    // computer_use_preview form that was shut down on 2026-07-23 did.
+    ComputerDisplayWidth: Integer;
     ComputerDisplayHeight: Integer;
     ComputerEnvironment: string;    // 'windows' | 'mac' | 'linux' | 'browser'
     constructor Create;
@@ -139,7 +144,11 @@ type
     rreMinimal,
     rreLow,
     rreMedium,
-    rreHigh
+    rreHigh,
+    // Newer models take these instead of 'minimal'; see the model's page
+    rreNone,
+    rreXHigh,
+    rreMax
   );
 
   TResponseReasoning = record
@@ -180,8 +189,11 @@ type
     User: string;                // deprecated alias
     SafetyIdentifier: string;
     PromptCacheKey: string;
+    // Saved prompts were shut down on 2026-11-30: setting PromptID now raises
     PromptID: string;
     PromptVersion: string;
+    // Ignored: a Chat Completions option. Usage always comes with the final
+    // response.completed event here.
     StreamIncludeUsage: Boolean;
     HasStreamIncludeUsage: Boolean;
     Reasoning: TResponseReasoning;
@@ -309,7 +321,7 @@ begin
     rtkWebSearch:       Result := 'web_search';
     rtkFileSearch:      Result := 'file_search';
     rtkCodeInterpreter: Result := 'code_interpreter';
-    rtkComputerUse:     Result := 'computer_use_preview';
+    rtkComputerUse:     Result := 'computer';
   else
     Result := 'function';
   end;
@@ -322,6 +334,9 @@ begin
     rreLow:     Result := 'low';
     rreMedium:  Result := 'medium';
     rreHigh:    Result := 'high';
+    rreNone:    Result := 'none';
+    rreXHigh:   Result := 'xhigh';
+    rreMax:     Result := 'max';
   else
     Result := '';
   end;
@@ -361,9 +376,11 @@ begin
   Result.URL := Str('url');
   Result.Title := Str('title');
   Result.FileID := Str('file_id');
+  Result.FileName := Str('filename');
+  Result.Index := Int('index');
   Result.FilePath := Str('file_path');
   Result.ContainerID := Str('container_id');
-  Result.Quote := Str('quote');
+  Result.Quote := Str('quote'); // not in the current schema
   Result.StartIndex := Int('start_index');
   Result.EndIndex := Int('end_index');
 end;
@@ -497,6 +514,7 @@ end;
 function TResponseInputItem.AsJSON: TJSONObject;
 var
   LArr: TJSONArray;
+  LText: string;
   i: Integer;
 begin
   Result := TJSONObject.Create;
@@ -511,6 +529,16 @@ begin
   if (ItemType <> '') and not SameText(ItemType, 'message') then
     Result.AddPair('type', ItemType);
   Result.AddPair('role', Role.ToLower);
+  if SameText(Role, 'assistant') then
+  begin
+    // Earlier answers go back as plain text; the message form used here does
+    // not accept output_text parts.
+    LText := '';
+    for i := 0 to FContent.Count - 1 do
+      LText := LText + FContent[i].Text;
+    Result.AddPair('content', LText);
+    Exit;
+  end;
   LArr := TJSONArray.Create;
   for i := 0 to FContent.Count - 1 do
     LArr.AddElement(FContent[i].AsJSON);
@@ -589,17 +617,11 @@ begin
           Result.AddPair('ranking_options', LRanking);
         end;
       end;
-    rtkComputerUse:
-      begin
-        if ComputerDisplayWidth > 0 then
-          Result.AddPair('display_width',
-            TJSONNumber.Create(ComputerDisplayWidth));
-        if ComputerDisplayHeight > 0 then
-          Result.AddPair('display_height',
-            TJSONNumber.Create(ComputerDisplayHeight));
-        if ComputerEnvironment <> '' then
-          Result.AddPair('environment', ComputerEnvironment);
-      end;
+    rtkCodeInterpreter:
+      if ContainerID <> '' then
+        Result.AddPair('container', ContainerID)
+      else
+        Result.AddPair('container', TJSONObject.Create.AddPair('type', 'auto'));
   end;
 end;
 
@@ -855,17 +877,23 @@ begin
         end;
   end;
 
-  // web_search_call.action.query (new shape) or queries[] (legacy)
+  // web_search_call.action.queries[]; action.query is deprecated, and very
+  // old responses had queries[] on the item itself
   if SameText(Result.ItemType, 'web_search_call') then
   begin
+    LArr := Arr('queries');
     LActionObj := Obj('action');
     if Assigned(LActionObj) then
     begin
-      LSubVal := LActionObj.GetValue('query');
-      if (LSubVal <> nil) and not (LSubVal is TJSONNull) then
-        Result.FWebSearchQueries.Add(LSubVal.Value);
+      if LActionObj.GetValue('queries') is TJSONArray then
+        LArr := TJSONArray(LActionObj.GetValue('queries'))
+      else
+      begin
+        LSubVal := LActionObj.GetValue('query');
+        if (LSubVal <> nil) and not (LSubVal is TJSONNull) then
+          Result.FWebSearchQueries.Add(LSubVal.Value);
+      end;
     end;
-    LArr := Arr('queries');
     if Assigned(LArr) then
       for i := 0 to LArr.Count - 1 do
         if LArr.Items[i] <> nil then
@@ -937,7 +965,9 @@ begin
       begin
         LPart := LItem.Content[j];
         if LPart.Kind = rcpOutputText then
-          LSB.Append(LPart.Text);
+          LSB.Append(LPart.Text)
+        else if LPart.Kind = rcpRefusal then
+          LSB.Append(LPart.Refusal);
       end;
     end;
     Result := LSB.ToString;

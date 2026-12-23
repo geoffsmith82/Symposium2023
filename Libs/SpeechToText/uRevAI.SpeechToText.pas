@@ -20,28 +20,29 @@ type
   strict private
     FRevAi_Key : string;
     FWebSocket : TSslWebSocketCli;
+    FReady : Boolean; // the service has said it is connected
     procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
     procedure WSOnConnected(Sender: TObject);
     procedure WSOnDisconnected(Sender: TObject);
-  private
-    procedure SetupWebSocket;
+  protected
+    function Connected: Boolean; override;
+    procedure Connect; override;
+    procedure Disconnect; override;
+    procedure ProcessMessages; override;
+    function EndMessage: string; override;
+    function MinChunk: Integer; override;
   public
     function CreateFinalResult(jsonA : TJSONArray):string;
     procedure WriteData(data: string); override;
     procedure WriteDataStream(m: TStream); override;
-    procedure Execute; override;
+    procedure HandlePacket(const APacket: string); override;
     constructor Create(CreateSuspended: Boolean; const revai_key: string); reintroduce;
-    destructor Destroy; override;
   end;
 
   TRevAiRecognition = class(TBaseSpeechRecognition)
   public
-    procedure Resume; override;
-    procedure Finish; override;
     constructor Create(const AResourceKey: string);
-    destructor Destroy; override;
   end;
-
 
 implementation
 
@@ -66,7 +67,7 @@ end;
 
 procedure TRevAiSendThread.WSOnConnected(Sender: TObject);
 begin
-  TThread.Queue(nil, procedure()
+  TThread.Queue(Self, procedure()
   begin
     if Assigned(OnConnect) then
     begin
@@ -77,7 +78,7 @@ end;
 
 procedure TRevAiSendThread.WSOnDisconnected(Sender: TObject);
 begin
-  TThread.Queue(nil, procedure
+  TThread.Queue(Self, procedure
   begin
     if Assigned(OnDisconnect) then
     begin
@@ -92,18 +93,14 @@ begin
   FRevAi_Key := revai_key;
 end;
 
-destructor TRevAiSendThread.Destroy;
-begin
-  inherited;
-end;
-
-procedure TRevAiSendThread.SetupWebSocket;
+procedure TRevAiSendThread.Connect;
 var
   wsURL : TURI;
   params : TStringList;
   param : string;
   url : string;
   LConnectURL : string;
+  LWaited : Integer;
 begin
   FreeAndNil(FWebSocket);
   FWebSocket := TSslWebSocketCli.Create(nil);
@@ -138,8 +135,16 @@ begin
   FWebSocket.OnWSConnected := WSOnConnected;
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
   // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
+  FReady := False;
   FWebSocket.WSConnect(LConnectURL);
-  Sleep(200);
+  // No audio may be sent before the "connected" message
+  LWaited := 0;
+  while not FReady and FWebSocket.Connected and not Terminated and (LWaited < 5000) do
+  begin
+    FWebSocket.ProcessMessages;
+    Sleep(20);
+    Inc(LWaited, 20);
+  end;
 end;
 
 function TRevAiSendThread.CreateFinalResult(jsonA : TJSONArray):string;
@@ -155,56 +160,59 @@ end;
 
 
 procedure TRevAiSendThread.WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
+var
+  LPacket: string;
 begin
-  TThread.Queue(nil, procedure()
-  var
-    msg : TJSONObject;
-    value : string;
-    finalText : string;
+  LPacket := APacket;
+  if LPacket.Contains('"connected"') then
+    FReady := True;
+  TThread.Queue(Self, procedure()
   begin
-    msg := TJSONObject.ParseJSONValue(APacket) as TJSONObject;
-    if msg.TryGetValue('type', Value) then
-    begin
-      if (value = 'final') and
-        Assigned(OnHandleSpeechRecognitionCompletion) then
-      begin
-        finalText := CreateFinalResult(msg.Values['elements'] as TJSONArray);
-        OnHandleSpeechRecognitionCompletion(finalText);
-      end;
-    end;
+    HandlePacket(LPacket);
   end);
 end;
 
-procedure TRevAiSendThread.Execute;
+procedure TRevAiSendThread.HandlePacket(const APacket: string);
 var
-  m : TMemoryStream;
+  LMessage: TJSONValue;
+  LElements: TJSONArray;
 begin
-  inherited;
-  FWebSocket := nil;
-  NameThreadForDebugging('Rev.Ai');
+  LMessage := TJSONObject.ParseJSONValue(APacket);
   try
-    while not Terminated do
-    begin
-      m := FQueueItems.PopItem;
-      if m.ClassName = 'TExitStream' then
-      begin
-        Exit;
-      end;
-
-      try
-        if not Assigned(FWebSocket) or not FWebSocket.Connected then
-          SetupWebSocket;
-        m.Position := 0;
-        WriteDataStream(m);
-        FWebSocket.ProcessMessages;
-      finally
-        FreeandNil(m);
-      end;
-    end;
+    if (LMessage is TJSONObject) and (LMessage.GetValue<string>('type', '') = 'final') and
+       LMessage.TryGetValue<TJSONArray>('elements', LElements) and
+       Assigned(OnHandleSpeechRecognitionCompletion) then
+      OnHandleSpeechRecognitionCompletion(CreateFinalResult(LElements));
   finally
-    FreeAndNil(FWebSocket);
-    FreeAndNil(FQueueItems);
+    LMessage.Free;
   end;
+end;
+
+function TRevAiSendThread.Connected: Boolean;
+begin
+  Result := Assigned(FWebSocket) and FWebSocket.Connected;
+end;
+
+procedure TRevAiSendThread.Disconnect;
+begin
+  FreeAndNil(FWebSocket);
+end;
+
+procedure TRevAiSendThread.ProcessMessages;
+begin
+  if Assigned(FWebSocket) then
+    FWebSocket.ProcessMessages;
+end;
+
+function TRevAiSendThread.EndMessage: string;
+begin
+  Result := 'EOS';
+end;
+
+// Rev AI asks for at least 250 ms in a message
+function TRevAiSendThread.MinChunk: Integer;
+begin
+  Result := 8000;
 end;
 
 { TRevAiRecognition }
@@ -213,34 +221,6 @@ constructor TRevAiRecognition.Create(const AResourceKey: string);
 begin
   inherited Create(AResourceKey, '');
   FSendThread := TRevAiSendThread.Create(True, AResourceKey);
-end;
-
-destructor TRevAiRecognition.Destroy;
-var
-  x : TExitStream;
-begin
-  x := TExitStream.Create;
-  FSendThread.Add(x);
-  FSendThread.Terminate;
-  FSendThread.WaitFor;
-  FreeAndNil(FSendThread);
-  inherited;
-end;
-
-procedure TRevAiRecognition.Finish;
-begin
-  inherited;
-  TThread.Queue(FSendThread, procedure
-  begin
-  //  FSendThread.WriteData('{ "terminate_session": True }');
-  end);
-end;
-
-
-procedure TRevAiRecognition.Resume;
-begin
-  inherited;
-  FSendThread.Resume;
 end;
 
 end.

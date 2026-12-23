@@ -585,7 +585,7 @@ begin
   LLM := TAnthropic.Create(Keys.LoadApiKey('Claude_APIKey'));
   Assert.IsTrue(LLM.SupportsStructuredOutput,
     'Anthropic should support native structured output (forced tool)');
-  RunStructuredOutputTest(LLM, 'claude-sonnet-4-5', TRecipe, 'recipe',
+  RunStructuredOutputTest(LLM, 'claude-sonnet-5-6', TRecipe, 'recipe',
     'Give me a recipe for a classic Italian carbonara pasta.', SYSTEM_PROMPT);
 end;
 

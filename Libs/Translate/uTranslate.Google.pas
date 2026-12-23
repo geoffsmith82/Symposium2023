@@ -34,6 +34,8 @@ type
     FRESTResponse: TRESTResponse;
     FAPIKey: string;
     FAPISecret: string;
+    function GetBaseURL: string;
+    procedure SetBaseURL(const AValue: string);
   public
     constructor Create(const APIKey: string; const APISecret: string; Settings: TiniFile);
     destructor Destroy; override;
@@ -41,6 +43,8 @@ type
     function FromLanguages: TObjectList<TLanguageInfo>; override;
     function ToLanguages: TObjectList<TLanguageInfo>; override;
     procedure Authenticate;
+    property BaseURL: string read GetBaseURL write SetBaseURL;
+    property OAuth2: TEnhancedOAuth2Authenticator read FOAuth2;
   end;
 
 implementation
@@ -48,6 +52,16 @@ implementation
 uses
   uTranslate.LanguageCodes
   ;
+
+function TGoogleTranslate.GetBaseURL: string;
+begin
+  Result := FRESTClient.BaseURL;
+end;
+
+procedure TGoogleTranslate.SetBaseURL(const AValue: string);
+begin
+  FRESTClient.BaseURL := AValue;
+end;
 
 procedure TGoogleTranslate.Authenticate;
 begin
@@ -76,8 +90,8 @@ begin
 
   FOAuth2 := TEnhancedOAuth2Authenticator.Create(nil);
   FOAuth2.Scope := 'https://www.googleapis.com/auth/cloud-platform';
-  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/auth?access_type=offline';
-  FOAuth2.AccessTokenEndpoint := 'https://accounts.google.com/o/oauth2/token';
+  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline';
+  FOAuth2.AccessTokenEndpoint := 'https://oauth2.googleapis.com/token';
   FOAuth2.RedirectionEndpoint := 'http://localhost:7777/';
   FOAuth2.ClientID := FAPIKey;
   FOAuth2.ClientSecret := FAPISecret;
@@ -195,25 +209,43 @@ end;
 function TGoogleTranslate.Translate(const SourceText: string; const toLang: string; const fromLang: string): string;
 var
   LJsonRequest : TJSONObject;
+  LReply : TJSONValue;
 begin
-  // Set the source text parameter and execute the REST request
-  LJsonRequest := TJSONObject.Create;
-  LJsonRequest.AddPair('q', SourceText);
-  LJsonRequest.AddPair('target', toLang);
-
   FRESTClient.Authenticator := FOAuth2;
-  FRESTRequest.Resource := '/language/translate/v2?textType=html';
-
   FOAuth2.RefreshAccessTokenIfRequired;
-  FRESTRequest.Method := rmPOST;
-  FRESTRequest.AddBody(LJsonRequest);
+
+  FRESTRequest.Params.Clear;
+  FRESTRequest.ClearBody;
+  FRESTRequest.Client := FRESTClient;
   FRESTRequest.Response := FRESTResponse;
+  FRESTRequest.Method := rmPOST;
+  FRESTRequest.Resource := '/language/translate/v2';
+
+  LJsonRequest := TJSONObject.Create;
+  try
+    LJsonRequest.AddPair('q', SourceText);
+    LJsonRequest.AddPair('target', toLang);
+    // The language is detected when "source" is left out
+    if (fromLang <> '') and not SameText(fromLang, 'auto') then
+      LJsonRequest.AddPair('source', fromLang);
+    LJsonRequest.AddPair('format', 'text'); // or it is treated as HTML
+    FRESTRequest.AddBody(LJsonRequest.ToJSON, ctAPPLICATION_JSON);
+  finally
+    LJsonRequest.Free;
+  end;
   FRESTRequest.Execute;
+  if (FRESTResponse.StatusCode < 200) or (FRESTResponse.StatusCode > 299) then
+    raise Exception.CreateFmt('Google Translate: %d %s', [FRESTResponse.StatusCode, FRESTResponse.Content]);
 
-
-  // Get the translated text from the REST response
-  Result := TEncoding.UTF8.GetString(FRESTResponse.RawBytes);
-//    .GetValue<string>(data.translations[0].translatedText);
+  LReply := TJSONObject.ParseJSONValue(FRESTResponse.Content);
+  try
+    if Assigned(LReply) then
+      Result := LReply.GetValue<string>('data.translations[0].translatedText', '')
+    else
+      Result := '';
+  finally
+    LReply.Free;
+  end;
 end;
 
 end.

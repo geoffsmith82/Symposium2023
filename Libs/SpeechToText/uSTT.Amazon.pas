@@ -24,10 +24,6 @@ type
 
 implementation
 
-uses
-  AWS.Transcribe,
-  AWS.S3;
-
 { TAmazonSpeechToText }
 
 constructor TAmazonSpeechToText.Create(Sender: TWinControl; const AccessKey:string; const SecretKey: string; const Region: string; bucket: string);
@@ -45,46 +41,13 @@ begin
   Result[0] := 'wav';
 end;
 
+// Amazon Transcribe only reads files from S3, so this has to upload the file,
+// start a job with its MediaFileUri, language and name, poll GetTranscriptionJob
+// until it is COMPLETED, and download TranscriptFileUri. None of that was
+// written: the requests used to be sent empty.
 function TAmazonSpeechToText.TranscribeAudio(const FilePath, ModelName: string): string;
-var
-  transcribeClient : TAmazonTranscribeServiceClient;
-  s3Client : TAmazonS3Client;
-  request : IStartTranscriptionJobRequest;
-  request2 : IGetTranscriptionJobRequest;
-  response : IStartTranscriptionJobResponse;
-  response2 : IGetTranscriptionJobResponse;
-  putObject : IPutObjectRequest;
-  getObject : TGetObjectRequest;
-  putObjectResponse: IPutObjectResponse;
-  getObjectResponse: TGetObjectResponse;
-  media : TMedia;
-  stream : TFileStream;
-  key : string;
 begin
-  transcribeClient := TAmazonTranscribeServiceClient.Create(FAccessKey, FSecretKey, FRegion);
-  s3Client := TAmazonS3Client.Create(FAccessKey, FSecretKey, FRegion);
-  stream := nil;
-  try
-    stream := TFileStream.Create(FilePath, fmOpenRead);
-    putObject := TPutObjectRequest.Create;
-    //(FBucket, Key, stream);
-    putObjectResponse := s3Client.PutObject(putObject);
-//    getObject := TS3GetObjectRequest.Create(FBucket, Key);
-//    getObjectResponse := s3Client.GetObject(getObject);
-//    s3Client.
-
-    media := TMedia.Create;
-//    media.MediaFileUri :=
-    request := TStartTranscriptionJobRequest.Create;//('Job', media);
-    response := transcribeClient.StartTranscriptionJob(request);
-
-    response2 := transcribeClient.GetTranscriptionJob(request2);
-
- //   response2.TranscriptionJob.Transcript.TranscriptFileUri
-
-  finally
-    FreeAndNil(transcribeClient);
-  end;
+  raise ENotImplemented.Create('Amazon Transcribe is not implemented yet');
 end;
 
 end.

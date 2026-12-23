@@ -29,6 +29,8 @@ type
     FResourceKey: string;
     FApplicationName: string;
     FHost: string;
+    // Raises for a reply other than 2xx, whose body is a message, not audio
+    procedure CheckStatus(AStatusCode: Integer; const AStatusText, ABody: string);
   public
     OnFinishedPlaying:  TNotifyEvent;
     constructor Create(const AResourceKey: string; const AHost: string);
@@ -48,6 +50,12 @@ uses
   uAudioPlayer;
 
 { TBaseSpeech }
+
+procedure TBaseTextToSpeech.CheckStatus(AStatusCode: Integer; const AStatusText, ABody: string);
+begin
+  if (AStatusCode < 200) or (AStatusCode > 299) then
+    raise Exception.CreateFmt('%s: %d %s %s', [ClassName, AStatusCode, AStatusText, ABody]);
+end;
 
 destructor TBaseTextToSpeech.Destroy;
 begin

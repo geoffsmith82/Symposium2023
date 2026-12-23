@@ -55,6 +55,8 @@ type
     function ReadResourceContent(AResource: TJSONObject; var AMimeType: string): string; virtual;
     procedure ProcessJSONRPCRequest(Request: TJSONObject; out Response: TJSONObject); virtual;
     procedure ProcessRequest(const RequestStr: string; out ResponseStr: string); virtual;
+    // One message of a request or batch; nil when it must not be answered
+    function ProcessMessage(AMessage: TJSONValue): TJSONObject;
 
     // Tools-related methods
     function GetTools: TJSONArray; virtual;
@@ -74,6 +76,8 @@ type
     constructor Create(const ServiceName, ServiceVersion, ServiceInstructions: string);
     destructor Destroy; override;
     procedure Run; virtual;
+    // Answers the messages in AInput, one per line, until it ends
+    procedure Serve(var AInput, AOutput: TextFile);
   end;
 
 implementation
@@ -292,15 +296,45 @@ begin
   Result := CreateJSONRPCResponse(RequestID, ResultObj);
 end;
 
+// The address clients use for a resource. The specification requires one, so a
+// resource without a URL gets one made from its id.
+function ResourceUri(AResource: TJSONObject): string;
+begin
+  Result := AResource.GetValue<string>('url', '');
+  if Result = '' then
+    Result := 'resource:///' + AResource.GetValue<string>('id', '');
+end;
+
 function TMCPBaseService.HandleResourcesList(const RequestID: string): TJSONObject;
 var
   ResultObj: TJSONObject;
+  LResources, LList: TJSONArray;
+  LItem: TJSONValue;
+  LEntry: TJSONObject;
 begin
   // Create the response
   ResultObj := TJSONObject.Create;
 
-  // Get resources array
-  ResultObj.AddPair('resources', GetResources);
+  // Describe each resource with the field names of the specification; the
+  // stored form has its own
+  LList := TJSONArray.Create;
+  ResultObj.AddPair('resources', LList);
+  LResources := GetResources;
+  try
+    for LItem in LResources do
+    begin
+      LEntry := TJSONObject.Create;
+      LList.AddElement(LEntry);
+      LEntry.AddPair('uri', ResourceUri(LItem as TJSONObject));
+      LEntry.AddPair('name', LItem.GetValue<string>('name', ''));
+      if LItem.GetValue<string>('description', '') <> '' then
+        LEntry.AddPair('description', LItem.GetValue<string>('description'));
+      if LItem.GetValue<string>('content_type', '') <> '' then
+        LEntry.AddPair('mimeType', LItem.GetValue<string>('content_type'));
+    end;
+  finally
+    LResources.Free;
+  end;
 
   // Create and return the response
   Result := CreateJSONRPCResponse(RequestID, ResultObj);
@@ -352,7 +386,7 @@ begin
     for LItem in LResources do
     begin
       LResource := LItem as TJSONObject;
-      if SameText(LResource.GetValue<string>('url', ''), LUri) or
+      if SameText(ResourceUri(LResource), LUri) or
          SameText(LResource.GetValue<string>('id', ''), LUri) then
       begin
         LFound := LResource;
@@ -388,6 +422,8 @@ var
   LPrompt: TJSONObject;
   LFound: TJSONObject;
   LText: string;
+  LArgument, LDefault: string;
+  LVariables: TJSONArray;
   LPair: TJSONPair;
   LResultObj: TJSONObject;
   LMessages: TJSONArray;
@@ -419,7 +455,20 @@ begin
 
     // Substitute {variable} placeholders with the supplied arguments
     LText := LFound.GetValue<string>('prompt_text', '');
-    if Assigned(Params) and Params.TryGetValue<TJSONObject>('arguments', LArgs) then
+    if not Params.TryGetValue<TJSONObject>('arguments', LArgs) then
+      LArgs := nil;
+    if LFound.TryGetValue<TJSONArray>('variables', LVariables) then
+      for LItem in LVariables do
+      begin
+        LArgument := LItem.GetValue<string>('name', '');
+        if Assigned(LArgs) and Assigned(LArgs.GetValue(LArgument)) then
+          Continue;
+        LDefault := LItem.GetValue<string>('default_value', '');
+        if (LDefault = '') and LItem.GetValue<Boolean>('required', False) then
+          Exit(CreateJSONRPCErrorResponse(RequestID, -32602, 'Missing required argument: ' + LArgument));
+        LText := StringReplace(LText, '{' + LArgument + '}', LDefault, [rfReplaceAll, rfIgnoreCase]);
+      end;
+    if Assigned(LArgs) then
       for LPair in LArgs do
         LText := StringReplace(LText, '{' + LPair.JsonString.Value + '}',
           LPair.JsonValue.Value, [rfReplaceAll, rfIgnoreCase]);
@@ -444,15 +493,68 @@ end;
 function TMCPBaseService.HandlePromptsList(const RequestID: string): TJSONObject;
 var
   ResultObj: TJSONObject;
+  LPrompts, LList, LVariables, LArguments: TJSONArray;
+  LItem, LVariable: TJSONValue;
+  LEntry, LArgument: TJSONObject;
 begin
   // Create the response
   ResultObj := TJSONObject.Create;
 
-  // Get prompts array
-  ResultObj.AddPair('prompts', GetPrompts);
+  // As with resources, the stored form has names of its own
+  LList := TJSONArray.Create;
+  ResultObj.AddPair('prompts', LList);
+  LPrompts := GetPrompts;
+  try
+    for LItem in LPrompts do
+    begin
+      LEntry := TJSONObject.Create;
+      LList.AddElement(LEntry);
+      LEntry.AddPair('name', LItem.GetValue<string>('name', ''));
+      LEntry.AddPair('description', LItem.GetValue<string>('description', ''));
+      LArguments := TJSONArray.Create;
+      LEntry.AddPair('arguments', LArguments);
+      if LItem.TryGetValue<TJSONArray>('variables', LVariables) then
+        for LVariable in LVariables do
+        begin
+          LArgument := TJSONObject.Create;
+          LArguments.AddElement(LArgument);
+          LArgument.AddPair('name', LVariable.GetValue<string>('name', ''));
+          LArgument.AddPair('description', LVariable.GetValue<string>('description', ''));
+          // One with a default can be left out
+          LArgument.AddPair('required', TJSONBool.Create(
+            LVariable.GetValue<Boolean>('required', False) and
+            (LVariable.GetValue<string>('default_value', '') = '')));
+        end;
+    end;
+  finally
+    LPrompts.Free;
+  end;
 
   // Create and return the response
   Result := CreateJSONRPCResponse(RequestID, ResultObj);
+end;
+
+// Whether a tool result is ready-made MCP content: an array of blocks that
+// each name their type. Any other array is just data.
+function IsContentArray(AValue: TJSONValue): Boolean;
+var
+  LItem: TJSONValue;
+begin
+  Result := AValue is TJSONArray;
+  if Result then
+    for LItem in TJSONArray(AValue) do
+      if not (LItem is TJSONObject) or not (TJSONObject(LItem).GetValue('type') is TJSONString) then
+        Exit(False);
+end;
+
+function ToolResultText(AValue: TJSONValue): string;
+begin
+  if not Assigned(AValue) then
+    Result := ''
+  else if AValue is TJSONString then // numbers too
+    Result := AValue.Value
+  else
+    Result := AValue.ToString;
 end;
 
 function TMCPBaseService.HandleToolsCall(const RequestID: string; Params: TJSONObject): TJSONObject;
@@ -472,6 +574,14 @@ begin
     Exit;
   end;
 
+  MethodProcessor := TMCPMethodProcessor.Create(Self);
+  try
+    if not Assigned(MethodProcessor.GetToolMethodByName(ToolName)) then
+      Exit(CreateJSONRPCErrorResponse(RequestID, -32602, 'Unknown tool: ' + ToolName));
+  finally
+    MethodProcessor.Free;
+  end;
+
   // Get tool arguments (if any)
   if not Params.TryGetValue<TJSONObject>('arguments', Arguments) then
     Arguments := TJSONObject.Create;
@@ -488,27 +598,17 @@ begin
     try
       ResultValue := MethodProcessor.ExecuteToolMethod(ToolName, Arguments);
 
-      // If the result is a TJSONArray, assume it's already formatted content
-      if ResultValue is TJSONArray then
+      if IsContentArray(ResultValue) then
       begin
         // Use the result directly as content
         ResponseObj.AddPair('content', ResultValue);
-      end
-      else if ResultValue is TJSONObject then
-      begin
-        // Create text content from the object
-        var TextContent := TJSONObject.Create;
-        TextContent.AddPair('type', 'text');
-        TextContent.AddPair('text', ResultValue.ToString);
-        ContentArray.Add(TextContent);
-        ResponseObj.AddPair('content', ContentArray);
       end
       else
       begin
         // Create text content from the value
         var TextContent := TJSONObject.Create;
         TextContent.AddPair('type', 'text');
-        TextContent.AddPair('text', ResultValue.ToString);
+        TextContent.AddPair('text', ToolResultText(ResultValue));
         ContentArray.Add(TextContent);
         ResponseObj.AddPair('content', ContentArray);
       end;
@@ -647,8 +747,7 @@ begin
       var ContentArray := TJSONArray.Create;
       var ResponseContent := TJSONObject.Create;
 
-      // If the result is a TJSONArray, assume it's already formatted content
-      if ResultValue is TJSONArray then
+      if IsContentArray(ResultValue) then
       begin
         ResponseContent.AddPair('content', ResultValue);
       end
@@ -657,7 +756,7 @@ begin
         // Create text content from the value
         var TextContent := TJSONObject.Create;
         TextContent.AddPair('type', 'text');
-        TextContent.AddPair('text', ResultValue);
+        TextContent.AddPair('text', ToolResultText(ResultValue));
         ContentArray.Add(TextContent);
         ResponseContent.AddPair('content', ContentArray);
       end;
@@ -721,51 +820,92 @@ begin
   end;
 end;
 
-procedure TMCPBaseService.ProcessRequest(const RequestStr: string; out ResponseStr: string);
+function TMCPBaseService.ProcessMessage(AMessage: TJSONValue): TJSONObject;
 var
-  Request, Response: TJSONObject;
+  LId: TJSONValue;
 begin
-  // Parse request
+  if not (AMessage is TJSONObject) then
+    Exit(CreateJSONRPCErrorResponse('', -32600, 'Invalid Request: not an object'));
+
+  LId := TJSONObject(AMessage).GetValue('id');
+  Result := nil;
   try
-    Request := TJSONObject.ParseJSONValue(RequestStr) as TJSONObject;
-
-    try
-      // Process the request
-      ProcessJSONRPCRequest(Request, Response);
-
-      // Determine if a response is needed
-      if Assigned(Response) then
-        ResponseStr := Response.ToString
-      else
-        ResponseStr := ''; // No response needed (e.g., for notifications)
-    finally
-      Request.Free;
-      if Assigned(Response) then
-        Response.Free;
-    end;
+    ProcessJSONRPCRequest(TJSONObject(AMessage), Result);
   except
     on E: Exception do
+      Result := CreateJSONRPCErrorResponse('', -32603, 'Internal error: ' + E.Message);
+  end;
+  if not Assigned(Result) then
+    Exit;
+
+  // A message without an id is a notification, which is never answered.
+  if not Assigned(LId) and Assigned(TJSONObject(AMessage).GetValue('method')) then
+    FreeAndNil(Result)
+  else if Assigned(LId) then
+  begin
+    // The handlers pass the id around as text. The client has to get back
+    // exactly what it sent: 1 is not "1".
+    Result.RemovePair('id').Free;
+    Result.AddPair('id', LId.Clone as TJSONValue);
+  end;
+end;
+
+procedure TMCPBaseService.ProcessRequest(const RequestStr: string; out ResponseStr: string);
+var
+  LRequest, LItem: TJSONValue;
+  LResponse: TJSONObject;
+  LBatch: TJSONArray;
+begin
+  ResponseStr := ''; // No response needed (e.g., for notifications)
+  LRequest := TJSONObject.ParseJSONValue(RequestStr);
+  LBatch := nil;
+  LResponse := nil;
+  try
+    if not Assigned(LRequest) then
+      LResponse := CreateJSONRPCErrorResponse('', -32700, 'Parse error: not valid JSON')
+    else if (LRequest is TJSONArray) and (TJSONArray(LRequest).Count > 0) then
     begin
-      // Handle parsing error
-      Response := CreateJSONRPCErrorResponse('', -32700, Format('Parse error: %s', [E.Message]));
-      try
-        ResponseStr := Response.ToString;
-      finally
-        Response.Free;
+      LBatch := TJSONArray.Create;
+      for LItem in TJSONArray(LRequest) do
+      begin
+        LResponse := ProcessMessage(LItem);
+        if Assigned(LResponse) then
+          LBatch.AddElement(LResponse);
       end;
-    end;
+      LResponse := nil; // LBatch has them
+      if LBatch.Count > 0 then
+        ResponseStr := LBatch.ToString;
+    end
+    else
+      LResponse := ProcessMessage(LRequest);
+
+    if Assigned(LResponse) then
+      ResponseStr := LResponse.ToString;
+  finally
+    LResponse.Free;
+    LBatch.Free;
+    LRequest.Free;
   end;
 end;
 
 procedure TMCPBaseService.Run;
+begin
+  Serve(Input, Output);
+end;
+
+procedure TMCPBaseService.Serve(var AInput, AOutput: TextFile);
 var
   InputLine, OutputLine: string;
 begin
-  while True do
+  // Messages must be UTF-8; redirected handles default to the ANSI code page
+  SetTextCodePage(AInput, CP_UTF8);
+  SetTextCodePage(AOutput, CP_UTF8);
+  // The client ends the session by closing our input
+  while not Eof(AInput) do
   begin
     try
       // Read request from stdin
-      ReadLn(InputLine);
+      ReadLn(AInput, InputLine);
 
       // Skip empty lines
       if InputLine.Trim.IsEmpty then
@@ -780,8 +920,8 @@ begin
       if not OutputLine.IsEmpty then
       begin
         Log.d('Output: ' + OutputLine);
-        WriteLn(OutputLine);
-        Flush(Output);
+        WriteLn(AOutput, OutputLine);
+        Flush(AOutput);
       end;
     except
       on E: Exception do
@@ -789,8 +929,8 @@ begin
         // Handle unexpected errors
         var ErrorResponse := CreateJSONRPCErrorResponse('', -32603, 'Internal error: ' + E.Message);
         try
-          WriteLn(ErrorResponse.ToString);
-          Flush(Output);
+          WriteLn(AOutput, ErrorResponse.ToString);
+          Flush(AOutput);
         finally
           ErrorResponse.Free;
         end;

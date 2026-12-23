@@ -32,13 +32,16 @@ type
     procedure IdHTTPServer1CommandGet(AContext: TIdContext;
       ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
   private
-    function GetFaceDetectionRequestBody(const ImageUrl: string): TJSONObject;
+    // Finds faces in the image that AImage describes, and frees AImage
+    function Annotate(AImage: TJSONObject): string;
   public
     function DetectFacesFromURL(imageUrl: string): string; override;
     function DetectFacesFromStream(imageStream: TStream): string; override;
     function DetectFacesFromFile(imageFilename: string): string; override;
     procedure Authenticate;
     constructor Create(const AClientID, AClientSecret: string; const AHost: string; ASettings : TIniFile);
+    destructor Destroy; override;
+    property OAuth2: TEnhancedOAuth2Authenticator read FOAuth2;
   end;
 
 implementation
@@ -50,18 +53,28 @@ implementation
 constructor TGoogleFaceRecognition.Create(const AClientID, AClientSecret: string; const AHost: string; ASettings : TIniFile);
 begin
   inherited Create(AClientID, AHost);
+  if FHost = '' then
+    FHost := 'https://vision.googleapis.com';
   FSecretKey := AClientSecret;
   FSettings := ASettings;
   FOAuth2 := TEnhancedOAuth2Authenticator.Create(nil);
   FOAuth2.Scope := 'https://www.googleapis.com/auth/cloud-platform';
-  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/auth?access_type=offline';
-  FOAuth2.AccessTokenEndpoint := 'https://accounts.google.com/o/oauth2/token';
+  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline';
+  FOAuth2.AccessTokenEndpoint := 'https://oauth2.googleapis.com/token';
   FOAuth2.RedirectionEndpoint := 'http://localhost:7777/';
   FOAuth2.ClientID := AClientID;
   FOAuth2.ClientSecret := AClientSecret;
+  FOAuth2.RefreshToken := FSettings.ReadString('GoogleAuthentication', 'RefreshToken', '');
   FHTTPServer := TIdHttpServer.Create;
   FHTTPServer.DefaultPort := 7777;
   FHTTPServer.OnCommandGet := IdHTTPServer1CommandGet;
+end;
+
+destructor TGoogleFaceRecognition.Destroy;
+begin
+  FOAuth2.Free;
+  FHTTPServer.Free;
+  inherited;
 end;
 
 procedure TGoogleFaceRecognition.IdHTTPServer1CommandGet(AContext: TIdContext; ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
@@ -97,7 +110,7 @@ begin
   Result := '';
   try
     mem := TStringStream.Create;
-    if TNetEncoding.Base64.Encode(stream, mem) > 0 then
+    if TNetEncoding.Base64String.Encode(stream, mem) > 0 then
     begin
       Result := mem.DataString;
     end;
@@ -119,129 +132,58 @@ begin
 end;
 
 function TGoogleFaceRecognition.DetectFacesFromStream(imageStream: TStream): string;
-var
-  Client: TRESTClient;
-  Request: TRESTRequest;
-  Response: TRESTResponse;
-  Image: TJSONObject;
-  Features: TJSONArray;
-  RequestBody: TJSONObject;
 begin
-  Client := nil;
-  Request := nil;
-  Response := nil;
-  Image := nil;
-  Features := nil;
-  RequestBody := nil;
-  try
-    // Create the REST components
-    Client := TRESTClient.Create(nil);
-    Request := TRESTRequest.Create(nil);
-    Response := TRESTResponse.Create(nil);
-    // Configure the REST components
-    Client.BaseURL := 'https://vision.googleapis.com/v1/images:annotate';
-    Request.Client := Client;
-    Request.Response := Response;
-    Request.Method := rmPOST;
-    Request.Resource := '';
-
-    // Define the input data for the face recognition request
-    Image := TJSONObject.Create;
-    Image.AddPair('content', Base64EncodedStream(imageStream));
-
-    Features := TJSONArray.Create;
-    Features.Add(TJSONObject.Create.AddPair('type', 'FACE_DETECTION'));
-
-    RequestBody := TJSONObject.Create;
-    RequestBody.AddPair('image', Image);
-    RequestBody.AddPair('features', Features);
-
-    // Send the face recognition request
-    Request.AddParameter('Content-Type', 'application/json');
-    Request.AddBody(RequestBody);
-    Request.Execute;
-
-    // Handle the response from the Vision API
-    Result := (TJSONObject.ParseJSONValue(Response.Content) as TJSONArray).ToJSON;
-  finally
-    // Clean up the REST components
-    FreeAndNil(RequestBody);
-    FreeAndNil(Features);
-    FreeAndNil(Image);
-    FreeAndNil(Response);
-    FreeAndNil(Request);
-    FreeAndNil(Client);
-  end;
+  Result := Annotate(TJSONObject.Create.AddPair('content', Base64EncodedStream(imageStream)));
 end;
-
-function TGoogleFaceRecognition.GetFaceDetectionRequestBody(const ImageUrl: string): TJSONObject;
-var
-  RequestObject: TJSONObject;
-  ImageObject: TJSONObject;
-  SourceObject: TJSONObject;
-  FeaturesObject: TJSONObject;
-begin
-  // Create the JSON objects for the request body
-  RequestObject := TJSONObject.Create;
-  ImageObject := TJSONObject.Create;
-  SourceObject := TJSONObject.Create;
-  FeaturesObject := TJSONObject.Create;
-
-  try
-    // Build the request body as a JSON object
-    SourceObject.AddPair('imageUri', ImageUrl);
-    ImageObject.AddPair('source', SourceObject);
-    FeaturesObject.AddPair('type', 'FACE_DETECTION');
-    FeaturesObject.AddPair('maxResults', '10');
-    RequestObject.AddPair('image', ImageObject);
-    RequestObject.AddPair('features', TJSONArray.Create(FeaturesObject));
-
-    // Return the JSON object for the request body
-    Result := RequestObject;
-  except
-    RequestObject.Free;
-    ImageObject.Free;
-    SourceObject.Free;
-    FeaturesObject.Free;
-    raise;
-  end;
-end;
-
 
 function TGoogleFaceRecognition.DetectFacesFromURL(imageUrl: string): string;
-var
-  RestClient: TRESTClient;
-  Request: TRESTRequest;
-  Response: TRESTResponse;
-  RequestBody: TJSONObject;
 begin
-  RestClient := TRESTClient.Create(nil);
-  Request := TRESTRequest.Create(nil);
-  Response := TRESTResponse.Create(nil);
+  Result := Annotate(TJSONObject.Create.AddPair('source',
+    TJSONObject.Create.AddPair('imageUri', imageUrl)));
+end;
 
+function TGoogleFaceRecognition.Annotate(AImage: TJSONObject): string;
+var
+  LClient: TRESTClient;
+  LRequest: TRESTRequest;
+  LResponse: TRESTResponse;
+  LBody: TJSONObject;
+  LReply: TJSONValue;
+  LError: string;
+begin
+  LClient := nil;
+  LReply := nil;
+  LBody := TJSONObject.Create;
   try
-    RequestBody := GetFaceDetectionRequestBody(imageUrl);
-    // Set up the REST components
-    RestClient.BaseURL := 'https://vision.googleapis.com/v1/images:annotate';
-    RestClient.Authenticator := FOAuth2;
-    Request.Client := RestClient;
-    Request.Response := Response;
-    Request.Method := rmPOST;
+    LBody.AddPair('requests', TJSONArray.Create(TJSONObject.Create
+      .AddPair('image', AImage)
+      .AddPair('features', TJSONArray.Create(TJSONObject.Create
+        .AddPair('type', 'FACE_DETECTION')
+        .AddPair('maxResults', TJSONNumber.Create(10))))));
 
-    // Set up the request body with the image URL
-    Request.AddBody(RequestBody.ToJSON, TRESTContentType.ctAPPLICATION_JSON);
+    LClient := TRESTClient.Create(FHost);
+    LRequest := TRESTRequest.Create(LClient);
+    LResponse := TRESTResponse.Create(LClient);
+    LRequest.Client := LClient;
+    LRequest.Response := LResponse;
+    LRequest.Method := rmPOST;
+    LRequest.Resource := '/v1/images:annotate';
+    FOAuth2.RefreshAccessTokenIfRequired;
+    LClient.Authenticator := FOAuth2;
+    LRequest.AddBody(LBody.ToJSON, TRESTContentType.ctAPPLICATION_JSON);
+    LRequest.Execute;
+    Result := LResponse.Content;
+    if (LResponse.StatusCode < 200) or (LResponse.StatusCode > 299) then
+      raise Exception.CreateFmt('Google Vision: %d %s', [LResponse.StatusCode, Result]);
 
-    // Send the request and handle the response
-    Request.Execute;
-    if Response.StatusCode = 200 then
-      Result := Response.Content
-    else
-      Result := 'Error: ' + Response.StatusText;
+    // A picture that could not be used is reported in the reply to its request
+    LReply := TJSONObject.ParseJSONValue(Result);
+    if Assigned(LReply) and LReply.TryGetValue<string>('responses[0].error.message', LError) then
+      raise Exception.Create('Google Vision: ' + LError);
   finally
-    FreeAndNil(RestClient);
-    FreeAndNil(Request);
-    FreeAndNil(Response);
-    FreeAndNil(RequestBody);
+    LReply.Free;
+    LClient.Free; // and what it owns
+    LBody.Free;
   end;
 end;
 

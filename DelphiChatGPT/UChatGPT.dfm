@@ -408,33 +408,26 @@ object Form1: TForm1
     end
     object miModelMenu: TMenuItem
       Caption = 'Model'
-      object miTextDavinci003: TMenuItem
+      object miModelGpt52: TMenuItem
         AutoCheck = True
-        Caption = 'text-davinci-003'
+        Caption = 'gpt-5.2'
         GroupIndex = 1
         RadioItem = True
-        OnClick = miTextDavinci003Click
+        OnClick = miModelClick
       end
-      object miTextCurie0011: TMenuItem
+      object miModelGpt6Luna: TMenuItem
         AutoCheck = True
-        Caption = 'text-curie-001'
+        Caption = 'gpt-6-luna'
         GroupIndex = 1
         RadioItem = True
-        OnClick = miTextDavinci003Click
+        OnClick = miModelClick
       end
-      object miTextBabbage001: TMenuItem
+      object miModelGpt62Sol: TMenuItem
         AutoCheck = True
-        Caption = 'text-babbage-001'
+        Caption = 'gpt-6.2-sol'
         GroupIndex = 1
         RadioItem = True
-        OnClick = miTextDavinci003Click
-      end
-      object miTextAda0011: TMenuItem
-        AutoCheck = True
-        Caption = 'text-ada-001'
-        GroupIndex = 1
-        RadioItem = True
-        OnClick = miTextDavinci003Click
+        OnClick = miModelClick
       end
     end
     object miSettings: TMenuItem

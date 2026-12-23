@@ -95,7 +95,7 @@ begin
           LMessages.Add(LMessage);
 
           LSettings := Default(TChatSettings);
-          LSettings.model := 'gpt-4o-mini';
+          LSettings.model := DEFAULT_MODEL_OPENAI;
 
           LLLM.ChatCompletionStream(LSettings, LMessages,
             procedure(const AChunk: string; ADone: Boolean)

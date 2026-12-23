@@ -25,12 +25,12 @@ implementation
 
 function TAnthropicLLMTests.DefaultModel: string;
 begin
-  Result := 'claude-sonnet-4-5-20250929';
+  Result := 'claude-sonnet-5-6';
 end;
 
 function TAnthropicLLMTests.DefaultVisionModel: string;
 begin
-  Result := 'claude-sonnet-4-5-20250929';
+  Result := 'claude-sonnet-5-6';
 end;
 
 procedure TAnthropicLLMTests.Setup;

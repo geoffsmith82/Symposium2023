@@ -24,6 +24,9 @@ type
     FServer: TIdHTTPServer;
     FResponder: TLocalResponder;
     FRequests: TStringList;
+    FBodies: TStringList;
+    FHeaders: TStringList;
+    FQueries: TStringList;
     FLock: TCriticalSection;
     procedure HandleCommand(AContext: TIdContext; ARequestInfo: TIdHTTPRequestInfo;
       AResponseInfo: TIdHTTPResponseInfo);
@@ -35,6 +38,12 @@ type
     function URL: string;
     // How many requests so far started with APrefix, e.g. 'GET /v1/models'.
     function CountOf(const APrefix: string): Integer;
+    // What the client sent, by request number from 0. Read them only after
+    // the call under test has returned.
+    function Body(AIndex: Integer): string;
+    function Header(AIndex: Integer; const AName: string): string;
+    function Query(AIndex: Integer): string;
+    function Request(AIndex: Integer): string;
   end;
 
   [TestFixture]
@@ -108,6 +117,9 @@ begin
   inherited Create;
   FResponder := AResponder;
   FRequests := TStringList.Create;
+  FBodies := TStringList.Create;
+  FHeaders := TStringList.Create;
+  FQueries := TStringList.Create;
   FLock := TCriticalSection.Create;
   FServer := TIdHTTPServer.Create(nil);
   FServer.OnCommandGet := HandleCommand; // Indy sends POST here too
@@ -125,6 +137,9 @@ begin
   FServer.Active := False;
   FServer.Free;
   FRequests.Free;
+  FBodies.Free;
+  FHeaders.Free;
+  FQueries.Free;
   FLock.Free;
   inherited;
 end;
@@ -157,6 +172,31 @@ begin
   end;
 end;
 
+function TLocalServer.Body(AIndex: Integer): string;
+begin
+  Result := FBodies[AIndex];
+end;
+
+function TLocalServer.Query(AIndex: Integer): string;
+begin
+  Result := FQueries[AIndex];
+end;
+
+function TLocalServer.Request(AIndex: Integer): string;
+begin
+  Result := FRequests[AIndex];
+end;
+
+function TLocalServer.Header(AIndex: Integer; const AName: string): string;
+var
+  LLine: string;
+begin
+  Result := '';
+  for LLine in FHeaders[AIndex].Split([#10]) do
+    if LLine.ToLower.StartsWith(AName.ToLower + ':') then
+      Exit(LLine.Substring(Length(AName) + 1).Trim);
+end;
+
 procedure TLocalServer.HandleCommand(AContext: TIdContext;
   ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
 var
@@ -174,6 +214,9 @@ begin
   FLock.Enter;
   try
     FRequests.Add(LRequest);
+    FBodies.Add(LBody);
+    FQueries.Add(ARequestInfo.QueryParams);
+    FHeaders.Add(ARequestInfo.RawHeaders.Text.Replace(#13, ''));
     AResponseInfo.ContentText := FResponder(LRequest, LBody, LStatus);
   finally
     FLock.Leave;

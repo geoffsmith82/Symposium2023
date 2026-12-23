@@ -27,7 +27,7 @@ implementation
 
 function TDeepSeekLLMTests.DefaultModel: string;
 begin
-  Result := 'deepseek-v4-flash';
+  Result := DEFAULT_MODEL_DEEPSEEK;
 end;
 
 function TDeepSeekLLMTests.DefaultVisionModel: string;

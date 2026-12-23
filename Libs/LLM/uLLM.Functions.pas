@@ -545,6 +545,58 @@ begin
   end;
 end;
 
+// Whether every object in a schema lists all its properties as required and
+// allows no others, which is what strict function calling demands.
+function MeetsStrictRules(ASchema: TJSONValue): Boolean;
+var
+  LObject, LProperties: TJSONObject;
+  LRequired: TJSONArray;
+  LNames: TStringList;
+  LPair: TJSONPair;
+  LValue: TJSONValue;
+begin
+  Result := True;
+  if ASchema is TJSONArray then
+  begin
+    for LValue in TJSONArray(ASchema) do
+      if not MeetsStrictRules(LValue) then
+        Exit(False);
+    Exit;
+  end;
+  if not (ASchema is TJSONObject) then
+    Exit;
+  LObject := TJSONObject(ASchema);
+  LValue := LObject.GetValue('type');
+  if Assigned(LValue) and (LValue.Value = 'object') then
+  begin
+    LValue := LObject.GetValue('additionalProperties');
+    if not (LValue is TJSONBool) or TJSONBool(LValue).AsBoolean then
+      Exit(False);
+    if LObject.GetValue('properties') is TJSONObject then
+    begin
+      LProperties := TJSONObject(LObject.GetValue('properties'));
+      LNames := TStringList.Create;
+      try
+        LNames.CaseSensitive := True;
+        if LObject.GetValue('required') is TJSONArray then
+        begin
+          LRequired := TJSONArray(LObject.GetValue('required'));
+          for LValue in LRequired do
+            LNames.Add(LValue.Value);
+        end;
+        for LPair in LProperties do
+          if (LNames.IndexOf(LPair.JsonString.Value) < 0) or not MeetsStrictRules(LPair.JsonValue) then
+            Exit(False);
+      finally
+        LNames.Free;
+      end;
+    end;
+  end;
+  Result := MeetsStrictRules(LObject.GetValue('items')) and
+    MeetsStrictRules(LObject.GetValue('anyOf')) and
+    MeetsStrictRules(LObject.GetValue('$defs'));
+end;
+
 function TFunctionRegistry.GetAvailableFunctionsJSON(UseStrict: Boolean): TJSONArray;
 var
   ToolsArray: TJSONArray;
@@ -564,8 +616,11 @@ begin
       try
         ToolObject.AddPair('name', FuncDesc.Name);
         ToolObject.AddPair('description', FuncDesc.Description);
+        // Strict mode rejects a schema with optional parameters or open
+        // objects, so it can only be claimed for one that has neither. False
+        // is sent explicitly: the Responses API assumes strict otherwise.
         if UseStrict then
-          ToolObject.AddPair('strict', TJSONBool.Create(True));
+          ToolObject.AddPair('strict', TJSONBool.Create(MeetsStrictRules(FuncDesc.Parameters)));
         ToolObject.AddPair('parameters', FuncDesc.Parameters.Clone as TJSONObject);
 
         FunctionJSON := TJSONObject.Create;

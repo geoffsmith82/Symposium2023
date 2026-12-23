@@ -28,32 +28,26 @@ type
   // --- Helper Records for Gemini API Structures ---
 
 
-  // Represents the function call request from the model
-  TGeminiFunctionCall = record
-    Name: string;
-    Args: TJSONObject; // Arguments are provided as a JSON object
-    // Gemini 3.x models sign their function calls; the signature must be
-    // echoed back when the call is replayed in the conversation.
-    ThoughtSignature: string;
-  end;
-
-  // --- Gemini Function Call Message (Model calls function) ---
-  TGeminiFunctionCallMessage = class(TChatMessage)
+  // One turn of the tool loop as Gemini 'parts': either the model's own parts,
+  // which must be sent back exactly as received (they carry the thought
+  // signatures and call ids), or the functionResponse parts that answer them.
+  TGeminiPartsMessage = class(TChatMessage)
   private
-    FFunctionCall: TGeminiFunctionCall; // owns its own clone of Args
+    FParts: TJSONArray;
   public
-    constructor Create(const ACall: TGeminiFunctionCall);
+    // Keeps its own copy of AParts
+    constructor Create(const ARole: string; AParts: TJSONArray);
     destructor Destroy; override;
     function AsJSON: TJSONObject; override;
-    property FunctionCall: TGeminiFunctionCall read FFunctionCall;
+    property Parts: TJSONArray read FParts;
   end;
 
   TGeminiPart = record
     Text: string;
-    FunctionCall: TGeminiFunctionCall; // Populated when the model requests a function call
     // For inlineData (images):
     MimeType: string;
     Data: string; // Assumed to be Base64 encoded data provided by TChatAttachment
+    FileUri: string; // A public https address, for Gemini to fetch itself
     class function FromText(AText: string): TGeminiPart; static;
     class function FromAttachment(AAttachment: TChatAttachment): TGeminiPart; static; // Helper for images
   end;
@@ -69,20 +63,6 @@ type
     SafetyRatings: TJSONArray; // Placeholder, structure depends on API details
     TokenCount: Cardinal; // Often found in usageMetadata instead
     UsageMetadata: TGeminiUsageMetadata; // Added based on API structure
-  end;
-
-  // --- Gemini Specific Chat Message Types ---
-
-  // Represents a message containing the result of a tool/function call
-  TGeminiFunctionResultMessage = class(TChatMessage)
-  private
-    FFunctionName: string;
-    FResultJson: string; // Store the raw JSON result string
-  public
-    constructor Create(const AFunctionName: string; const AResultJson: string);
-    function AsJSON: TJSONObject; override; // Not used directly for Gemini, see ConvertMessagesToGeminiContent
-    property FunctionName: string read FFunctionName;
-    property ResultJson: string read FResultJson;
   end;
 
   // --- Gemini Function Registry ---
@@ -104,7 +84,8 @@ type
     FAPIVersion: string;
     procedure FetchModelInfo;
     function ConvertMessagesToGeminiContent(const AMessages: TObjectList<TChatMessage>): TJSONArray;
-    procedure ParseGeminiResponse(const AJsonResponse: TJSONObject; out AChatResponse: TChatResponse; out APendingCall: TGeminiFunctionCall; out ATextContent: string);
+    procedure ParseGeminiResponse(const AJsonResponse: TJSONObject; out AChatResponse: TChatResponse; AParts: TJSONArray);
+    function RunTools(AParts: TJSONArray; ACurrent, AOwned: TObjectList<TChatMessage>): Boolean;
     procedure HandleErrorResponse(AResponse: TRESTResponse);
     procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse; const AModel: string);
   protected
@@ -131,9 +112,6 @@ uses
   System.IOUtils,
   System.Net.Mime; // Needed for TNetEncoding
 
-// --- TGeminiFunctionCall ---
-// (No methods needed for this simple record)
-
 // --- TGeminiPart ---
 class function TGeminiPart.FromText(AText: string): TGeminiPart;
 begin
@@ -155,60 +133,60 @@ begin
    end
    else if not AAttachment.url.IsEmpty then // Handle URL if data not present (requires fetch/convert)
    begin
-     // Basic example: Assuming URL is a local file path
-     // In production, handle http URLs, download, check mime type, base64 encode
-     if TFile.Exists(AAttachment.url) then
+     if AAttachment.url.StartsWith('http://', True) or AAttachment.url.StartsWith('https://', True) then
+     begin
+       Result.FileUri := AAttachment.url;
+       Result.MimeType := AAttachment.mimeType;
+       if Result.MimeType.IsEmpty and
+          (TMimeTypes.Default.GetFileInfo(AAttachment.url.Split(['?', '#'])[0], LMimeType, k)) then
+         Result.MimeType := LMimeType;
+     end
+     else if TFile.Exists(AAttachment.url) then
      begin
         Result.MimeType := AAttachment.mimeType;
-        if Result.MimeType.IsEmpty then // Try to guess mime type
-           TMimeTypes.Default.GetFileInfo(AAttachment.url, LMimeType, k);
+        if Result.MimeType.IsEmpty and TMimeTypes.Default.GetFileInfo(AAttachment.url, LMimeType, k) then
+          Result.MimeType := LMimeType;
         LBytes := TFile.ReadAllBytes(AAttachment.url);
-        Result.Data := TNetEncoding.Base64.EncodeBytesToString(LBytes);
+        // Base64String: the plain encoder breaks the text into lines
+        Result.Data := TNetEncoding.Base64String.EncodeBytesToString(LBytes);
      end;
    end;
 end;
 
-// --- TGeminiFunctionResultMessage ---
-constructor TGeminiFunctionResultMessage.Create(const AFunctionName: string; const AResultJson: string);
+// --- TGeminiPartsMessage ---
+constructor TGeminiPartsMessage.Create(const ARole: string; AParts: TJSONArray);
 begin
   inherited Create;
-  Role := 'user'; // function responses ride in a 'user' turn on Gemini
-  FFunctionName := AFunctionName;
-  FResultJson := AResultJson;
-  // Content field is not directly used, info goes into FunctionResponse part
-  Content := Format('[Function Result for %s]', [FFunctionName]);
+  Role := ARole;
+  FParts := AParts.Clone as TJSONArray;
 end;
 
-function TGeminiFunctionResultMessage.AsJSON: TJSONObject;
-var
-  LFunctionResponseObj: TJSONObject;
-  LParsedResult: TJSONValue;
+destructor TGeminiPartsMessage.Destroy;
+begin
+  FParts.Free;
+  inherited;
+end;
+
+function TGeminiPartsMessage.AsJSON: TJSONObject;
 begin
   Result := TJSONObject.Create;
-  LFunctionResponseObj := TJSONObject.Create;
-
-  LFunctionResponseObj.AddPair('name', TJSONString.Create(FFunctionName));
-
-  LParsedResult := TJSONObject.ParseJSONValue(FResultJson);
-  if LParsedResult is TJSONObject then
-    LFunctionResponseObj.AddPair('response', LParsedResult as TJSONObject)
-  else if (LParsedResult <> nil) then
-  begin
-    var Wrapper := TJSONObject.Create;
-    Wrapper.AddPair('result', LParsedResult); // may be string/number/bool
-    LFunctionResponseObj.AddPair('response', Wrapper);
-  end
-  else
-  begin
-  // On parse failure, fallback to raw string
-  var Wrapper := TJSONObject.Create;
-  Wrapper.AddPair('result', TJSONString.Create(FResultJson));
-  LFunctionResponseObj.AddPair('response', Wrapper);
-  end;
-
-  Result.AddPair('functionResponse', LFunctionResponseObj);
+  Result.AddPair('role', Role);
+  Result.AddPair('parts', FParts.Clone as TJSONArray);
 end;
 
+// functionResponse.response has to be an object
+function ToolResultAsObject(const AResult: string): TJSONObject;
+var
+  LParsed: TJSONValue;
+begin
+  LParsed := TJSONObject.ParseJSONValue(AResult);
+  if LParsed is TJSONObject then
+    Exit(TJSONObject(LParsed));
+  if not Assigned(LParsed) then
+    LParsed := TJSONString.Create(AResult);
+  Result := TJSONObject.Create;
+  Result.AddPair('result', LParsed);
+end;
 
 // --- TGeminiFunctionRegistry ---
 
@@ -301,30 +279,28 @@ var
   LJSONArray: TJSONArray;
   LJSONModel: TJSONObject;
   LModelObj: TBaseModelInfo;
+  LPageToken: string;
   i: Integer;
-  LResource : string;
 begin
   FModelInfo.Clear;
-
-  LRESTClient := nil;
-  LRESTRequest := nil;
-  LRESTResponse := nil;
-  LBaseJSONObject := nil;
-  try
+  LPageToken := '';
+  repeat
     CreateRESTClientAndRequest(LRESTClient, LRESTRequest, LRESTResponse, ''); // Model irrelevant for listing
+    try
+      LRESTRequest.Resource := Format('/%s/models', [FAPIVersion]);
+      LRESTRequest.Method := rmGET;
+      LRESTRequest.AddParameter('key', FAPIKey, pkQUERY);
+      LRESTRequest.AddParameter('pageSize', '1000', pkQUERY); // the maximum
+      if LPageToken <> '' then
+        LRESTRequest.AddParameter('pageToken', LPageToken, pkQUERY);
+      LPageToken := '';
 
-    LResource := Format('/%s/models?key=%s', [FAPIVersion, FAPIKey]);
-    LRESTRequest.Resource := LResource;
-    LRESTRequest.Method := rmGET;
+      LRESTRequest.Execute;
 
-    LRESTRequest.Execute;
-
-    if LRESTResponse.StatusCode = 200 then
-    begin
-      LBaseJSONObject := LRESTResponse.JSONValue as TJSONObject;
-      if Assigned(LBaseJSONObject) then
+      if LRESTResponse.StatusCode = 200 then
       begin
-        if LBaseJSONObject.TryGetValue<TJSONArray>('models', LJSONArray) then
+        LBaseJSONObject := LRESTResponse.JSONValue as TJSONObject;
+        if Assigned(LBaseJSONObject) and LBaseJSONObject.TryGetValue<TJSONArray>('models', LJSONArray) then
         begin
           for i := 0 to LJSONArray.Count - 1 do
           begin
@@ -332,23 +308,20 @@ begin
             LModelObj := TBaseModelInfo.Create;
             // Model names might be prefixed with "models/"
             LModelObj.modelName := LJSONModel.GetValue<string>('name');
-            LModelObj.version := LJSONModel.GetValue<string>('version'); // Might not always be present
-//            LModelObj.Description := LJSONModel.GetValue<string>('description');
-//            LModelObj.InputTokenLimit := LJSONModel.GetValue<Integer>('inputTokenLimit');
-//            LModelObj.OutputTokenLimit := LJSONModel.GetValue<Integer>('outputTokenLimit');
+            LModelObj.version := LJSONModel.GetValue<string>('version', ''); // Might not always be present
             FModelInfo.Add(LModelObj);
           end;
+          LPageToken := LBaseJSONObject.GetValue<string>('nextPageToken', '');
         end;
       end
-    end
-    else
-      HandleErrorResponse(LRESTResponse);
-
-  finally
-    FreeAndNil(LRESTClient);
-    FreeAndNil(LRESTRequest);
-    FreeAndNil(LRESTResponse);
-  end;
+      else
+        HandleErrorResponse(LRESTResponse);
+    finally
+      FreeAndNil(LRESTClient);
+      FreeAndNil(LRESTRequest);
+      FreeAndNil(LRESTResponse);
+    end;
+  until LPageToken = '';
 end;
 
 function TGemini.GetModelInfo: TObjectList<TBaseModelInfo>;
@@ -399,118 +372,66 @@ end;
 function TGemini.ConvertMessagesToGeminiContent(const AMessages: TObjectList<TChatMessage>): TJSONArray;
 var
   LMessage: TChatMessage;
-  LContentObj: TJSONObject;
-  LPartsArray: TJSONArray;
-  LPartObj: TJSONObject;
-  LGeminiRole: string;
-  LPrevRole: string;
-  LVisionMsg: TChatVisionMessage;
-  LFuncResultMsg: TGeminiFunctionResultMessage;
+  LParts: TJSONArray;
+  LPart: TJSONObject;
+  LSource: TJSONObject;
+  LAttachment: TChatAttachment;
   LPartRec: TGeminiPart;
-  LAttachment : TChatAttachment;
-  LFuncResponsePart: TJSONObject; // Declare here for logging access
+  LRole: string;
 begin
   Result := TJSONArray.Create;
-  LPrevRole := '';
-
   for LMessage in AMessages do
   begin
-    // Determine Gemini Role ('user' or 'model'). Function responses ride in
-    // a 'user' turn - the current API rejects a 'tool' role.
-    if LMessage is TGeminiFunctionResultMessage then
-      LGeminiRole := 'user'
-    else if SameText(LMessage.Role, 'assistant') or SameText(LMessage.Role, 'model') then
-      LGeminiRole := 'model'
-    else // Default to 'user' for system, user, etc.
-      LGeminiRole := 'user';
+    if SameText(LMessage.Role, 'system') then
+      Continue; // see BuildJSONRequestBody
 
-    // Gemini requires alternating roles
-    if SameText(LGeminiRole, LPrevRole) and not (LMessage is TGeminiFunctionResultMessage) then
+    if LMessage is TGeminiPartsMessage then
     begin
-       Log('Warning: Consecutive messages with the same role ('+LGeminiRole+') sent to Gemini. API might reject.');
-       // Consider injecting an empty message of the opposite role if strict alternation is needed
+      Result.AddElement(LMessage.AsJSON);
+      Continue;
     end;
 
-    // --- ADDED: Initialize LPartObj to nil for safety ---
-    LPartObj := nil;
-    LFuncResponsePart := nil;
-    // ----------------------------------------------------
+    // The only roles are 'user' and 'model'
+    if SameText(LMessage.Role, 'assistant') or SameText(LMessage.Role, 'model') then
+      LRole := 'model'
+    else
+      LRole := 'user';
 
-    LContentObj := TJSONObject.Create;
-    LPartsArray := TJSONArray.Create;
+    LParts := TJSONArray.Create;
+    if not LMessage.Content.IsEmpty then
+      LParts.AddElement(TJSONObject.Create.AddPair('text', LMessage.Content));
 
-    // --- Create Parts based on Message Type ---
-    if LMessage is TGeminiFunctionResultMessage then
-    begin
-      LPartObj := LMessage.AsJSON;
-      LPartsArray.AddElement(LPartObj);
-    end
-    else if LMessage is TGeminiFunctionCallMessage then
-    begin
-      LPartObj := LMessage.AsJSON;
-      LPartsArray.AddElement(LPartObj);
-    end
-    else if LMessage is TChatVisionMessage then
-    begin
-      LVisionMsg := LMessage as TChatVisionMessage;
-      // Add text part if present
-      if not LVisionMsg.Content.IsEmpty then
+    if LMessage is TChatVisionMessage then
+      for LAttachment in TChatVisionMessage(LMessage).Attachments do
       begin
-        LPartRec := TGeminiPart.FromText(LVisionMsg.Content);
-        LPartObj := TJSONObject.Create;
-        LPartObj.AddPair('text', TJSONString.Create(LPartRec.Text));
-        LPartsArray.AddElement(LPartObj);
-        LPartObj := nil; // Reset after adding
+        LPartRec := TGeminiPart.FromAttachment(LAttachment);
+        if LPartRec.Data.IsEmpty and LPartRec.FileUri.IsEmpty then
+        begin
+          Log('Skipping attachment due to missing data: ' + LAttachment.url);
+          Continue;
+        end;
+        LSource := TJSONObject.Create;
+        if not LPartRec.MimeType.IsEmpty then
+          LSource.AddPair('mimeType', LPartRec.MimeType);
+        LPart := TJSONObject.Create;
+        LParts.AddElement(LPart);
+        if LPartRec.FileUri <> '' then
+        begin
+          LSource.AddPair('fileUri', LPartRec.FileUri);
+          LPart.AddPair('fileData', LSource);
+        end
+        else
+        begin
+          LSource.AddPair('data', LPartRec.Data);
+          LPart.AddPair('inlineData', LSource);
+        end;
       end;
-      // Add image parts
-      for LAttachment in LVisionMsg.Attachments do
-      begin
-          LPartRec := TGeminiPart.FromAttachment(LAttachment);
-          if not LPartRec.Data.IsEmpty then
-          begin
-             LPartObj := TJSONObject.Create;
-             var LInlineData := TJSONObject.Create;
-             LInlineData.AddPair('mimeType', TJSONString.Create(LPartRec.MimeType));
-             LInlineData.AddPair('data', TJSONString.Create(LPartRec.Data));
-             LPartObj.AddPair('inlineData', LInlineData);
-             LPartsArray.AddElement(LPartObj);
-             LPartObj := nil; // Reset after adding
-          end
-          else
-             Log('Skipping attachment due to missing data: ' + LAttachment.url);
-      end;
-    end
-    else // Default TChatMessage (treat as text)
-    begin
-      if not LMessage.Content.IsEmpty then // Only add if content exists
-      begin
-        LPartRec := TGeminiPart.FromText(LMessage.Content);
-        LPartObj := TJSONObject.Create;
-        LPartObj.AddPair('text', TJSONString.Create(LPartRec.Text));
-        LPartsArray.AddElement(LPartObj);
-        LPartObj := nil; // Reset after adding
-      end
-      else
-        Continue; // Skip empty messages unless they are needed for role alternation logic
-    end;
-    // ----------------------------------------
 
-    // --- Only add content object if it has parts ---
-    if LPartsArray.Count > 0 then
-    begin
-      LContentObj.AddPair('role', LGeminiRole);
-      LContentObj.AddPair('parts', LPartsArray); // AddPair takes ownership of LPartsArray
-      Result.AddElement(LContentObj); // AddElement takes ownership of LContentObj
-      LPrevRole := LGeminiRole;
-    end
-    else // Clean up if no parts were added
-    begin
-       // LPartObj should be nil here already if parts were added or if loop continued
-       FreeAndNil(LPartObj);
-       FreeAndNil(LContentObj);
-       FreeAndNil(LPartsArray);
-    end;
-  end; // end for LMessage in AMessages
+    if LParts.Count > 0 then
+      Result.AddElement(TJSONObject.Create.AddPair('role', LRole).AddPair('parts', LParts))
+    else
+      LParts.Free;
+  end;
 end;
 
 
@@ -519,12 +440,24 @@ var
   LGenerationConfig: TJSONObject;
   LContentsArray: TJSONArray;
   LToolsArray: TJSONArray;
+  LSystemParts: TJSONArray;
+  LMessage: TChatMessage;
 begin
   Result := TJSONObject.Create;
 
   // 1. Convert Messages to Gemini 'contents' format
   LContentsArray := ConvertMessagesToGeminiContent(AMessages);
   Result.AddPair('contents', LContentsArray);
+
+  // The system prompt has its own field; 'contents' has no system role
+  LSystemParts := TJSONArray.Create;
+  for LMessage in AMessages do
+    if SameText(LMessage.Role, 'system') and not LMessage.Content.IsEmpty then
+      LSystemParts.AddElement(TJSONObject.Create.AddPair('text', LMessage.Content));
+  if LSystemParts.Count > 0 then
+    Result.AddPair('systemInstruction', TJSONObject.Create.AddPair('parts', LSystemParts))
+  else
+    LSystemParts.Free;
 
   // 2. Add Tools (Function Declarations) if functions are registered
   if FFunctions.Count > 0 then
@@ -587,95 +520,103 @@ begin
   Log(Result.ToJSON);
 end;
 
-procedure TGemini.ParseGeminiResponse(const AJsonResponse: TJSONObject; out AChatResponse: TChatResponse; out APendingCall: TGeminiFunctionCall; out ATextContent: string);
+// Fills AChatResponse, and copies the model's parts to AParts for RunTools.
+procedure TGemini.ParseGeminiResponse(const AJsonResponse: TJSONObject; out AChatResponse: TChatResponse; AParts: TJSONArray);
 var
-  LCandidatesArray: TJSONArray;
-  LCandidateObj: TJSONObject;
-  LContentObj: TJSONObject;
-  LPartsArray: TJSONArray;
-  LPartObj, LFuncCallObj, LArgsObj: TJSONObject;
-  LPartText: string;
-  LUsage: TGeminiUsageMetadata;
-  LPromptFeedback: TJSONObject;
-  LUsageObj: TJSONObject;
-  LTokenCount : Integer;
+  LCandidates: TJSONArray;
+  LCandidate: TJSONObject;
+  LParts: TJSONArray;
+  LPart: TJSONValue;
+  LUsage: TJSONObject;
 begin
-  ATextContent := '';
-  LTokenCount := 0;
-  APendingCall := Default(TGeminiFunctionCall); // Initialize
-  AChatResponse := Default(TChatResponse); // Initialize
+  AChatResponse := Default(TChatResponse);
+  AChatResponse.Model := AJsonResponse.GetValue<string>('modelVersion', '');
 
-  // Extract Usage Metadata first (often outside 'candidates')
-  if AJsonResponse.TryGetValue<TJSONObject>('usageMetadata', LUsageObj) then
+  if AJsonResponse.TryGetValue<TJSONObject>('usageMetadata', LUsage) then
   begin
-    LUsage.PromptTokenCount := LUsageObj.GetValue<Integer>('promptTokenCount');
-    LUsageObj.TryGetValue<Integer>('candidatesTokenCount', LTokenCount); // Sum if multiple candidates
-    LUsage.CandidatesTokenCount := LTokenCount;
-    LUsage.TotalTokenCount := LUsageObj.GetValue<Integer>('totalTokenCount');
-    AChatResponse.Usage := LUsage; // Assign parsed usage
+    // The total also counts thinking tokens, so it can exceed the sum
+    LUsage.TryGetValue('promptTokenCount', AChatResponse.Prompt_Tokens);
+    LUsage.TryGetValue('candidatesTokenCount', AChatResponse.Completion_Tokens);
+    LUsage.TryGetValue('totalTokenCount', AChatResponse.Total_Tokens);
+    AChatResponse.Usage.PromptTokenCount := AChatResponse.Prompt_Tokens;
+    AChatResponse.Usage.CandidatesTokenCount := AChatResponse.Completion_Tokens;
+    AChatResponse.Usage.TotalTokenCount := AChatResponse.Total_Tokens;
   end;
 
-
-  if not AJsonResponse.TryGetValue<TJSONArray>('candidates', LCandidatesArray) or (LCandidatesArray.Count = 0) then
+  if not AJsonResponse.TryGetValue<TJSONArray>('candidates', LCandidates) or (LCandidates.Count = 0) then
   begin
-     // Check for promptFeedback (blocked prompt)
-     if AJsonResponse.TryGetValue<TJSONObject>('promptFeedback', LPromptFeedback) then
-     begin
-        AChatResponse.Finish_Reason := LPromptFeedback.GetValue<string>('blockReason', 'BLOCKED_BY_API');
-        AChatResponse.Content := 'Prompt blocked: ' + LPromptFeedback.ToString;
-     end
-     else
-        AChatResponse.Finish_Reason := 'NO_CANDIDATES';
-     Exit; // No candidates to process
+    AChatResponse.Finish_Reason := AJsonResponse.GetValue<string>('promptFeedback.blockReason', '');
+    if AChatResponse.Finish_Reason <> '' then
+      AChatResponse.Content := 'Prompt blocked: ' + AChatResponse.Finish_Reason
+    else
+      AChatResponse.Finish_Reason := 'NO_CANDIDATES';
+    Exit;
   end;
 
-  // Process the first candidate
-  LCandidateObj := LCandidatesArray.Items[0] as TJSONObject;
-
-  AChatResponse.Finish_Reason := LCandidateObj.GetValue<string>('finishReason', 'UNKNOWN');
-  // Sometimes usage is per-candidate
-  AChatResponse.Usage.CandidatesTokenCount := LCandidateObj.GetValue<Integer>('tokenCount', AChatResponse.Usage.CandidatesTokenCount);
-   // Update total if needed, though top-level usageMetadata is more common
-  if (AChatResponse.Usage.TotalTokenCount = 0) and (AChatResponse.Usage.PromptTokenCount > 0) and (AChatResponse.Usage.CandidatesTokenCount > 0) then
-     AChatResponse.Usage.TotalTokenCount := AChatResponse.Usage.PromptTokenCount + AChatResponse.Usage.CandidatesTokenCount;
-
-
-  if not LCandidateObj.TryGetValue<TJSONObject>('content', LContentObj) then
-    Exit; // No content in candidate
-
-  if not LContentObj.TryGetValue<TJSONArray>('parts', LPartsArray) then
-    Exit; // No parts in content
-
-
-  // Iterate through parts to find text or function call
-  for var i := 0 to LPartsArray.Count - 1 do
-  begin
-    LPartObj := LPartsArray.Items[i] as TJSONObject;
-
-    if LPartObj.TryGetValue<string>('text', LPartText) then
+  LCandidate := LCandidates.Items[0] as TJSONObject;
+  AChatResponse.Finish_Reason := LCandidate.GetValue<string>('finishReason', 'UNKNOWN');
+  if LCandidate.TryGetValue<TJSONArray>('content.parts', LParts) then
+    for LPart in LParts do
     begin
-      ATextContent := ATextContent + LPartText; // Concatenate text parts
-    end
-    else if LPartObj.TryGetValue<TJSONObject>('functionCall', LFuncCallObj) then
-    begin
-      APendingCall.Name := LFuncCallObj.GetValue<string>('name');
-      if LFuncCallObj.TryGetValue<TJSONObject>('args', LArgsObj) then
-      begin
-         APendingCall.Args := LArgsObj.Clone as TJSONObject; // Clone args object
-      end else
-         APendingCall.Args := TJSONObject.Create; // Create empty if missing
-
-      // Capture the thought signature from the part so it can be replayed
-      if not LPartObj.TryGetValue<string>('thoughtSignature', APendingCall.ThoughtSignature) then
-        LPartObj.TryGetValue<string>('thought_signature', APendingCall.ThoughtSignature);
-
-      // Function call found, stop processing parts for this candidate
-      Break;
+      AChatResponse.Content := AChatResponse.Content + LPart.GetValue<string>('text', '');
+      AParts.AddElement(LPart.Clone as TJSONValue);
     end;
+end;
+
+// Runs every function the model asked for in one turn, then adds that turn and
+// the results to ACurrent as one 'model' and one 'user' message. Parallel
+// calls must not be interleaved with their responses. AOwned frees them.
+function TGemini.RunTools(AParts: TJSONArray; ACurrent, AOwned: TObjectList<TChatMessage>): Boolean;
+
+  procedure Add(AMessage: TChatMessage);
+  begin
+    AOwned.Add(AMessage);
+    ACurrent.Add(AMessage);
   end;
 
-  AChatResponse.Content := ATextContent; // Assign concatenated text content
+var
+  LPart: TJSONValue;
+  LCall, LArgs, LWrapper, LResponse: TJSONObject;
+  LResults: TJSONArray;
+  LName, LId, LReturnValue: string;
+begin
+  LResults := TJSONArray.Create;
+  try
+    for LPart in AParts do
+    begin
+      if not LPart.TryGetValue<TJSONObject>('functionCall', LCall) then
+        Continue;
+      LName := LCall.GetValue<string>('name', '');
+      LWrapper := TJSONObject.Create;
+      try
+        LWrapper.AddPair('name', LName);
+        if LCall.TryGetValue<TJSONObject>('args', LArgs) then
+          LWrapper.AddPair('input', LArgs.Clone as TJSONObject)
+        else
+          LWrapper.AddPair('input', TJSONObject.Create);
+        Functions.InvokeFunction(LWrapper, LReturnValue);
+      finally
+        LWrapper.Free;
+      end;
 
+      LResponse := TJSONObject.Create;
+      LResults.AddElement(TJSONObject.Create.AddPair('functionResponse', LResponse));
+      LId := LCall.GetValue<string>('id', ''); // Gemini 3 and later
+      if LId <> '' then
+        LResponse.AddPair('id', LId);
+      LResponse.AddPair('name', LName);
+      LResponse.AddPair('response', ToolResultAsObject(LReturnValue));
+    end;
+
+    Result := LResults.Count > 0;
+    if Result then
+    begin
+      Add(TGeminiPartsMessage.Create('model', AParts));
+      Add(TGeminiPartsMessage.Create('user', LResults));
+    end;
+  finally
+    LResults.Free;
+  end;
 end;
 
 function TGemini.Completion(const AQuestion, AModel: string): string;
@@ -718,21 +659,13 @@ var
   LPromptTokens: Cardinal;
   LCompletionTokens: Cardinal;
   LTotalTokens: Cardinal;
-  // Function call captured from the stream (Gemini sends it whole)
-  LPendingName: string;
-  LPendingArgsJSON: string;
-  LPendingSig: string;
-  LCall: TGeminiFunctionCall;
-  LWrapper: TJSONObject;
-  LReturnValue: string;
+  // Everything the model sent, for replaying the turn after a function call
+  LAllParts: TJSONArray;
   LOwned: TObjectList<TChatMessage>;
   LCombined: TObjectList<TChatMessage>;
   LMsgIter: TChatMessage;
 begin
   Result := Default(TChatResponse);
-  LPendingName := '';
-  LPendingArgsJSON := '';
-  LPendingSig := '';
   if ChatConfig.model.IsEmpty then
     ChatConfig.model := DEFAULT_MODEL_GEMINI;
   LContent := '';
@@ -746,6 +679,7 @@ begin
 
   LSink := nil;
   LReqStream := nil;
+  LAllParts := TJSONArray.Create;
   LHttp := THTTPClient.Create;
   try
     LHttp.ConnectionTimeout := 60000;
@@ -791,6 +725,12 @@ begin
             LUsage.TryGetValue('candidatesTokenCount', LCompletionTokens);
             LUsage.TryGetValue('totalTokenCount', LTotalTokens);
           end;
+          LStr := LJSON.GetValue<string>('promptFeedback.blockReason', '');
+          if LStr <> '' then
+          begin
+            LFinish := LStr;
+            LContent := 'Prompt blocked: ' + LStr;
+          end;
           if LJSON.TryGetValue<TJSONArray>('candidates', LCandidates) and (LCandidates.Count > 0) then
           begin
             LCandidate := LCandidates.Items[0] as TJSONObject;
@@ -810,20 +750,12 @@ begin
                   if Assigned(AOnChunk) then
                     AOnChunk(LChunk, False);
                 end;
-                // A function call arrives as a whole part
-                var LFC: TJSONObject;
+                // A function call arrives as a whole part. An empty text part
+                // is only worth sending back for its signature.
                 if (LPart is TJSONObject) and
-                   TJSONObject(LPart).TryGetValue<TJSONObject>('functionCall', LFC) then
-                begin
-                  LPendingName := LFC.GetValue<string>('name', '');
-                  var LArgsObj: TJSONObject;
-                  if LFC.TryGetValue<TJSONObject>('args', LArgsObj) then
-                    LPendingArgsJSON := LArgsObj.ToJSON
-                  else
-                    LPendingArgsJSON := '{}';
-                  if not TJSONObject(LPart).TryGetValue<string>('thoughtSignature', LPendingSig) then
-                    TJSONObject(LPart).TryGetValue<string>('thought_signature', LPendingSig);
-                end;
+                   ((LChunk <> '') or not Assigned(TJSONObject(LPart).GetValue('text')) or
+                    Assigned(TJSONObject(LPart).GetValue('thoughtSignature'))) then
+                  LAllParts.AddElement(LPart.Clone as TJSONValue);
               end;
             end;
           end;
@@ -834,45 +766,22 @@ begin
 
     LResp := LHttp.Execute(LReq, LSink);
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
-      raise EGeminiError.CreateFmt('', LResp.StatusCode, LResp.StatusText);
+    begin
+      LSink.Flush;
+      raise EGeminiError.CreateFmt('', LResp.StatusCode,
+        ApiErrorMessage(LSink.OtherText, LResp.StatusText));
+    end;
     LSink.Flush;
 
-    // The model asked for a function: invoke it and continue the streamed
-    // conversation with the call + result appended.
-    if LPendingName <> '' then
-    begin
-      LOwned := TObjectList<TChatMessage>.Create(True);
-      LCombined := TObjectList<TChatMessage>.Create(False);
-      try
-        for LMsgIter in AMessages do
-          LCombined.Add(LMsgIter);
-
-        LCall := Default(TGeminiFunctionCall);
-        LCall.Name := LPendingName;
-        LCall.Args := TJSONObject.ParseJSONValue(LPendingArgsJSON) as TJSONObject;
-        if not Assigned(LCall.Args) then
-          LCall.Args := TJSONObject.Create;
-        LCall.ThoughtSignature := LPendingSig;
-        try
-          LWrapper := TJSONObject.Create;
-          try
-            LWrapper.AddPair('name', LPendingName);
-            LWrapper.AddPair('input', LCall.Args.Clone as TJSONObject);
-            Functions.InvokeFunction(LWrapper, LReturnValue);
-          finally
-            FreeAndNil(LWrapper);
-          end;
-
-          var LFuncCallMsg := TGeminiFunctionCallMessage.Create(LCall); // owns its own Args clone
-          LOwned.Add(LFuncCallMsg);
-          LCombined.Add(LFuncCallMsg);
-          var LResultMsg := TGeminiFunctionResultMessage.Create(LPendingName, LReturnValue);
-          LOwned.Add(LResultMsg);
-          LCombined.Add(LResultMsg);
-        finally
-          FreeAndNil(LCall.Args);
-        end;
-
+    // If the model asked for functions, run them and continue the streamed
+    // conversation with the calls and results appended.
+    LOwned := TObjectList<TChatMessage>.Create(True);
+    LCombined := TObjectList<TChatMessage>.Create(False);
+    try
+      for LMsgIter in AMessages do
+        LCombined.Add(LMsgIter);
+      if RunTools(LAllParts, LCombined, LOwned) then
+      begin
         EnterToolCall;
         try
           // The recursive call fires the final done chunk
@@ -880,10 +789,10 @@ begin
         finally
           LeaveToolCall;
         end;
-      finally
-        FreeAndNil(LCombined);
-        FreeAndNil(LOwned);
       end;
+    finally
+      FreeAndNil(LCombined);
+      FreeAndNil(LOwned);
     end;
 
     Result.Content := LContent;
@@ -900,6 +809,7 @@ begin
       AOnChunk('', True);
   finally
     FreeAndNil(LSink);
+    FreeAndNil(LAllParts);
     FreeAndNil(LReqStream);
     FreeAndNil(LBody);
     FreeAndNil(LHttp);
@@ -915,21 +825,17 @@ var
   LJSONRequestBody: TJSONObject;
   LJSONResponse: TJSONObject;
   LResource: string;
-  LPendingCall: TGeminiFunctionCall;
-  LFunctionResultString: string;
-  LTextContent: string;
+  LParts: TJSONArray;
   LLoopIteration: Integer;
   LCurrentMessages: TObjectList<TChatMessage>;
   LOwnedMessages: TObjectList<TChatMessage>;
-  LInvokeArgsWrapper: TJSONObject;
-  FuncCallMsg: TGeminiFunctionCallMessage;
-  ResultMsg: TGeminiFunctionResultMessage;
+  LContinue: Boolean;
 begin
   Result := Default(TChatResponse);
   if ChatConfig.model.IsEmpty then
     ChatConfig.model := DEFAULT_MODEL_GEMINI;
   LLoopIteration := 0;
-  LPendingCall := Default(TGeminiFunctionCall);
+  LParts := TJSONArray.Create;
   LCurrentMessages := TObjectList<TChatMessage>.Create(False);
   // Messages created for the tool loop are owned here; the caller's messages
   // in LCurrentMessages stay owned by the caller.
@@ -949,46 +855,9 @@ begin
         Exit;
       end;
 
-      // --- If a function call is pending from previous iteration ---
-      if not LPendingCall.Name.IsEmpty then
-      begin
-        try
-          Log('Invoking function: ' + LPendingCall.Name);
-
-          LInvokeArgsWrapper := TJSONObject.Create;
-          try
-            LInvokeArgsWrapper.AddPair('name', TJSONString.Create(LPendingCall.Name));
-            if Assigned(LPendingCall.Args) then
-              LInvokeArgsWrapper.AddPair('input', LPendingCall.Args.Clone as TJSONObject);
-
-            FFunctions.InvokeFunction(LInvokeArgsWrapper, LFunctionResultString);
-            Log('Function result: ' + LFunctionResultString);
-
-            // Insert model functionCall message BEFORE the tool response
-            FuncCallMsg := TGeminiFunctionCallMessage.Create(LPendingCall);
-            LOwnedMessages.Add(FuncCallMsg);
-            LCurrentMessages.Add(FuncCallMsg);
-
-            ResultMsg := TGeminiFunctionResultMessage.Create(LPendingCall.Name, LFunctionResultString);
-            LOwnedMessages.Add(ResultMsg);
-            LCurrentMessages.Add(ResultMsg);
-
-          finally
-            FreeAndNil(LInvokeArgsWrapper);
-            FreeAndNil(LPendingCall.Args); // FuncCallMsg holds its own clone
-            LPendingCall := Default(TGeminiFunctionCall);
-          end;
-        except
-          on E: Exception do
-          begin
-            Log('Error invoking function ' + LPendingCall.Name + ': ' + E.Message);
-            Result.Finish_Reason := 'FUNCTION_INVOCATION_ERROR';
-            Result.Content := 'Error invoking function "' + LPendingCall.Name + '": ' + E.Message;
-            FreeAndNil(LPendingCall.Args);
-            Exit;
-          end;
-        end;
-      end;
+      LContinue := False;
+      LParts.Free;
+      LParts := TJSONArray.Create;
 
       // --- Call Gemini API ---
       LRESTClient := nil;
@@ -1019,8 +888,18 @@ begin
           LJSONResponse := LRESTResponse.JSONValue as TJSONObject;
           if Assigned(LJSONResponse) then
           begin
-            ParseGeminiResponse(LJSONResponse, Result, LPendingCall, LTextContent);
-            Result.Content := LTextContent;
+            ParseGeminiResponse(LJSONResponse, Result, LParts);
+            try
+              LContinue := RunTools(LParts, LCurrentMessages, LOwnedMessages);
+            except
+              on E: Exception do
+              begin
+                Log('Error invoking function: ' + E.Message);
+                Result.Finish_Reason := 'FUNCTION_INVOCATION_ERROR';
+                Result.Content := 'Error invoking function: ' + E.Message;
+                Exit;
+              end;
+            end;
           end
           else
           begin
@@ -1042,50 +921,13 @@ begin
         FreeAndNil(LRESTResponse);
       end;
 
-    until LPendingCall.Name.IsEmpty;
+    until not LContinue;
 
   finally
-    FreeAndNil(LPendingCall.Args);
+    FreeAndNil(LParts);
     FreeAndNil(LCurrentMessages);
     FreeAndNil(LOwnedMessages);
   end;
-end;
-
-{ TGeminiFunctionCallMessage }
-
-function TGeminiFunctionCallMessage.AsJSON: TJSONObject;
-var
-  LFunctionCallObj: TJSONObject;
-begin
-  Result := TJSONObject.Create;
-  LFunctionCallObj := TJSONObject.Create;
-
-  LFunctionCallObj.AddPair('name', FFunctionCall.Name);
-  if Assigned(FFunctionCall.Args) then
-    LFunctionCallObj.AddPair('args', FFunctionCall.Args.Clone as TJSONObject)
-  else
-    LFunctionCallObj.AddPair('args', TJSONObject.Create);
-
-  Result.AddPair('functionCall', LFunctionCallObj);
-  if FFunctionCall.ThoughtSignature <> '' then
-    Result.AddPair('thoughtSignature', FFunctionCall.ThoughtSignature);
-end;
-
-constructor TGeminiFunctionCallMessage.Create(const ACall: TGeminiFunctionCall);
-begin
-  inherited Create;
-  Role := 'model';
-  Content := ''; // Not used
-  FFunctionCall := ACall;
-  // Own a private clone of the args so the caller can free its copy
-  if Assigned(ACall.Args) then
-    FFunctionCall.Args := ACall.Args.Clone as TJSONObject;
-end;
-
-destructor TGeminiFunctionCallMessage.Destroy;
-begin
-  FreeAndNil(FFunctionCall.Args);
-  inherited;
 end;
 
 end.

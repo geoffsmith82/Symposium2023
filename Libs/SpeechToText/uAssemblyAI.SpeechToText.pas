@@ -22,24 +22,24 @@ type
     procedure WSOnConnected(Sender: TObject);
     procedure WSOnDisconnected(Sender: TObject);
     procedure WSOnSent(Sender: TSslWebSocketCli; var AFrame: TWebSocketOutgoingFrame);
-  private
-    procedure SetupWebSocket;
+  protected
+    function Connected: Boolean; override;
+    procedure Connect; override;
+    procedure Disconnect; override;
+    procedure ProcessMessages; override;
+    function EndMessage: string; override;
+    function SmallestChunk: Integer; override;
   public
     procedure WriteData(data: string); override;
     procedure WriteDataStream(m: TStream); override;
-    procedure Execute; override;
+    procedure HandlePacket(const APacket: string); override;
     constructor Create(CreateSuspended: Boolean; const assemblyai_key: string); reintroduce;
-    destructor Destroy; override;
   end;
 
   TAssemblyAiRecognition = class(TBaseSpeechRecognition)
   public
     constructor Create(const AResourceKey: string);
-    destructor Destroy; override;
-    procedure Resume; override;
-    procedure Finish; override;
   end;
-
 
 implementation
 
@@ -64,7 +64,7 @@ end;
 
 procedure TAssemblyAiSendThread.WSOnConnected(Sender: TObject);
 begin
-  TThread.Queue(nil, procedure()
+  TThread.Queue(Self, procedure()
   begin
     if Assigned(OnConnect) then
     begin
@@ -75,7 +75,7 @@ end;
 
 procedure TAssemblyAiSendThread.WSOnDisconnected(Sender: TObject);
 begin
-  TThread.Queue(nil, procedure
+  TThread.Queue(Self, procedure
   begin
     if Assigned(OnDisconnect) then
     begin
@@ -90,12 +90,7 @@ begin
   FAssemblyai_key := assemblyai_key;
 end;
 
-destructor TAssemblyAiSendThread.Destroy;
-begin
-  inherited;
-end;
-
-procedure TAssemblyAiSendThread.SetupWebSocket;
+procedure TAssemblyAiSendThread.Connect;
 const
   ASSEMBLYAI_WS_URL = 'wss://streaming.assemblyai.com/v3/ws?sample_rate=16000';
 begin
@@ -119,69 +114,60 @@ begin
 end;
 
 procedure TAssemblyAiSendThread.WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
+var
+  LPacket: string;
 begin
-  TThread.Queue(nil, procedure()
-  var
-    msg : TJSONObject;
-    endofturn : Boolean;
-    finalText : string;
+  LPacket := APacket;
+  TThread.Queue(Self, procedure()
   begin
-    Log.d('Packet' + APacket);
-    msg := TJSONObject.ParseJSONValue(APacket) as TJSONObject;
-    if msg.TryGetValue('end_of_turn', endofturn) then
-    begin
-      if endofturn and (msg.Values['transcript'].Value <> '') and
-        Assigned(OnHandleSpeechRecognitionCompletion) then
-      begin
-        finalText := msg.Values['transcript'].Value;
-        OnHandleSpeechRecognitionCompletion(finalText);
-      end;
-    end;
+    HandlePacket(LPacket);
   end);
 end;
 
-procedure TAssemblyAiSendThread.Execute;
+procedure TAssemblyAiSendThread.HandlePacket(const APacket: string);
 var
-  m : TMemoryStream;
-  mm : TMemoryStream;
+  LMessage: TJSONValue;
+  LText: string;
 begin
-  inherited;
-  FWebSocket := nil;
-  NameThreadForDebugging('Assembly.Ai');
+  Log.d('Packet' + APacket);
+  LMessage := TJSONObject.ParseJSONValue(APacket);
   try
-    mm := TMemoryStream.Create;
-    while not Terminated do
+    if (LMessage is TJSONObject) and LMessage.GetValue<Boolean>('end_of_turn', False) then
     begin
-      m := FQueueItems.PopItem;
-      if m.ClassName = 'TExitStream' then
-      begin
-        Exit;
-      end;
-      if mm.Size < 17000 then // Assembly AI needs chunks of audio of 1 second in size minimum
-      begin
-        m.Position := 0;
-        mm.CopyFrom(m, m.Size);
-        FreeAndNil(m);
-        continue;
-      end;
-      mm.Position := 0;
-      Log.d('Size:' + mm.Size.ToString);
-      try
-        if not Assigned(FWebSocket) or not FWebSocket.Connected then
-          SetupWebSocket;
-
-          WriteDataStream(mm);
-          FWebSocket.ProcessMessages;
-      finally
-        FreeandNil(m);
-        mm.Clear;
-      end;
+      LText := LMessage.GetValue<string>('transcript', '');
+      if (LText <> '') and Assigned(OnHandleSpeechRecognitionCompletion) then
+        OnHandleSpeechRecognitionCompletion(LText);
     end;
   finally
-    FreeAndNil(mm);
-    FreeAndNil(FWebSocket);
-    FreeAndNil(FQueueItems);
+    LMessage.Free;
   end;
+end;
+
+function TAssemblyAiSendThread.Connected: Boolean;
+begin
+  Result := Assigned(FWebSocket) and FWebSocket.Connected;
+end;
+
+procedure TAssemblyAiSendThread.Disconnect;
+begin
+  FreeAndNil(FWebSocket);
+end;
+
+procedure TAssemblyAiSendThread.ProcessMessages;
+begin
+  if Assigned(FWebSocket) then
+    FWebSocket.ProcessMessages;
+end;
+
+function TAssemblyAiSendThread.EndMessage: string;
+begin
+  Result := '{"type":"Terminate"}';
+end;
+
+// A message must hold between 20 and 1000 ms
+function TAssemblyAiSendThread.SmallestChunk: Integer;
+begin
+  Result := 640;
 end;
 
 { TAssemblyAiRecognition }
@@ -191,34 +177,5 @@ begin
   inherited Create(AResourceKey, '');
   FSendThread := TAssemblyAiSendThread.Create(True, AResourceKey);
 end;
-
-destructor TAssemblyAiRecognition.Destroy;
-var
-  x : TExitStream;
-begin
-  x := TExitStream.Create;
-  FSendThread.Add(x);
-  FSendThread.Terminate;
-  FSendThread.WaitFor;
-  FreeAndNil(FSendThread);
-  inherited;
-end;
-
-procedure TAssemblyAiRecognition.Finish;
-begin
-  inherited;
-  TThread.Queue(FSendThread, procedure
-  begin
-    FSendThread.WriteData('{ "type": True }');
-  end);
-end;
-
-
-procedure TAssemblyAiRecognition.Resume;
-begin
-  inherited;
-  FSendThread.Resume;
-end;
-
 
 end.

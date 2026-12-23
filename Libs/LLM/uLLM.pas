@@ -19,9 +19,9 @@ const
   DEFAULT_MODEL_GEMINI      = 'gemini-3.6-flash';
   DEFAULT_MODEL_GROQ        = 'openai/gpt-oss-120b';
   DEFAULT_MODEL_XAI         = 'grok-4.6';
-  DEFAULT_MODEL_DEEPSEEK    = 'deepseek-v4-flash';
+  DEFAULT_MODEL_DEEPSEEK    = 'deepseek-flash';
   DEFAULT_MODEL_MISTRAL     = 'mistral-small-latest';
-  DEFAULT_MODEL_OPENROUTER  = 'openai/gpt-4o-mini';  // OpenRouter ids need the vendor/ prefix
+  DEFAULT_MODEL_OPENROUTER  = 'openai/gpt-6-luna';  // OpenRouter ids need the vendor/ prefix
   DEFAULT_MODEL_HUGGINGFACE = 'meta-llama/Llama-3.1-70B-Instruct';
   DEFAULT_MODEL_OLLAMA      = 'llama3.2';  // must be pulled on the Ollama server
 
@@ -180,6 +180,30 @@ type
   ELLMJSONError = class(ELLMException);
 
 
+  TSSEFrameProc = reference to procedure(const AEventName, AData: string);
+
+  // Minimal SSE (text/event-stream) sink. Hand it to THTTPClient.Execute as
+  // the response-content stream and it parses frames as bytes arrive,
+  // invoking AOnFrame for each complete frame. Call Flush at the end to
+  // dispatch a trailing frame that was not terminated by a blank line.
+  TSSEParserStream = class(TStream)
+  private
+    FPending: TBytes;
+    FEventName: string;
+    FDataBuf: string;
+    FOtherText: string;
+    FOnFrame: TSSEFrameProc;
+    procedure ProcessLine(const ALine: string);
+  public
+    constructor Create(AOnFrame: TSSEFrameProc);
+    function Write(const Buffer; Count: Longint): Longint; override;
+    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
+    procedure Flush;
+    // Whatever was not an SSE field. When the request fails the provider
+    // answers with a JSON error document instead of a stream; it ends up here.
+    property OtherText: string read FOtherText;
+  end;
+
   TBaseModelInfo = class
     modelName: string;
     version: string;
@@ -239,6 +263,12 @@ var
 
 procedure NotifyRESTClientCreated(AClient: TObject; ARequest: TObject);
 
+// The provider's own explanation of a failure, from the JSON error document
+// ABody. Handles the shapes in use: {"error":{"message"}}, {"error":"text"},
+// {"message"}, {"detail":"text"} and {"detail":[{"msg"}]}, each optionally
+// wrapped in an array. AFallback when there is none.
+function ApiErrorMessage(const ABody, AFallback: string): string;
+
 implementation
 
 uses
@@ -250,6 +280,155 @@ procedure NotifyRESTClientCreated(AClient: TObject; ARequest: TObject);
 begin
   if Assigned(OnRESTClientCreated) then
     OnRESTClientCreated(AClient, ARequest);
+end;
+
+function ApiErrorMessage(const ABody, AFallback: string): string;
+
+  function TextOf(AValue: TJSONValue): string;
+  var
+    LItem: TJSONValue;
+  begin
+    Result := '';
+    if AValue is TJSONString then
+      Result := AValue.Value
+    else if AValue is TJSONObject then
+    begin
+      Result := TextOf(TJSONObject(AValue).GetValue('message'));
+      if Result = '' then
+        Result := TextOf(TJSONObject(AValue).GetValue('msg'));
+    end
+    else if AValue is TJSONArray then
+      for LItem in TJSONArray(AValue) do
+      begin
+        if Result <> '' then
+          Result := Result + '; ';
+        Result := Result + TextOf(LItem);
+      end;
+  end;
+
+var
+  LRoot, LValue: TJSONValue;
+begin
+  Result := '';
+  LRoot := TJSONObject.ParseJSONValue(ABody);
+  try
+    LValue := LRoot;
+    if (LValue is TJSONArray) and (TJSONArray(LValue).Count > 0) then
+      LValue := TJSONArray(LValue).Items[0];
+    if LValue is TJSONObject then
+    begin
+      Result := TextOf(TJSONObject(LValue).GetValue('error'));
+      if Result = '' then
+        Result := TextOf(TJSONObject(LValue).GetValue('message'));
+      if Result = '' then
+        Result := TextOf(TJSONObject(LValue).GetValue('detail'));
+    end;
+  finally
+    LRoot.Free;
+  end;
+  if Result = '' then
+    Result := AFallback;
+end;
+
+{ TSSEParserStream }
+
+constructor TSSEParserStream.Create(AOnFrame: TSSEFrameProc);
+begin
+  inherited Create;
+  FOnFrame := AOnFrame;
+end;
+
+function TSSEParserStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
+begin
+  Result := 0;
+end;
+
+procedure TSSEParserStream.ProcessLine(const ALine: string);
+var
+  LChunk: string;
+begin
+  if ALine = '' then
+  begin
+    // Blank line ends a frame
+    if (FDataBuf <> '') and Assigned(FOnFrame) then
+      FOnFrame(FEventName, FDataBuf);
+    FEventName := '';
+    FDataBuf := '';
+    Exit;
+  end;
+  if ALine.StartsWith(':') then
+    Exit; // SSE comment / keep-alive
+  if ALine.StartsWith('event:') then
+    FEventName := ALine.Substring(6).Trim
+  else if ALine.StartsWith('data:') then
+  begin
+    LChunk := ALine.Substring(5);
+    if (LChunk <> '') and (LChunk[1] = ' ') then
+      Delete(LChunk, 1, 1);
+    if FDataBuf = '' then
+      FDataBuf := LChunk
+    else
+      FDataBuf := FDataBuf + #10 + LChunk;
+  end
+  else if Length(FOtherText) < 65536 then
+    FOtherText := FOtherText + ALine + #10;
+end;
+
+function TSSEParserStream.Write(const Buffer; Count: Longint): Longint;
+var
+  LOld: Integer;
+  LLastLF: Integer;
+  LText: string;
+  LLine: string;
+  LNL: Integer;
+  i: Integer;
+begin
+  Result := Count;
+  if Count <= 0 then
+    Exit;
+  LOld := Length(FPending);
+  SetLength(FPending, LOld + Count);
+  Move(Buffer, FPending[LOld], Count);
+
+  // Decode only up to the last complete line so multi-byte UTF-8 sequences
+  // never get split (0x0A cannot appear inside a UTF-8 continuation).
+  LLastLF := -1;
+  for i := High(FPending) downto 0 do
+    if FPending[i] = 10 then
+    begin
+      LLastLF := i;
+      Break;
+    end;
+  if LLastLF < 0 then
+    Exit;
+
+  LText := TEncoding.UTF8.GetString(FPending, 0, LLastLF + 1);
+  FPending := Copy(FPending, LLastLF + 1, Length(FPending) - LLastLF - 1);
+
+  while True do
+  begin
+    LNL := Pos(#10, LText);
+    if LNL = 0 then
+      Break;
+    LLine := Copy(LText, 1, LNL - 1);
+    Delete(LText, 1, LNL);
+    if (LLine <> '') and (LLine[Length(LLine)] = #13) then
+      SetLength(LLine, Length(LLine) - 1);
+    ProcessLine(LLine);
+  end;
+end;
+
+procedure TSSEParserStream.Flush;
+begin
+  if Length(FPending) > 0 then
+  begin
+    ProcessLine(TEncoding.UTF8.GetString(FPending).TrimRight([#13]));
+    FPending := nil;
+  end;
+  if (FDataBuf <> '') and Assigned(FOnFrame) then
+    FOnFrame(FEventName, FDataBuf);
+  FEventName := '';
+  FDataBuf := '';
 end;
 
 { ELLMException }
@@ -384,13 +563,59 @@ end;
 
 procedure EnforceStrictSchema(AObj: TJSONObject); forward;
 
+// Lets a property be null: as a second type for a simple one, otherwise (the
+// value list of an enum would exclude null) as an alternative.
+procedure AllowNull(AProperty: TJSONPair);
+var
+  LSchema, LNull: TJSONObject;
+  LAnyOf: TJSONArray;
+  LType: string;
+begin
+  LSchema := AProperty.JsonValue as TJSONObject;
+  if not (LSchema.GetValue('type') is TJSONString) then
+    Exit;
+  LType := LSchema.GetValue('type').Value;
+  if Assigned(LSchema.GetValue('enum')) or (LType = 'object') or (LType = 'array') then
+  begin
+    LAnyOf := TJSONArray.Create;
+    LAnyOf.AddElement(LSchema.Clone as TJSONObject);
+    LNull := TJSONObject.Create;
+    LNull.AddPair('type', 'null');
+    LAnyOf.AddElement(LNull);
+    LSchema := TJSONObject.Create;
+    LSchema.AddPair('anyOf', LAnyOf);
+    AProperty.JsonValue := LSchema; // frees the original
+  end
+  else
+  begin
+    LAnyOf := TJSONArray.Create;
+    LAnyOf.Add(LType);
+    LAnyOf.Add('null');
+    LSchema.Get('type').JsonValue := LAnyOf;
+  end;
+end;
+
 procedure EnforceStrictSchema(AObj: TJSONObject);
 var
   LType: TJSONValue;
   LProps: TJSONObject;
   LItems: TJSONValue;
   LRequired: TJSONArray;
+  LWasRequired: TJSONArray;
+  LName: string;
   I: Integer;
+
+  function IsRequired(const AName: string): Boolean;
+  var
+    LItem: TJSONValue;
+  begin
+    if Assigned(LWasRequired) then
+      for LItem in LWasRequired do
+        if LItem.Value = AName then
+          Exit(True);
+    Result := False;
+  end;
+
 begin
   LType := AObj.GetValue('type');
   if not Assigned(LType) then
@@ -406,13 +631,21 @@ begin
     LProps := AObj.GetValue<TJSONObject>('properties');
     if Assigned(LProps) then
     begin
+      LWasRequired := AObj.GetValue('required') as TJSONArray;
       LRequired := TJSONArray.Create;
       for I := 0 to LProps.Count - 1 do
       begin
-        LRequired.Add(LProps.Pairs[I].JsonString.Value);
+        LName := LProps.Pairs[I].JsonString.Value;
+        LRequired.Add(LName);
         // Recurse into each property
         if LProps.Pairs[I].JsonValue is TJSONObject then
+        begin
           EnforceStrictSchema(TJSONObject(LProps.Pairs[I].JsonValue));
+          // An optional property is now required too, so it must be able to
+          // say "no value" - or the model has to make one up.
+          if not IsRequired(LName) then
+            AllowNull(LProps.Pairs[I]);
+        end;
       end;
       // Remove existing required array and replace with complete one
       AObj.RemovePair('required').Free;

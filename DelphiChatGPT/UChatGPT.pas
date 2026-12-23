@@ -49,10 +49,9 @@ type
     miElevenLabsSpeechEngine: TMenuItem;
     miWindowsSpeechEngine: TMenuItem;
     miModelMenu: TMenuItem;
-    miTextDavinci003: TMenuItem;
-    miTextCurie0011: TMenuItem;
-    miTextBabbage001: TMenuItem;
-    miTextAda0011: TMenuItem;
+    miModelGpt52: TMenuItem;
+    miModelGpt6Luna: TMenuItem;
+    miModelGpt62Sol: TMenuItem;
     miSettings: TMenuItem;
     miAPIKeys: TMenuItem;
     procedure FormCreate(Sender: TObject);
@@ -60,7 +59,7 @@ type
     procedure btnGoogleAuthClick(Sender: TObject);
     procedure btnSpeakQuestionClick(Sender: TObject);
     procedure miExitClick(Sender: TObject);
-    procedure miTextDavinci003Click(Sender: TObject);
+    procedure miModelClick(Sender: TObject);
     procedure SelectSpeechEngine(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure miAPIKeysClick(Sender: TObject);
@@ -212,7 +211,7 @@ begin
   Application.Terminate;
 end;
 
-procedure TForm1.miTextDavinci003Click(Sender: TObject);
+procedure TForm1.miModelClick(Sender: TObject);
 var
   modelMenuItem : TMenuItem;
 begin

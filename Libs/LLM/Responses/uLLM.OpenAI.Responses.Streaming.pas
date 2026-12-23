@@ -77,6 +77,7 @@ type
 implementation
 
 uses
+  uLLM,
   uLLM.OpenAI.Responses;
 
 constructor TOpenAIResponsesStream.Create(const APIKey: string);
@@ -183,15 +184,7 @@ var
   LResp: IHTTPResponse;
   LReqBody: TJSONObject;
   LReqStream: TStringStream;
-  LContent: TStream;
-  LBuffer: TBytes;
-  LRead: Integer;
-  LAccum: string;
-  LChunk: string;
-  LNL: Integer;
-  LLine: string;
-  LEventName: string;
-  LDataBuf: string;
+  LSink: TSSEParserStream;
 begin
   LHttp := THTTPClient.Create;
   try
@@ -207,71 +200,23 @@ begin
       LReqBody.Free;
     end;
 
+    LSink := TSSEParserStream.Create(
+      procedure(const AEventName, AData: string)
+      begin
+        DispatchFrame(AEventName, AData);
+      end);
     try
       LReq.SourceStream := LReqStream;
-      LResp := LHttp.Execute(LReq);
+      // The sink parses events as the bytes arrive, and never splits a
+      // multi-byte character.
+      LResp := LHttp.Execute(LReq, LSink);
+      LSink.Flush;
       if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
         raise EOpenAIResponsesStreamError.CreateFmt(
           'Responses stream HTTP %d: %s',
-          [LResp.StatusCode, LResp.StatusText]);
-
-      LContent := LResp.ContentStream;
-      SetLength(LBuffer, 4096);
-      LAccum := '';
-      LEventName := '';
-      LDataBuf := '';
-
-      repeat
-        LRead := LContent.Read(LBuffer, Length(LBuffer));
-        if LRead <= 0 then Break;
-        LAccum := LAccum + TEncoding.UTF8.GetString(LBuffer, 0, LRead);
-
-        // SSE frames are separated by blank lines; lines by LF.
-        while True do
-        begin
-          LNL := Pos(#10, LAccum);
-          if LNL = 0 then Break;
-          LLine := Copy(LAccum, 1, LNL - 1);
-          Delete(LAccum, 1, LNL);
-          // Strip trailing CR
-          if (LLine <> '') and (LLine[Length(LLine)] = #13) then
-            SetLength(LLine, Length(LLine) - 1);
-
-          if LLine = '' then
-          begin
-            // End of frame — dispatch and reset
-            if LDataBuf <> '' then
-              DispatchFrame(LEventName, LDataBuf);
-            LEventName := '';
-            LDataBuf := '';
-            Continue;
-          end;
-
-          if LLine.StartsWith(':') then
-            Continue; // SSE comment
-
-          if LLine.StartsWith('event:') then
-          begin
-            LChunk := LLine.Substring(6).Trim;
-            LEventName := LChunk;
-          end
-          else if LLine.StartsWith('data:') then
-          begin
-            LChunk := LLine.Substring(5);
-            if (LChunk <> '') and (LChunk[1] = ' ') then
-              Delete(LChunk, 1, 1);
-            if LDataBuf = '' then
-              LDataBuf := LChunk
-            else
-              LDataBuf := LDataBuf + #10 + LChunk;
-          end;
-        end;
-      until False;
-
-      // Flush trailing frame if the stream ended without a blank line.
-      if LDataBuf <> '' then
-        DispatchFrame(LEventName, LDataBuf);
+          [LResp.StatusCode, ApiErrorMessage(LSink.OtherText, LResp.StatusText)]);
     finally
+      LSink.Free;
       LReqStream.Free;
     end;
   finally

@@ -15,6 +15,7 @@ type
     function BaseURL: string; override;
     function DefaultModel: string; override;
     class function ErrorClass: ELLMExceptionClass; override;
+    function MaxTokensParamName: string; override;
     function UseStrictFunctionSchema: Boolean; override;
   public
     class function SupportsStructuredOutput: Boolean; override;
@@ -42,6 +43,11 @@ end;
 function TXGrokAI.UseStrictFunctionSchema: Boolean;
 begin
   Result := False;
+end;
+
+function TXGrokAI.MaxTokensParamName: string;
+begin
+  Result := 'max_completion_tokens';
 end;
 
 class function TXGrokAI.SupportsStructuredOutput: Boolean;

@@ -18,8 +18,11 @@ type
     function DefaultModel: string; override;
     class function ErrorClass: ELLMExceptionClass; override;
     function UseStrictFunctionSchema: Boolean; override;
+    // Mistral refuses fields it does not know
+    function SeedParamName: string; override;
+    function UserParamName: string; override;
     // Mistral error bodies carry message/type at the top level rather than
-    // inside an "error" object
+    // inside an "error" object, or a "detail" text or list
     procedure HandleErrorResponse(AResponse: TRESTResponse); override;
   public
     class function SupportsStructuredOutput: Boolean; override;
@@ -52,18 +55,27 @@ begin
   Result := False;
 end;
 
+function TMistral.SeedParamName: string;
+begin
+  Result := 'random_seed';
+end;
+
+function TMistral.UserParamName: string;
+begin
+  Result := '';
+end;
+
 procedure TMistral.HandleErrorResponse(AResponse: TRESTResponse);
 var
   LJSONResponse: TJSONObject;
   LMessage: string;
   LType: string;
 begin
-  LMessage := AResponse.StatusText;
+  LMessage := ApiErrorMessage(AResponse.Content, AResponse.StatusText);
   LType := '';
   LJSONResponse := TJSONObject.ParseJSONValue(AResponse.Content) as TJSONObject;
   if Assigned(LJSONResponse) then
   try
-    LJSONResponse.TryGetValue<string>('message', LMessage);
     LJSONResponse.TryGetValue<string>('type', LType);
   finally
     FreeAndNil(LJSONResponse);

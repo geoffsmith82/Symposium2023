@@ -22,11 +22,15 @@ type
     FAccessKey: string;
     FSecretKey: string;
     FRegion: IRegionEndpointEx;
+    FServiceURL: string;
+    procedure LoadLanguages(AList: TObjectList<TLanguageInfo>);
   public
     constructor Create(const AccessKey, SecretKey: string; Region: string);
     function Translate(const SourceText: string; const toLang: string; const fromLang: string): string; override;
     function FromLanguages: TObjectList<TLanguageInfo>; override;
     function ToLanguages: TObjectList<TLanguageInfo>; override;
+    // Set to use an endpoint other than the region's own
+    property ServiceURL: string read FServiceURL write FServiceURL;
   end;
 
 implementation
@@ -39,67 +43,49 @@ begin
   FRegion := TRegionEndpoint.GetEndpoint(Region, '');
 end;
 
+procedure TAmazonTranslate.LoadLanguages(AList: TObjectList<TLanguageInfo>);
+
+  procedure Add(const ACode, AName: string);
+  var
+    LInfo: TLanguageInfo;
+  begin
+    LInfo := TLanguageInfo.Create;
+    LInfo.LanguageCode := ACode;
+    LInfo.LanguageName := AName;
+    AList.Add(LInfo);
+  end;
+
+begin
+  Add('de', 'German');
+  Add('en', 'English');
+  Add('es', 'Spanish');
+  Add('fr', 'French');
+  Add('it', 'Italian');
+  Add('ja', 'Japanese');
+  Add('ko', 'Korean');
+  Add('pt', 'Portuguese');
+  Add('zh', 'Chinese (Simplified)');
+  Add('zh-TW', 'Chinese (Traditional)');
+end;
+
 function TAmazonTranslate.FromLanguages: TObjectList<TLanguageInfo>;
 var
-  lang : TLanguageInfo;
+  LInfo: TLanguageInfo;
 begin
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'German';
-  lang.LanguageCode := 'de';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'English';
-  lang.LanguageCode := 'en';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'es';
-  lang.LanguageCode := 'es';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'French';
-  lang.LanguageCode := 'fr';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'Italian';
-  lang.LanguageCode := 'it';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'Japanese';
-  lang.LanguageCode := 'ja';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'Korean';
-  lang.LanguageCode := 'ko';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'Portuguese';
-  lang.LanguageCode := 'pt';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'Chinese';
-  lang.LanguageCode := 'zh';
-  FFromLanguages.Add(lang);
-
-  lang := TLanguageInfo.Create;
-  lang.LanguageName := 'Taiwanese';
-  lang.LanguageCode := 'zh-TW';
-  FFromLanguages.Add(lang);
-
-
+  FFromLanguages.Clear;
+  LInfo := TLanguageInfo.Create;
+  LInfo.LanguageCode := 'auto';
+  LInfo.LanguageName := 'auto';
+  FFromLanguages.Add(LInfo);
+  LoadLanguages(FFromLanguages);
   Result := FFromLanguages;
 end;
 
 function TAmazonTranslate.ToLanguages: TObjectList<TLanguageInfo>;
 begin
-  Result := FromLanguages;
+  FToLanguages.Clear;
+  LoadLanguages(FToLanguages);
+  Result := FToLanguages;
 end;
 
 function TAmazonTranslate.Translate(const SourceText: string; const toLang: string; const fromLang: string): string;
@@ -108,15 +94,29 @@ var
   LResponse : ITranslateTextResponse;
   Credentials : IAWSCredentials;
   Request : ITranslateTextRequest;
+  Config : TAmazonTranslateConfig;
+  ConfigRef : IClientConfig;
 begin
   Credentials  := TBasicAWSCredentials.Create(FAccessKey, FSecretKey);
-  LAwsTranslate := TAmazonTranslateClient.Create(Credentials, FRegion);
+  Config := TAmazonTranslateConfig.Create;
+  ConfigRef := Config;
+  Config.RegionEndpoint := FRegion;
+  if FServiceURL <> '' then
+    Config.ServiceURL := FServiceURL;
+  LAwsTranslate := TAmazonTranslateClient.Create(Credentials, ConfigRef);
   Request := TTranslateTextRequest.Create;
-  Request.SourceLanguageCode := fromLang;
+  if fromLang = '' then
+    Request.SourceLanguageCode := 'auto'
+  else
+    Request.SourceLanguageCode := fromLang;
   Request.TargetLanguageCode := toLang;
   Request.Text := SourceText;
-  LResponse := LAwsTranslate.TranslateText(Request);
-  Result := LResponse.TranslatedText;
+  try
+    LResponse := LAwsTranslate.TranslateText(Request);
+    Result := LResponse.TranslatedText;
+  finally
+    LAwsTranslate.Free;
+  end;
 end;
 
 end.

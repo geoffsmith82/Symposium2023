@@ -16,25 +16,6 @@ uses
   ;
 
 type
-  TSSEFrameProc = reference to procedure(const AEventName, AData: string);
-
-  // Minimal SSE (text/event-stream) sink. Hand it to THTTPClient.Execute as
-  // the response-content stream and it parses frames as bytes arrive,
-  // invoking AOnFrame for each complete frame. Call Flush at the end to
-  // dispatch a trailing frame that was not terminated by a blank line.
-  TSSEParserStream = class(TStream)
-  private
-    FPending: TBytes;
-    FEventName: string;
-    FDataBuf: string;
-    FOnFrame: TSSEFrameProc;
-    procedure ProcessLine(const ALine: string);
-  public
-    constructor Create(AOnFrame: TSSEFrameProc);
-    function Write(const Buffer; Count: Longint): Longint; override;
-    function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
-    procedure Flush;
-  end;
   // Shared implementation for every provider that exposes an OpenAI-compatible
   // chat completions API (OpenAI, Groq, X.AI, OpenRouter, DeepSeek,
   // HuggingFace...). Subclasses supply the endpoint knobs; the REST plumbing,
@@ -49,6 +30,9 @@ type
     function ChatCompletionsResource: string; virtual;
     function ModelsResource: string; virtual;
     function MaxTokensParamName: string; virtual;
+    // Names of the seed and end-user parameters; '' when there is none
+    function SeedParamName: string; virtual;
+    function UserParamName: string; virtual;
     function SupportsStoreParam: Boolean; virtual;
     function UseStrictFunctionSchema: Boolean; virtual;
     function SupportsStreamUsageOption: Boolean; virtual;
@@ -74,105 +58,6 @@ type
   end;
 
 implementation
-
-{ TSSEParserStream }
-
-constructor TSSEParserStream.Create(AOnFrame: TSSEFrameProc);
-begin
-  inherited Create;
-  FOnFrame := AOnFrame;
-end;
-
-function TSSEParserStream.Seek(const Offset: Int64; Origin: TSeekOrigin): Int64;
-begin
-  Result := 0;
-end;
-
-procedure TSSEParserStream.ProcessLine(const ALine: string);
-var
-  LChunk: string;
-begin
-  if ALine = '' then
-  begin
-    // Blank line ends a frame
-    if (FDataBuf <> '') and Assigned(FOnFrame) then
-      FOnFrame(FEventName, FDataBuf);
-    FEventName := '';
-    FDataBuf := '';
-    Exit;
-  end;
-  if ALine.StartsWith(':') then
-    Exit; // SSE comment / keep-alive
-  if ALine.StartsWith('event:') then
-    FEventName := ALine.Substring(6).Trim
-  else if ALine.StartsWith('data:') then
-  begin
-    LChunk := ALine.Substring(5);
-    if (LChunk <> '') and (LChunk[1] = ' ') then
-      Delete(LChunk, 1, 1);
-    if FDataBuf = '' then
-      FDataBuf := LChunk
-    else
-      FDataBuf := FDataBuf + #10 + LChunk;
-  end;
-end;
-
-function TSSEParserStream.Write(const Buffer; Count: Longint): Longint;
-var
-  LOld: Integer;
-  LLastLF: Integer;
-  LText: string;
-  LLine: string;
-  LNL: Integer;
-  i: Integer;
-begin
-  Result := Count;
-  if Count <= 0 then
-    Exit;
-  LOld := Length(FPending);
-  SetLength(FPending, LOld + Count);
-  Move(Buffer, FPending[LOld], Count);
-
-  // Decode only up to the last complete line so multi-byte UTF-8 sequences
-  // never get split (0x0A cannot appear inside a UTF-8 continuation).
-  LLastLF := -1;
-  for i := High(FPending) downto 0 do
-    if FPending[i] = 10 then
-    begin
-      LLastLF := i;
-      Break;
-    end;
-  if LLastLF < 0 then
-    Exit;
-
-  LText := TEncoding.UTF8.GetString(FPending, 0, LLastLF + 1);
-  FPending := Copy(FPending, LLastLF + 1, Length(FPending) - LLastLF - 1);
-
-  while True do
-  begin
-    LNL := Pos(#10, LText);
-    if LNL = 0 then
-      Break;
-    LLine := Copy(LText, 1, LNL - 1);
-    Delete(LText, 1, LNL);
-    if (LLine <> '') and (LLine[Length(LLine)] = #13) then
-      SetLength(LLine, Length(LLine) - 1);
-    ProcessLine(LLine);
-  end;
-end;
-
-procedure TSSEParserStream.Flush;
-begin
-  if Length(FPending) > 0 then
-  begin
-    ProcessLine(TEncoding.UTF8.GetString(FPending).TrimRight([#13]));
-    FPending := nil;
-  end;
-  if (FDataBuf <> '') and Assigned(FOnFrame) then
-    FOnFrame(FEventName, FDataBuf);
-  FEventName := '';
-  FDataBuf := '';
-end;
 
 { TOpenAICompatibleLLM }
 
@@ -211,6 +96,16 @@ end;
 function TOpenAICompatibleLLM.MaxTokensParamName: string;
 begin
   Result := 'max_tokens';
+end;
+
+function TOpenAICompatibleLLM.SeedParamName: string;
+begin
+  Result := 'seed';
+end;
+
+function TOpenAICompatibleLLM.UserParamName: string;
+begin
+  Result := 'user';
 end;
 
 function TOpenAICompatibleLLM.SupportsStoreParam: Boolean;
@@ -310,12 +205,13 @@ begin
     Result.AddPair('messages', LJSONMessages);
     if ChatConfig.max_tokens > 0 then
       Result.AddPair(MaxTokensParamName, ChatConfig.max_tokens);
-    if ChatConfig.user.Length > 0 then
-      Result.AddPair('user', ChatConfig.user);
-    if ChatConfig.n > 0 then
+    if (ChatConfig.user.Length > 0) and (UserParamName <> '') then
+      Result.AddPair(UserParamName, ChatConfig.user);
+    // One is the default everywhere, and newer OpenAI models reject n=1
+    if ChatConfig.n > 1 then
       Result.AddPair('n', ChatConfig.n);
-    if ChatConfig.seed > 0 then
-      Result.AddPair('seed', ChatConfig.seed);
+    if (ChatConfig.seed > 0) and (SeedParamName <> '') then
+      Result.AddPair(SeedParamName, ChatConfig.seed);
     if SupportsStoreParam and ChatConfig.store then
       Result.AddPair('store', TJSONBool.Create(ChatConfig.store));
 
@@ -363,6 +259,7 @@ var
   LSink: TSSEParserStream;
   LUrl: string;
   LContent: string;
+  LError: string;
   LModel: string;
   LId: string;
   LFinish: string;
@@ -382,6 +279,7 @@ var
 begin
   Result := Default(TChatResponse);
   LContent := '';
+  LError := '';
   LModel := '';
   LId := '';
   LFinish := '';
@@ -444,6 +342,9 @@ begin
         if not Assigned(LJSON) then
           Exit;
         try
+          // A failure after the stream has started arrives as an event
+          if (LError = '') and (LJSON.GetValue('error') is TJSONObject) then
+            LError := ApiErrorMessage(AData, 'The provider reported an error');
           LStr := '';
           if LJSON.TryGetValue<string>('model', LStr) and (LStr <> '') then
             LModel := LStr;
@@ -466,6 +367,8 @@ begin
             begin
               LChunk := '';
               LDelta.TryGetValue<string>('content', LChunk);
+              if LChunk = '' then
+                LDelta.TryGetValue<string>('refusal', LChunk);
               if LChunk <> '' then
               begin
                 LContent := LContent + LChunk;
@@ -507,8 +410,14 @@ begin
 
     LResp := LHttp.Execute(LReq, LSink);
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
-      raise ErrorClass.CreateFmt('', LResp.StatusCode, LResp.StatusText);
+    begin
+      LSink.Flush;
+      raise ErrorClass.CreateFmt('', LResp.StatusCode,
+        ApiErrorMessage(LSink.OtherText, LResp.StatusText));
+    end;
     LSink.Flush;
+    if LError <> '' then
+      raise ErrorClass.Create(LError);
 
     // The model asked for tool calls: replay the assistant turn, invoke the
     // functions, and continue the (streamed) conversation.
@@ -590,6 +499,9 @@ var
   FunctionName: string;
   Content: string;
 begin
+  // OpenRouter, for one, reports some failures inside a 200 response
+  if LJSONResponse.GetValue('error') is TJSONObject then
+    raise ErrorClass.Create(ApiErrorMessage(LJSONResponse.ToJSON, 'The provider reported an error'));
   if not LJSONResponse.TryGetValue<TJSONArray>('choices', LChoices) then
     raise ErrorClass.Create('Invalid response: missing choices array');
   LJSONResponse.TryGetValue<string>('model', AResponse.Model);
@@ -605,10 +517,14 @@ begin
   if LChoices.Count = 0 then
     raise ErrorClass.Create('Invalid response: empty choices array');
   LChoice := LChoices.Items[0] as TJSONObject;
+  if LChoice.GetValue('error') is TJSONObject then
+    raise ErrorClass.Create(ApiErrorMessage(LChoice.ToJSON, 'The provider reported an error'));
   if not LChoice.TryGetValue<TJSONObject>('message', LMessageJSON) then
     raise ErrorClass.Create('Invalid response: missing message');
   Content := '';
   LMessageJSON.TryGetValue<string>('content', Content);
+  if Content = '' then
+    LMessageJSON.TryGetValue<string>('refusal', Content);
   AResponse.Content := Content;
   LChoice.TryGetValue<string>('finish_reason', AResponse.Finish_Reason);
 

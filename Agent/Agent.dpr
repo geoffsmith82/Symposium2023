@@ -17,7 +17,7 @@ uses
   uAgent.Tools in 'uAgent.Tools.pas';
 
 const
-  DEFAULT_MODEL = 'gpt-5.3-codex';
+  DEFAULT_MODEL = 'gpt-6.2-sol';
   SYSTEM_INSTRUCTIONS =
     'You are a code-editing agent operating directly on files in the user''s sandbox ' +
     'directory. You have these tools: read_file, list_files, grep_files, glob_files, ' +

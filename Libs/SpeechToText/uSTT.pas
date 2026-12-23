@@ -11,6 +11,10 @@ type
   TBaseSpeechToText = class
   protected
     FResourceKey : string;
+    // Host name or URL of the service, for services that have one per region
+    FHost : string;
+    // Raises for a reply other than 2xx
+    procedure CheckStatus(AStatusCode: Integer; const AStatusText, ABody: string);
   public
     function TranscribeAudio(const FilePath, ModelName: string): string; virtual; abstract;
     function SupportedFormats(): TArray<string>; virtual; abstract;
@@ -25,6 +29,13 @@ implementation
 constructor TBaseSpeechToText.Create(const AResourceKey, AApplicationName, AHost: string);
 begin
   FResourceKey := AResourceKey;
+  FHost := AHost;
+end;
+
+procedure TBaseSpeechToText.CheckStatus(AStatusCode: Integer; const AStatusText, ABody: string);
+begin
+  if (AStatusCode < 200) or (AStatusCode > 299) then
+    raise Exception.CreateFmt('%s: %d %s %s', [ClassName, AStatusCode, AStatusText, ABody]);
 end;
 
 function TBaseSpeechToText.IsFileSupported(const FilePath: string): Boolean;

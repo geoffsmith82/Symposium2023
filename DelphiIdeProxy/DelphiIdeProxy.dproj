@@ -164,6 +164,7 @@
             <DesignClass>TWebModule</DesignClass>
         </DCCReference>
         <DCCReference Include="ServerConst1.pas"/>
+        <DCCReference Include="uOpenAIRelay.pas"/>
         <DCCReference Include="DelphiIdeProxyController.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>

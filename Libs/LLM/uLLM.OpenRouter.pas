@@ -15,6 +15,7 @@ type
     function BaseURL: string; override;
     function DefaultModel: string; override;
     class function ErrorClass: ELLMExceptionClass; override;
+    function MaxTokensParamName: string; override;
     function ChatCompletionsResource: string; override;
     function ModelsResource: string; override;
   public
@@ -48,6 +49,11 @@ end;
 function TOpenRouter.ModelsResource: string;
 begin
   Result := '/api/v1/models';
+end;
+
+function TOpenRouter.MaxTokensParamName: string;
+begin
+  Result := 'max_completion_tokens';
 end;
 
 class function TOpenRouter.SupportsStructuredOutput: Boolean;

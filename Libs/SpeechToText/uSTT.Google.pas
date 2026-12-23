@@ -17,8 +17,7 @@ uses uSTT,
   IdHTTPServer,
   IdCustomHTTPServer,
   IdHTTPHeaderInfo,
-  IdContext,
-  uSTT.Google.DTO
+  IdContext
   ;
 
 type
@@ -38,6 +37,7 @@ type
     procedure Authenticate;
     constructor Create(const AResourceKey: string; const ASecretKey: string; const AApplicationName: string; AHost: string; Settings: TIniFile);
     destructor Destroy; override;
+    property OAuth2: TEnhancedOAuth2Authenticator read FOAuth2;
   end;
 
 implementation
@@ -47,11 +47,13 @@ implementation
 constructor TGoogleSpeechToText.Create(const AResourceKey: string; const ASecretKey: string;const AApplicationName: string; AHost: string; Settings: TIniFile);
 begin
   inherited Create(AResourceKey, AApplicationName, AHost);
+  if FHost = '' then
+    FHost := 'https://speech.googleapis.com';
   FSecretKey := ASecretKey;
   FOAuth2 := TEnhancedOAuth2Authenticator.Create(nil);
   FOAuth2.Scope := 'https://www.googleapis.com/auth/cloud-platform';
-  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/auth?access_type=offline';
-  FOAuth2.AccessTokenEndpoint := 'https://accounts.google.com/o/oauth2/token';
+  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline';
+  FOAuth2.AccessTokenEndpoint := 'https://oauth2.googleapis.com/token';
   FOAuth2.RedirectionEndpoint := 'http://localhost:7777/';
   FOAuth2.ClientID := FResourceKey;
   FOAuth2.ClientSecret := FSecretKey;
@@ -111,39 +113,83 @@ end;
 
 function TGoogleSpeechToText.SupportedFormats(): TArray<string>;
 begin
-  SetLength(Result, 5);
-  Result[0] := 'flac'; {TODO: Add rest of supported types}
-  Result[1] := 'mp3';
-  Result[2] := 'ogg';
-  Result[3] := 'wav';
-  Result[4] := 'spx';
+  Result := ['flac', 'mp3', 'ogg', 'wav'];
+end;
+
+// The sample rate of the first frame of an MP3 file, or 0
+function Mp3SampleRate(const AData: TBytes): Integer;
+const
+  RATES: array[0..2] of Integer = (44100, 48000, 32000);
+var
+  I, LRate: Integer;
+begin
+  Result := 0;
+  I := 0;
+  // An ID3v2 tag comes first. Its size is four groups of seven bits.
+  if (Length(AData) > 10) and (AData[0] = Ord('I')) and (AData[1] = Ord('D')) and (AData[2] = Ord('3')) then
+    I := 10 + (AData[6] shl 21) + (AData[7] shl 14) + (AData[8] shl 7) + AData[9];
+  while I < Length(AData) - 2 do
+  begin
+    if (AData[I] = $FF) and (AData[I + 1] and $E0 = $E0) then
+    begin
+      LRate := (AData[I + 2] shr 2) and 3;
+      if LRate < 3 then
+        case (AData[I + 1] shr 3) and 3 of
+          0: Exit(RATES[LRate] div 4); // MPEG 2.5
+          2: Exit(RATES[LRate] div 2); // MPEG 2
+          3: Exit(RATES[LRate]);       // MPEG 1
+        end;
+    end;
+    Inc(I);
+  end;
+end;
+
+// The rate in the header of an Ogg Opus file, or the 48000 all of it decodes to
+function OpusSampleRate(const AData: TBytes): Integer;
+const
+  MAGIC: array[0..7] of Byte = (Ord('O'), Ord('p'), Ord('u'), Ord('s'), Ord('H'), Ord('e'), Ord('a'), Ord('d'));
+var
+  I, LRate: Integer;
+begin
+  Result := 48000;
+  for I := 0 to Length(AData) - 16 do
+    if CompareMem(@AData[I], @MAGIC[0], Length(MAGIC)) then
+    begin
+      LRate := PInteger(@AData[I + 12])^;
+      if (LRate = 8000) or (LRate = 12000) or (LRate = 16000) or (LRate = 24000) then
+        Result := LRate;
+      Exit;
+    end;
 end;
 
 function TGoogleSpeechToText.CreateRequestJSON(const FilePath, ModelName: string): TJSONObject;
 var
-  LConfigObj, LAudioObj: TJSONObject;
-  LConfigPair, LEncodingPair, LSampleRatePair, LLanguageCodePair, LModelPair, LAudioPair, LContentPair: TJSONPair;
+  LConfig: TJSONObject;
+  LExt: string;
+  LRate: Integer;
 begin
-  // Create the JSON objects and pairs
-  LConfigObj := TJSONObject.Create;
-  LEncodingPair := TJSONPair.Create('encoding', 'FLAC');
- // LSampleRatePair := TJSONPair.Create('sampleRateHertz', TJSONNumber.Create(22050));
-  LLanguageCodePair := TJSONPair.Create('languageCode', 'en-US');
-  LModelPair := TJSONPair.Create('model', 'default');// ModelName);
-  LConfigObj.AddPair(LEncodingPair);
-//  ConfigObj.AddPair(LSampleRatePair);
-  LConfigObj.AddPair(LLanguageCodePair);
-  LConfigObj.AddPair(LModelPair);
-
-  LAudioObj := TJSONObject.Create;
-  LContentPair := TJSONPair.Create('content', Base64EncodedFile(FilePath));
-  LAudioObj.AddPair(LContentPair);
-
+  LConfig := TJSONObject.Create;
   Result := TJSONObject.Create;
-  LConfigPair := TJSONPair.Create('config', LConfigObj);
-  LAudioPair := TJSONPair.Create('audio', LAudioObj);
-  Result.AddPair(LConfigPair);
-  Result.AddPair(LAudioPair);
+  Result.AddPair('config', LConfig);
+  // WAV and FLAC files say themselves what they hold. The others need the
+  // encoding and the sample rate.
+  LExt := TPath.GetExtension(FilePath).ToLower;
+  LRate := 0;
+  if LExt = '.mp3' then
+  begin
+    LConfig.AddPair('encoding', 'MP3');
+    LRate := Mp3SampleRate(TFile.ReadAllBytes(FilePath));
+  end
+  else if LExt = '.ogg' then
+  begin
+    LConfig.AddPair('encoding', 'OGG_OPUS');
+    LRate := OpusSampleRate(TFile.ReadAllBytes(FilePath));
+  end;
+  if LRate > 0 then
+    LConfig.AddPair('sampleRateHertz', TJSONNumber.Create(LRate));
+  LConfig.AddPair('languageCode', 'en-US');
+  LConfig.AddPair('model', 'default');
+  Result.AddPair('audio', TJSONObject.Create.AddPair('content', Base64EncodedFile(FilePath)));
 end;
 
 destructor TGoogleSpeechToText.Destroy;
@@ -160,49 +206,45 @@ var
   LRequest: TRESTRequest;
   LResponse: TRESTResponse;
   LJsonBody: TJSONObject;
-  LGoogleResults : TTGoogleSpeechToTextResultsClass;
+  LReply, LPart: TJSONValue;
+  LResults: TJSONArray;
 begin
   if not IsFileSupported(FilePath) then
-  begin
     raise Exception.Create('Unsupported file format');
-  end;
 
-
-  // 1. Get authentication credentials
- // AccessToken := 'YOUR_ACCESS_TOKEN';
-  // 2. Install a REST client library
-  LRestClient := TRESTClient.Create('https://speech.googleapis.com');
-  // 3. Prepare the audio file
-  // ...
-  // 4. Send a POST request to the Speech-to-Text API
-  LRequest := TRESTRequest.Create(LRestClient);
-  LRequest.Resource := '/v1/speech:recognize';
-  FOAuth2.RefreshAccessTokenIfRequired;
-  LRestClient.Authenticator := FOAuth2;
-
-  LRequest.Method := rmPOST;
-  LRequest.Params.AddItem('Content-Type', 'application/json', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
-  LJsonBody := CreateRequestJSON(FilePath, ModelName);
+  Result := '';
+  LRestClient := TRESTClient.Create(FHost);
   try
-    LRequest.AddBody(LJsonBody);
-    //AddBody('{"config": {"encoding": "FLAC", "sampleRateHertz": 16000, "languageCode": "en-US", "model": "' + ModelName + '"}, "audio": {"content": "' + Base64EncodedFile(FilePath) + '"}}', TRESTContentType.ctAPPLICATION_JSON);
-  finally
-    FreeAndNil(LJsonBody);
-  end;
-  LResponse := TRESTResponse.Create(LRequest);
-  LRequest.Response := LResponse;
-  try
+    LRequest := TRESTRequest.Create(LRestClient);
+    LResponse := TRESTResponse.Create(LRestClient);
+    LRequest.Client := LRestClient;
+    LRequest.Response := LResponse;
+    LRequest.Method := rmPOST;
+    LRequest.Resource := '/v1p1beta1/speech:recognize'; // v1 has no MP3
+    FOAuth2.RefreshAccessTokenIfRequired;
+    LRestClient.Authenticator := FOAuth2;
+
+    LJsonBody := CreateRequestJSON(FilePath, ModelName);
+    try
+      LRequest.AddBody(LJsonBody.ToJSON, ctAPPLICATION_JSON);
+    finally
+      LJsonBody.Free;
+    end;
     LRequest.Execute;
-    LGoogleResults := TTGoogleSpeechToTextResultsClass.FromJsonString(LResponse.Content);
-    Result := LGoogleResults.results[0].alternatives[0].transcript;
-  finally
-    LResponse.Free;
-    LRequest.Free;
-    LRestClient.Free;
-  end;
-  // 5. Parse the response
-  // ...
-end;
+    CheckStatus(LResponse.StatusCode, LResponse.StatusText, LResponse.Content);
 
+    // One result for each part of the audio, and none for silence
+    LReply := TJSONObject.ParseJSONValue(LResponse.Content);
+    try
+      if Assigned(LReply) and LReply.TryGetValue<TJSONArray>('results', LResults) then
+        for LPart in LResults do
+          Result := Result + LPart.GetValue<string>('alternatives[0].transcript', '');
+    finally
+      LReply.Free;
+    end;
+  finally
+    LRestClient.Free; // and what it owns
+  end;
+end;
 
 end.

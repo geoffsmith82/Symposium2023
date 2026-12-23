@@ -49,7 +49,6 @@ var
   restResponse: TRESTResponse;
   serviceUrl: string;
   uri : TURI;
-  response : TJSONArray;
 begin
   restClient := nil;
   restRequest := nil;
@@ -83,13 +82,10 @@ begin
     // Execute the REST request and get the response
     restRequest.Execute;
 
-    // Parse the JSON response and return the array of detected faces
-    response := (TJSONObject.ParseJSONValue(restResponse.Content) as TJSONArray);
-    try
-      Result := response.ToJSON;
-    finally
-      FreeAndNil(response);
-    end;
+    // The array of detected faces. An error is an object instead.
+    Result := restResponse.Content;
+    if restResponse.StatusCode <> 200 then
+      raise Exception.CreateFmt('Microsoft Face: %d %s', [restResponse.StatusCode, Result]);
   finally
     FreeAndNil(restResponse);
     FreeAndNil(restRequest);
@@ -105,7 +101,6 @@ var
   serviceUrl: string;
   uri : TURI;
   request: TJSONObject;
-  response : TJSONArray;
 begin
   restClient := nil;
   restRequest := nil;
@@ -144,13 +139,10 @@ begin
     // Execute the REST request and get the response
     restRequest.Execute;
 
-    // Parse the JSON response and return the array of detected faces
-    response := (TJSONObject.ParseJSONValue(restResponse.Content) as TJSONArray);
-    try
-      Result := response.ToJSON;
-    finally
-      FreeAndNil(response);
-    end;
+    // The array of detected faces. An error is an object instead.
+    Result := restResponse.Content;
+    if restResponse.StatusCode <> 200 then
+      raise Exception.CreateFmt('Microsoft Face: %d %s', [restResponse.StatusCode, Result]);
   finally
     FreeAndNil(request);
     FreeAndNil(restResponse);
