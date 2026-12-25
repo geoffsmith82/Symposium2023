@@ -151,23 +151,40 @@ A blank means the feature is not implemented in this project. The provider itsel
    Create an issue and I will respond to it.
 	
 ### Providers Used/Available
-  - Google - Text to Speech, LLM, Translate
-  - Microsoft Azure - Text to Speech, GPT, Translate
+
+#### Several services
+  - [OpenAI](https://platform.openai.com) - LLM, Embeddings, Image Generation, Text to Speech, Speech to Text
+  - Google - [Gemini](https://ai.google.dev) LLM and Image Generation, [Text to Speech](https://cloud.google.com/text-to-speech), [Speech to Text](https://cloud.google.com/speech-to-text), [Translate](https://cloud.google.com/translate), [Face Detection](https://cloud.google.com/vision), Custom Search (Google closes this service on 1 January 2027)
+  - Microsoft Azure - [OpenAI models](https://azure.microsoft.com/en-us/products/ai-foundry/models/openai) and Embeddings, [Text to Speech, Speech to Text](https://azure.microsoft.com/en-us/products/ai-foundry/tools/speech), [Translate](https://azure.microsoft.com/en-us/products/ai-foundry/tools/translator), Face Detection
   - Amazon - [Text to Speech](https://aws.amazon.com/polly/), [Translate](https://aws.amazon.com/translate/)
-  - [Anthropic](https://www.anthropic.com) Claude models (claude-opus-5, claude-sonnet-5, claude-haiku-4-5), supporting up to a 1M-token context window
-  - [X.AI](https://x.ai) grok LLM
-  - [Replicate](https://www.replicate.com) access a wide range of models
-  - [Recraft](https://www.recraft.ai) raster and vector (SVG) image generation
-  - [Huggingface](https://huggingface.co/) access a wide range of models
-  - [OpenRouter](https://openrouter.ai) access a wide range of models
-  - [ElevenLabs](https://beta.elevenlabs.io/) Text to Speech and Voice Cloning
-  - [OpenAI](https://platform.openai.com) Text to Speech, Whisper Voice Recognition, DALLE-2, DALLE-3 Image Generation, GPT4 LLM
-  - [AssemblyAI](https://www.assemblyai.com/app) Voice Recognition
-  - [DeepGram](https://deepgram.com/) Voice Recognition
-  - [Rev.AI](https://www.rev.ai) Voice Recognition
-  - [Conqui-ai](https://github.com/coqui-ai/TTS) Run a variaty of text to speech models locally from a docker container
-  - [CodeProject-Ai](https://www.codeproject.com/AI/) Local Face Detection.
-	
+  - [xAI](https://x.ai) - Grok LLM, Image Generation
+
+#### LLM
+  - [Anthropic](https://www.anthropic.com) - Claude models
+  - [DeepSeek](https://www.deepseek.com) - DeepSeek models
+  - [Mistral](https://mistral.ai) - Mistral models
+  - [Groq](https://groq.com) - fast access to open models
+  - [Hugging Face](https://huggingface.co/) - access a wide range of models
+  - [OpenRouter](https://openrouter.ai) - access a wide range of models from many providers
+  - [Ollama](https://ollama.com) - run LLM and Embedding models locally
+
+#### Image Generation
+  - [Recraft](https://www.recraft.ai) - raster and vector (SVG) images
+  - [Replicate](https://www.replicate.com) - access a wide range of image models
+
+#### Speech
+  - [ElevenLabs](https://elevenlabs.io) - Text to Speech
+  - [Coqui](https://github.com/coqui-ai/TTS) - run a variety of Text to Speech models locally
+  - Windows - the Text to Speech voices built into Windows
+  - [AssemblyAI](https://www.assemblyai.com) - Speech to Text, live from the microphone
+  - [Deepgram](https://deepgram.com/) - Speech to Text, live from the microphone
+  - [Rev AI](https://www.rev.ai) - Speech to Text, live from the microphone
+  - [Picovoice Porcupine](https://picovoice.ai) - wake word detection
+
+#### Other
+  - [CodeProject.AI](https://codeproject.github.io/codeproject.ai/) - local Face Detection
+  - [WeatherAPI](https://www.weatherapi.com) - weather data for the MCP server
+
 ### Getting the projects working	
   - Each of the cloud API's need to have been setup in their respective developer consoles.  
   - Run the TestAPIs project and select the Settings->API Keys... menu item.  Add the api for the providers you want to use.
