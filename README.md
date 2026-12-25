@@ -61,6 +61,64 @@ The example programs below is an attempt to demonstrate the capabilities availab
 	- A project to test out the different API's and the functionality of the API's
 	
 	
+### Delphi Components
+
+The [Intelligence components](./Libs/Intelligence) let you add AI features to an application without writing code for a particular provider. Set `Provider` on the connection, and the other components work through it, much like FireDAC's connection and query components.
+
+| Component | What it does | Main methods | Main events |
+|-----------|--------------|--------------|-------------|
+| **TIntelligenceConnection** | Selects the provider and its settings. The other components link to it. | `Open`, `GetModels` | `OnBeforeConnect`, `OnAfterConnect` |
+| **TIntelligenceChat** | Chat with history, streaming, function calling, images and structured output. | `Send`, `Ask`, `SendStructured` | `OnResponse`, `OnChunk`, `OnStructuredResponse` |
+| **TIntelligenceEmbeddings** | Turns text into embeddings. | `Embed`, `EmbedSync` | `OnEmbeddings` |
+| **TIntelligenceImageGen** | Generates images from a prompt. | `Generate`, `GenerateSync` | `OnImages` |
+| **TIntelligenceTextToSpeech** | Speaks text or saves the speech to a file. | `Speak`, `SpeakSync`, `GetVoices` | `OnSpeech`, `OnFinishedPlaying` |
+| **TIntelligenceSpeechToText** | Transcribes an audio file. | `Transcribe`, `TranscribeSync` | `OnTranscription` |
+
+The components are non-visual and work in VCL, FMX and console applications. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
+
+#### Providers for each component
+
+| Component | `Provider` values |
+|-----------|-------------------|
+| **TIntelligenceChat** | `OpenAI`, `OpenAIResponses`, `Azure`, `Anthropic`, `Gemini`, `Groq`, `XAI`, `Mistral`, `DeepSeek`, `OpenRouter`, `HuggingFace`, `Ollama` |
+| **TIntelligenceEmbeddings** | `OpenAI`, `Azure`, `Ollama` |
+| **TIntelligenceImageGen** | `OpenAI`, `XAI`, `Replicate`, `Recraft` |
+| **TIntelligenceTextToSpeech** | `OpenAI`, `ElevenLabs`, `MicrosoftSpeech` |
+| **TIntelligenceSpeechToText** | `OpenAI`, `MicrosoftSpeech` |
+
+#### Using the components
+
+```delphi
+uses
+  Intelligence.Connection, Intelligence.Chat, Intelligence.Providers.Builtin;
+
+var
+  Connection: TIntelligenceConnection;
+  Chat: TIntelligenceChat;
+begin
+  Connection := TIntelligenceConnection.Create(nil);
+  Chat := TIntelligenceChat.Create(nil);
+  try
+    Connection.Provider := 'Anthropic'; // or 'OpenAI', 'Gemini', 'Ollama' ...
+    Chat.Connection := Connection;
+    Writeln(Chat.Ask('What is Delphi?'));
+  finally
+    Chat.Free;
+    Connection.Free;
+  end;
+end.
+```
+
+API keys are read from the encrypted key store, and are never saved in the form. Enter them with the TestAPIs project, as described in [Getting the projects working](#getting-the-projects-working).
+
+To use the components in the form designer, open the packages in [Libs/Intelligence/Packages](./Libs/Intelligence/Packages), build `IntelligenceComponents`, then install `dclIntelligenceComponents`. They appear on the **Intelligence** page of the palette. The packages support Delphi 11, 12 and 13. They need the [PasDantic](https://github.com/geoffsmith82/PasDantic) library on the search path.
+
+[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications.
+
+#### Other components
+
+- **[TBubbleText](./Libs/Bubble)** - a VCL chat bubble, used by VoiceRecognition to display the conversation.
+
 ### Project Supports LLM Features
 
 | Provider | Streaming | Vision Support | Function Calling | Structured Outputs | Image Generation | Audio Output |
