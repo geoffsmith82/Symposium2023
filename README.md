@@ -27,40 +27,70 @@ The example programs below is an attempt to demonstrate the capabilities availab
 ## Presentation Slides from Original 2023 ADUG Symposium
   - [AI and ChatGPT](./Documentation/AI%20and%20ChatGPT.pptx)
 ## Example programs
-  - [ChatGPTAction](./ChatGPTAction) 
-    - Simple Server app that can be added to a ChatGPT GPT action to allow your computer to write delphi code. See [AI Generated Delphi](https://github.com/geoffsmith82/AIGeneratedDelphi) for some example programs created with ChatGPTAction.
-  - [EmbeddingsDemo](./EmbeddingsDemo)
-	- Simple demo showing how Embeddings work
-  - [Talk](./Talk)
-    - Program demonstrating calling various Text to Speech API's and the different voices available (FMX)
-  - [Translate](./Translate)
-	- translates between languages using the various cloud API's.  
-	- Simplify translating Delphi programs when using Delphi's built-in multi language resource support.
-  - [DelphiChatGPT](./DelphiChatGPT) 
-	- write questions to ChatGPT and have it speak the answer.
-	![image](./DelphiChatGPT/delphichatgpt.png)
-  - [FaceDetection](./FaceDetection)  
-	- Detect faces in a photo.
-	![image](./FaceDetection/FaceDetectionScreenshot.png)	
-  - [Weather](./Weather)  
-	- Query the weather forcast for Bendigo from the bureau of meteorology generate a paragraph or two and read it out
-	![image](./Weather/WeatherScreenshot.png)	
-  - [TranscribeAudio](./TranscribeAudio)
-    - Upload a audio file and have it translated via a cloud speech to text api.
-  - [VoiceRecognition](./VoiceRecognition)
-    - convert speech to text in real-time straight from your microphone, feed it to OpenAI's GPT and have the response 
-	read back to you.
-	![image](./VoiceRecognition/screenshot-hal9000.png)
-  - [Image generation](./ImageGeneration)
-    - generate an image using text that you provide using OpenAI's image API, Google Gemini, xAI, Replicate or Recraft.
-  - [MCP](./MCP)
-    - creates a Media Context Protocol (MCP) Server demonstrates the MCP protocol querying for current weather conditions.
+
+#### Chat and language models
+  - [IntelligenceDemo](./IntelligenceDemo)
+    - Chat with any of the supported LLM providers using the [Delphi components](#delphi-components). You can change provider in the middle of a conversation. There are VCL and [FMX](./IntelligenceDemo/FMX) versions.
+  - [DelphiChatGPT](./DelphiChatGPT)
+    - Write questions to ChatGPT and have it speak the answer.
+    ![image](./DelphiChatGPT/delphichatgpt.png)
+  - [Weather](./Weather)
+    - Get the weather forecast for Bendigo from the Bureau of Meteorology, have an LLM write a paragraph or two about it, and read it out.
+    ![image](./Weather/WeatherScreenshot.png)
+  - [StructuredOutputDemo](./StructuredOutputDemo)
+    - Have an LLM answer with JSON that matches a Delphi class, and load the answer into an object using [PasDantic](https://github.com/geoffsmith82/PasDantic).
+  - [StreamingTest](./StreamingTest)
+    - Show an answer from OpenAI as it is being written.
+  - [ResponsesDemo](./Libs/LLM/Responses/Demo)
+    - Console program showing the OpenAI Responses API: web search, function calling and streaming.
+  - [LLMLister](./LLMLister)
+    - List the models available from each LLM provider (FMX).
+
+#### Documents and data
+  - [EmbeddingsDemo](./Embeddings)
+    - Import text files, find the parts related to a question using Embeddings, and have an LLM answer it. See the [setup instructions](./Embeddings/EmbeddingsSetup.md).
   - [ProcessInvoice](./ProcessInvoice)
-    - from a pdf invoice extract out the important details and format as a machine readable JSON string
+    - Use OpenAI to extract the important details from a PDF invoice as machine readable JSON.
+  - [Translate](./Translate)
+    - Translate between languages using the various cloud API's.
+    - Simplify translating Delphi programs when using Delphi's built-in multi language resource support.
+
+#### Speech
+  - [VoiceRecognition](./VoiceRecognition)
+    - Convert speech to text in real-time straight from your microphone, feed it to OpenAI's GPT and have the response read back to you.
+    ![image](./VoiceRecognition/screenshot-hal9000.png)
+  - [Talk](./Talk)
+    - Try the various Text to Speech API's and the different voices available (FMX).
+  - [SpeechToTextDemo](./SpeechToTextDemo)
+    - Choose an audio file, play it and transcribe it, using the Delphi components (FMX).
+  - [TranscribeAudio](./TranscribeAudio)
+    - Transcribe an audio file using a cloud Speech to Text API.
+  - [VoiceDetection](./Libs/PorcupineDelphi/Demo)
+    - Listen for a wake word using Picovoice Porcupine.
+
+#### Images
+  - [Image generation](./ImageGeneration)
+    - Generate an image from a text prompt using OpenAI, Google Gemini, xAI, Replicate or Recraft. There is also an [FMX version](./ImageGenerationFMX).
+  - [DescribePicture](./DescribePicture)
+    - Have an OpenAI model describe a picture (FMX).
+  - [FaceDetection](./FaceDetection)
+    - Detect faces in a photo.
+    ![image](./FaceDetection/FaceDetectionScreenshot.png)
+
+#### Agents and servers
+  - [Agent](./Agent)
+    - Console coding agent that can read, search and edit files. It edits files without asking, but needs your approval to run a command.
+  - [MCP](./MCP)
+    - A Model Context Protocol (MCP) server that gives an AI application the current weather conditions.
+  - [ChatGPTAction](./ChatGPTAction)
+    - Simple server app that can be added to a ChatGPT GPT action to allow your computer to write Delphi code. See [AI Generated Delphi](https://github.com/geoffsmith82/AIGeneratedDelphi) for some example programs created with ChatGPTAction.
+  - [DelphiIdeProxy](./DelphiIdeProxy)
+    - Server that passes OpenAI chat requests from the Delphi IDE on to OpenAI.
+
+#### Testing
   - [TestAPIs](./TestAPIs)
-	- A project to test out the different API's and the functionality of the API's
-	
-	
+    - Try out the functionality of the different API's.
+
 ### Delphi Components
 
 The [Intelligence components](./Libs/Intelligence) let you add AI features to an application without writing code for a particular provider. Set `Provider` on the connection, and the other components work through it, much like FireDAC's connection and query components.
