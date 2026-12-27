@@ -1,0 +1,54 @@
+package IntelligenceVoiceChat;
+
+{$R *.res}
+{$R 'IntelligenceVoiceChat.dcr'}
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS OFF}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION ON}
+{$OVERFLOWCHECKS OFF}
+{$RANGECHECKS OFF}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$DEFINE RELEASE}
+{$ENDIF IMPLICITBUILDING}
+{$DESCRIPTION 'Intelligence voice chat component (runtime)'}
+{$LIBSUFFIX AUTO}
+{$RUNONLY}
+{$IMPLICITBUILD ON}
+
+requires
+  rtl,
+  IntelligenceComponents,
+  IcsCommonNewRun,
+  IcsVclNewRun;
+
+contains
+  Intelligence.VoiceChat in '..\Intelligence.VoiceChat.pas',
+  uVoiceChat in '..\..\VoiceChat\uVoiceChat.pas',
+  uVoiceChat.Realtime in '..\..\VoiceChat\uVoiceChat.Realtime.pas',
+  uVoiceChat.OpenAI in '..\..\VoiceChat\uVoiceChat.OpenAI.pas',
+  uVoiceChat.XAI in '..\..\VoiceChat\uVoiceChat.XAI.pas',
+  uVoiceChat.Gemini in '..\..\VoiceChat\uVoiceChat.Gemini.pas',
+  uSecureWebSocket in '..\..\WebSocket\uSecureWebSocket.pas',
+  uAudioStream in '..\..\Audio\uAudioStream.pas',
+  uAudioStream.Windows in '..\..\Audio\uAudioStream.Windows.pas',
+  uAutoVolume in '..\..\Audio\uAutoVolume.pas',
+  uEchoFreeRecorder in '..\..\Audio\uEchoFreeRecorder.pas',
+  uAudioRecorder in '..\..\SpeechToText\uAudioRecorder.pas';
+
+end.

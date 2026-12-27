@@ -190,6 +190,7 @@
         <DCCReference Include="Test.Speech.Playback.pas"/>
         <DCCReference Include="Test.SecureWebSocket.pas"/>
         <DCCReference Include="Test.VoiceChat.pas"/>
+        <DCCReference Include="Test.Intelligence.VoiceChat.pas"/>
         <DCCReference Include="..\Libs\Audio\uAudioStream.pas"/>
         <DCCReference Include="..\Libs\Audio\uAudioStream.Windows.pas"/>
         <DCCReference Include="..\Libs\Audio\uAutoVolume.pas"/>

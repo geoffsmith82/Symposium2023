@@ -2,6 +2,7 @@
 # The bottom-left pixel colour (fuchsia) is treated as transparent by the IDE.
 # Rebuild the .dcr afterwards with:
 #   brcc32 icons.rc  &&  move /Y icons.res ..\IntelligenceComponents.dcr
+#   brcc32 voicechat.rc  &&  move /Y voicechat.res ..\IntelligenceVoiceChat.dcr
 
 Add-Type -AssemblyName System.Drawing
 
@@ -133,5 +134,23 @@ $g.DrawArc($inkPen, 5, 6, 14, 12, 20, 140)
 $g.FillRectangle($inkBrush, 11, 17, 2, 4)
 $g.FillRectangle($inkBrush, 8, 21, 8, 2)
 $g.Dispose(); Save-Bmp $bmp 'speechtotext.bmp'; $bmp.Dispose()
+
+# --- TIntelligenceVoiceChat: speech bubble with a sound wave ---
+# In a package of its own: voicechat.rc, IntelligenceVoiceChat.dcr
+$bmp, $g = New-Canvas
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$inkBrush = New-Object System.Drawing.SolidBrush $ink
+$g.FillRectangle($accentBrush, 2, 4, 20, 12)
+$g.FillRectangle($accentBrush, 4, 2, 16, 16)
+$tail = [System.Drawing.Point[]]@(
+    (New-Object System.Drawing.Point 6, 17),
+    (New-Object System.Drawing.Point 12, 17),
+    (New-Object System.Drawing.Point 6, 22))
+$g.FillPolygon($accentBrush, $tail)
+# the wave, as (left, height)
+foreach ($bar in @(@(5, 4), @(8, 8), @(11, 12), @(14, 6), @(17, 3))) {
+    $g.FillRectangle($inkBrush, $bar[0], [int](10 - $bar[1] / 2), 2, $bar[1])
+}
+$g.Dispose(); Save-Bmp $bmp 'voicechat.bmp'; $bmp.Dispose()
 
 Write-Host 'done'

@@ -56,6 +56,9 @@ type
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     function RequireConnection: TIntelligenceConnection;
     function RequireLLM: TBaseLLM;
+    // The API key and settings of the current provider, for services that this
+    // unit does not know. The key is for that service only: do not keep it.
+    procedure ResolveSettings(out AApiKey: string; AParams: TStrings);
     // Pending-request counter; OnBusyChanged fires on the 0<->1 transitions.
     procedure BeginPending;
     procedure EndPending;
@@ -272,6 +275,21 @@ end;
 function TIntelligenceComponent.RequireLLM: TBaseLLM;
 begin
   Result := RequireConnection.LLM;
+end;
+
+procedure TIntelligenceComponent.ResolveSettings(out AApiKey: string; AParams: TStrings);
+var
+  LInfo: TIntelligenceProviderInfo;
+  LResolved: TStringList;
+begin
+  LInfo := RequireConnection.RequireProviderInfo;
+  AApiKey := FConnection.ResolveApiKey(LInfo);
+  LResolved := FConnection.BuildResolvedParams(LInfo);
+  try
+    AParams.Assign(LResolved);
+  finally
+    LResolved.Free;
+  end;
 end;
 
 function TIntelligenceComponent.GetBusy: Boolean;

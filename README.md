@@ -105,8 +105,9 @@ The [Intelligence components](./Libs/Intelligence) let you add AI features to an
 | **TIntelligenceImageGen** | Generates images from a prompt. | `Generate`, `GenerateSync` | `OnImages` |
 | **TIntelligenceTextToSpeech** | Speaks text or saves the speech to a file. | `Speak`, `SpeakSync`, `GetVoices` | `OnSpeech`, `OnFinishedPlaying` |
 | **TIntelligenceSpeechToText** | Transcribes an audio file. | `Transcribe`, `TranscribeSync` | `OnTranscription` |
+| **TIntelligenceVoiceChat** | Holds a spoken conversation, using the microphone and speakers. Can call Delphi functions. | `Start`, `Stop`, `SendText`, `Interrupt` | `OnStarted`, `OnStopped`, `OnTranscript` |
 
-The components are non-visual and work in VCL, FMX and console applications. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
+The components are non-visual and work in VCL, FMX and console applications, except that TIntelligenceVoiceChat is for VCL and console applications on Windows. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
 
 #### Providers for each component
 
@@ -117,6 +118,7 @@ The components are non-visual and work in VCL, FMX and console applications. Req
 | **TIntelligenceImageGen** | `OpenAI`, `XAI`, `Replicate`, `Recraft` |
 | **TIntelligenceTextToSpeech** | `OpenAI`, `ElevenLabs`, `MicrosoftSpeech` |
 | **TIntelligenceSpeechToText** | `OpenAI`, `MicrosoftSpeech` |
+| **TIntelligenceVoiceChat** | `OpenAI`, `XAI`, `Gemini` |
 
 #### Using the components
 
@@ -145,7 +147,9 @@ API keys are read from the encrypted key store, and are never saved in the form.
 
 To use the components in the form designer, open the packages in [Libs/Intelligence/Packages](./Libs/Intelligence/Packages), build `IntelligenceComponents`, then install `dclIntelligenceComponents`. They appear on the **Intelligence** page of the palette. The packages support Delphi 11, 12 and 13. They need the [PasDantic](https://github.com/geoffsmith82/PasDantic) library on the search path.
 
-[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications.
+TIntelligenceVoiceChat has packages of its own, because it also needs the [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) packages. After the two above, build `IntelligenceVoiceChat`, then install `dclIntelligenceVoiceChat`.
+
+[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications. [VoiceChatDemo](./VoiceChatDemo) shows TIntelligenceVoiceChat.
 
 #### Other components
 
@@ -153,7 +157,7 @@ To use the components in the form designer, open the packages in [Libs/Intellige
 
 #### Voice chat classes
 
-[TBaseVoiceChat](./Libs/VoiceChat/uVoiceChat.pas) holds a spoken conversation with a real-time voice model. A program uses it the same way whichever provider is behind it: `TOpenAIVoiceChat`, `TXAIVoiceChat` or `TGeminiVoiceChat`. It reports what both sides say, stops talking when it is interrupted, and can call Delphi functions. [TEchoFreeRecorder](./Libs/Audio/uEchoFreeRecorder.pas) keeps the sound of the speakers out of the microphone, so that the model does not hear itself. [VoiceChatDemo](./VoiceChatDemo) shows how to use it.
+TIntelligenceVoiceChat is built on these classes, which can also be used without it. [TBaseVoiceChat](./Libs/VoiceChat/uVoiceChat.pas) holds a spoken conversation with a real-time voice model. A program uses it the same way whichever provider is behind it: `TOpenAIVoiceChat`, `TXAIVoiceChat` or `TGeminiVoiceChat`. It reports what both sides say, stops talking when it is interrupted, and can call Delphi functions. [TEchoFreeRecorder](./Libs/Audio/uEchoFreeRecorder.pas) keeps the sound of the speakers out of the microphone, so that the model does not hear itself.
 
 ### Project Supports LLM Features
 
@@ -289,7 +293,7 @@ You only need the libraries for the projects you want to build.
 | Library | Needed by | Where to get it |
 |---------|-----------|-----------------|
 | [PasDantic](https://github.com/geoffsmith82/PasDantic) | Every project that uses an LLM, and the [Delphi components](#delphi-components) | GitHub, or the `geoffsmith82.PasDantic` package in [DPM](https://github.com/DelphiPackageManager/DPM) |
-| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | VoiceChatDemo, VoiceRecognition and the tests, for WebSockets | GetIt, or the ICS website |
+| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | TIntelligenceVoiceChat, VoiceRecognition and the tests, for WebSockets | GetIt, or the ICS website |
 | [aws-sdk-delphi](https://github.com/landgraf-dev/aws-sdk-delphi) | DelphiChatGPT, Talk, TestAPIs, Translate, VoiceRecognition, Weather and the tests, for Amazon services | Git submodule |
 | [DelphiMVCFramework](https://github.com/danieleteti/delphimvcframework) | ChatGPTAction and DelphiIdeProxy | Git submodule |
 | [DOSCommand](https://github.com/TurboPack/DOSCommand) | ChatGPTAction | GetIt, or GitHub |

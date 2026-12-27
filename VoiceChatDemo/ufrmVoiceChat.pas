@@ -1,7 +1,7 @@
 unit ufrmVoiceChat;
 
-// Talks to a model over one open connection. Everything after CreateChat is the
-// same for every provider: to add one, add its class to PROVIDERS.
+// Talks to a model over one open connection, with TIntelligenceVoiceChat.
+// Nothing in here is about any provider in particular.
 
 interface
 
@@ -17,9 +17,8 @@ uses
   Vcl.StdCtrls,
   Vcl.ExtCtrls,
   Vcl.ComCtrls,
-  uAutoVolume,
-  uEchoFreeRecorder,
-  uAudioRecorder,
+  Intelligence.Connection,
+  Intelligence.VoiceChat,
   uVoiceChat;
 
 type
@@ -41,6 +40,8 @@ type
     cbMicrophone: TComboBox;
     pbLevel: TProgressBar;
     tmrLevel: TTimer;
+    IntelligenceConnection1: TIntelligenceConnection;
+    IntelligenceVoiceChat1: TIntelligenceVoiceChat;
     btnTalk: TButton;
     chkMute: TCheckBox;
     lblHint: TLabel;
@@ -57,199 +58,120 @@ type
     procedure btnSendClick(Sender: TObject);
     procedure edtMessageChange(Sender: TObject);
     procedure tmrLevelTimer(Sender: TObject);
+    procedure IntelligenceVoiceChat1Started(Sender: TObject);
+    procedure IntelligenceVoiceChat1Stopped(Sender: TObject);
+    procedure IntelligenceVoiceChat1Error(Sender: TObject; AException: Exception);
+    procedure IntelligenceVoiceChat1Transcript(Sender: TObject; ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
+    procedure IntelligenceVoiceChat1UserSpeaking(Sender: TObject; ASpeaking: Boolean);
+    procedure IntelligenceVoiceChat1FunctionCall(Sender: TObject; const AName, AArguments, AResult: string);
   private
-    FChat: TBaseVoiceChat;
-    FRecorder: TEchoFreeRecorder;
     FTurns: TList<TTurn>;
-    FVolume: TAutoVolume; // used by the recorder's thread
-    FMuted: Boolean; // read by the recorder's thread
-    procedure CreateChat;
     procedure UpdateControls;
     procedure ShowConversation;
-    procedure RecorderAudio(Sender: TObject; Data: TMemoryStream);
-    procedure ChatConnected(Sender: TObject);
-    procedure ChatDisconnected(Sender: TObject);
-    procedure ChatError(Sender: TObject; const AMessage: string);
-    procedure ChatTranscript(Sender: TObject; ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
-    procedure ChatUserSpeaking(Sender: TObject; ASpeaking: Boolean);
-    procedure ChatFunctionCall(Sender: TObject; const AName, AArguments, AResult: string);
+    procedure ShowTurn(ASpeaker: TVoiceSpeaker; const AId, AText: string);
   end;
 
 var
+
   frmVoiceChat: TfrmVoiceChat;
 
 implementation
 
 {$R *.dfm}
 
-uses
-  ApiKeyStore,
-  uAudioStream.Windows,
-  uVoiceChat.Gemini,
-  uVoiceChat.OpenAI,
-  uVoiceChat.XAI;
-
-type
-  TProvider = record
-    ChatClass: TVoiceChatClass;
-    KeyName: string; // in the API key store
-  end;
-
 const
-  PROVIDERS: array[0..2] of TProvider = (
-    (ChatClass: TOpenAIVoiceChat; KeyName: 'chatgpt_apikey'),
-    (ChatClass: TXAIVoiceChat; KeyName: 'X_AI'),
-    (ChatClass: TGeminiVoiceChat; KeyName: 'google_AI_APIKey'));
-
-  ASSISTANT_INSTRUCTIONS = 'You are a friendly assistant in a spoken conversation. ' +
-    'Keep answers short and natural. Use the current_time function when the date or time matters.';
+  WINDOWS_DEFAULT = 'Windows default';
 
 procedure TfrmVoiceChat.FormCreate(Sender: TObject);
-var
-  LProvider: TProvider;
-  LDevice: TAudioDevice;
 begin
   FTurns := TList<TTurn>.Create;
-  FRecorder := TEchoFreeRecorder.Create;
-  FRecorder.OnAudioData := RecorderAudio;
+  IntelligenceVoiceChat1.RegisterFunction('current_time', 'Gives the current local date and time',
+    '{"type":"object","properties":{}}',
+    function(const AArguments: TJSONObject): string
+    begin
+      Result := FormatDateTime('dddd d mmmm yyyy, h:nn am/pm', Now);
+    end);
 
-  for LProvider in PROVIDERS do
-    cbProvider.Items.Add(LProvider.ChatClass.ProviderName);
-  cbProvider.ItemIndex := 0;
+  TIntelligenceVoiceChat.GetProviderNames(cbProvider.Items);
+  cbProvider.ItemIndex := cbProvider.Items.IndexOf(IntelligenceConnection1.Provider);
   cbProviderChange(nil);
 
-  cbMicrophone.Items.Add('Windows default');
-  for LDevice in FRecorder.GetAvailableDevices do
-    cbMicrophone.Items.AddObject(LDevice.DeviceName, TObject(NativeUInt(LDevice.DeviceID)));
+  TIntelligenceVoiceChat.GetMicrophones(cbMicrophone.Items);
+  cbMicrophone.Items.Insert(0, WINDOWS_DEFAULT);
   cbMicrophone.ItemIndex := 0;
   UpdateControls;
 end;
 
 procedure TfrmVoiceChat.FormDestroy(Sender: TObject);
 begin
-  FRecorder.Free; // first: it hands its sound to the chat
-  FVolume.Free;
-  FChat.Free;
   FTurns.Free;
 end;
 
 procedure TfrmVoiceChat.cbProviderChange(Sender: TObject);
-var
-  LClass: TVoiceChatClass;
 begin
-  LClass := PROVIDERS[cbProvider.ItemIndex].ChatClass;
-  cbModel.Items.Clear;
-  cbModel.Items.AddStrings(LClass.Models);
+  IntelligenceConnection1.Provider := cbProvider.Text;
+  IntelligenceVoiceChat1.GetModels(cbModel.Items);
   cbModel.ItemIndex := 0;
-  cbVoice.Items.Clear;
-  cbVoice.Items.AddStrings(LClass.Voices);
+  IntelligenceVoiceChat1.GetVoices(cbVoice.Items);
   cbVoice.ItemIndex := 0;
-end;
-
-procedure TfrmVoiceChat.CreateChat;
-var
-  LProvider: TProvider;
-  LKey: string;
-begin
-  LProvider := PROVIDERS[cbProvider.ItemIndex];
-  LKey := TApiKeyStore.GetInstance.LoadApiKey(LProvider.KeyName);
-  if LKey = '' then
-    raise Exception.CreateFmt('There is no API key for %s yet. Add one named %s with the API key store.',
-      [LProvider.ChatClass.ProviderName, LProvider.KeyName]);
-
-  FreeAndNil(FChat);
-  FChat := LProvider.ChatClass.Create(LKey);
-  FChat.Model := cbModel.Text;
-  FChat.Voice := cbVoice.Text;
-  FChat.Instructions := ASSISTANT_INSTRUCTIONS;
-  FChat.Output := TWaveOutStream.Create;
-  FChat.Functions.RegisterFunction('current_time', 'Gives the current local date and time',
-    TJSONObject.ParseJSONValue('{"type":"object","properties":{}}') as TJSONObject,
-    function(const AArguments: TJSONObject): string
-    begin
-      Result := FormatDateTime('dddd d mmmm yyyy, h:nn am/pm', Now);
-    end);
-  FChat.OnConnected := ChatConnected;
-  FChat.OnDisconnected := ChatDisconnected;
-  FChat.OnError := ChatError;
-  FChat.OnTranscript := ChatTranscript;
-  FChat.OnUserSpeaking := ChatUserSpeaking;
-  FChat.OnFunctionCall := ChatFunctionCall;
 end;
 
 procedure TfrmVoiceChat.btnTalkClick(Sender: TObject);
 begin
-  if Assigned(FChat) and (FChat.State <> vcsDisconnected) then
+  if IntelligenceVoiceChat1.State <> vcsDisconnected then
   begin
-    FChat.Disconnect;
+    IntelligenceVoiceChat1.Stop;
     Exit;
   end;
-  CreateChat;
+  IntelligenceVoiceChat1.Model := cbModel.Text;
+  IntelligenceVoiceChat1.Voice := cbVoice.Text;
+  if cbMicrophone.ItemIndex > 0 then
+    IntelligenceVoiceChat1.Microphone := cbMicrophone.Text
+  else
+    IntelligenceVoiceChat1.Microphone := '';
+  IntelligenceVoiceChat1.Start;
   FTurns.Clear;
   ShowConversation;
+  lblStatus.Tag := 0;
   lblStatus.Caption := 'Connecting...';
-  FChat.Connect;
   UpdateControls;
 end;
 
-procedure TfrmVoiceChat.ChatConnected(Sender: TObject);
+procedure TfrmVoiceChat.IntelligenceVoiceChat1Started(Sender: TObject);
 begin
-  if cbMicrophone.ItemIndex > 0 then
-    FRecorder.SelectDevice(NativeUInt(cbMicrophone.Items.Objects[cbMicrophone.ItemIndex]))
-  else
-    FRecorder.SelectDevice(UINT(-1)); // WAVE_MAPPER
-  FRecorder.SampleRate := FChat.SampleRate;
-  FreeAndNil(FVolume); // the recorder is stopped
-  FVolume := TAutoVolume.Create;
-  try
-    FRecorder.Start;
-    lblHint.Visible := not FRecorder.EchoRemoved;
+  // Without a microphone there is nothing to hear the speakers with, and the
+  // status says so already
+  if lblStatus.Tag = 0 then
+  begin
+    lblHint.Visible := not IntelligenceVoiceChat1.EchoRemoved;
     lblStatus.Caption := 'Listening. Start talking, or type a message.';
-  except
-    on E: Exception do
-      lblStatus.Caption := 'The microphone could not be used, but you can type. ' + E.Message;
   end;
+  lblStatus.Tag := 0;
   UpdateControls;
 end;
 
-procedure TfrmVoiceChat.ChatDisconnected(Sender: TObject);
+procedure TfrmVoiceChat.IntelligenceVoiceChat1Stopped(Sender: TObject);
 begin
-  FRecorder.Stop;
   // Leaves an error in place
-  if (lblStatus.Tag = 0) then
+  if lblStatus.Tag = 0 then
     lblStatus.Caption := 'The conversation has ended.';
   lblStatus.Tag := 0;
   UpdateControls;
 end;
 
-procedure TfrmVoiceChat.ChatError(Sender: TObject; const AMessage: string);
+procedure TfrmVoiceChat.IntelligenceVoiceChat1Error(Sender: TObject; AException: Exception);
 begin
-  lblStatus.Caption := AMessage;
+  lblStatus.Caption := AException.Message;
   lblStatus.Tag := 1;
-end;
-
-// Called in the recorder's own thread
-procedure TfrmVoiceChat.RecorderAudio(Sender: TObject; Data: TMemoryStream);
-begin
-  try
-    FVolume.Process(Data.Memory, Data.Size);
-    if not FMuted then
-      FChat.SendAudio(Data);
-  finally
-    Data.Free;
-  end;
 end;
 
 // Shows whether the microphone picks anything up
 procedure TfrmVoiceChat.tmrLevelTimer(Sender: TObject);
 begin
-  if Assigned(FChat) and (FChat.State = vcsConnected) and Assigned(FVolume) then
-    pbLevel.Position := FVolume.Level
-  else
-    pbLevel.Position := 0;
+  pbLevel.Position := IntelligenceVoiceChat1.MicrophoneLevel;
 end;
 
-procedure TfrmVoiceChat.ChatUserSpeaking(Sender: TObject; ASpeaking: Boolean);
+procedure TfrmVoiceChat.IntelligenceVoiceChat1UserSpeaking(Sender: TObject; ASpeaking: Boolean);
 begin
   lblStatus.Tag := 0;
   if ASpeaking then
@@ -258,7 +180,12 @@ begin
     lblStatus.Caption := 'Listening.';
 end;
 
-procedure TfrmVoiceChat.ChatTranscript(Sender: TObject; ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
+procedure TfrmVoiceChat.IntelligenceVoiceChat1Transcript(Sender: TObject; ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
+begin
+  ShowTurn(ASpeaker, AId, AText);
+end;
+
+procedure TfrmVoiceChat.ShowTurn(ASpeaker: TVoiceSpeaker; const AId, AText: string);
 var
   LTurn: TTurn;
   I: Integer;
@@ -298,14 +225,14 @@ begin
   SendMessage(mmoConversation.Handle, EM_SCROLLCARET, 0, 0);
 end;
 
-procedure TfrmVoiceChat.ChatFunctionCall(Sender: TObject; const AName, AArguments, AResult: string);
+procedure TfrmVoiceChat.IntelligenceVoiceChat1FunctionCall(Sender: TObject; const AName, AArguments, AResult: string);
 begin
   lblStatus.Caption := Format('Used %s: %s', [AName, AResult]);
 end;
 
 procedure TfrmVoiceChat.chkMuteClick(Sender: TObject);
 begin
-  FMuted := chkMute.Checked;
+  IntelligenceVoiceChat1.Muted := chkMute.Checked;
 end;
 
 procedure TfrmVoiceChat.btnSendClick(Sender: TObject);
@@ -313,9 +240,9 @@ var
   LText: string;
 begin
   LText := Trim(edtMessage.Text);
-  FChat.SendText(LText);
+  IntelligenceVoiceChat1.SendText(LText);
   // Typed messages do not come back as a transcript
-  ChatTranscript(FChat, vsUser, 'typed' + IntToStr(FTurns.Count), LText, True);
+  ShowTurn(vsUser, 'typed' + IntToStr(FTurns.Count), LText);
   edtMessage.Clear;
 end;
 
@@ -328,8 +255,8 @@ procedure TfrmVoiceChat.UpdateControls;
 var
   LIdle, LConnected: Boolean;
 begin
-  LIdle := not Assigned(FChat) or (FChat.State = vcsDisconnected);
-  LConnected := not LIdle and (FChat.State = vcsConnected);
+  LIdle := IntelligenceVoiceChat1.State = vcsDisconnected;
+  LConnected := IntelligenceVoiceChat1.State = vcsConnected;
   cbProvider.Enabled := LIdle;
   cbModel.Enabled := LIdle;
   cbVoice.Enabled := LIdle;

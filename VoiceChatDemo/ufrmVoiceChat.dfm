@@ -186,4 +186,24 @@ object frmVoiceChat: TfrmVoiceChat
     Left = 48
     Top = 160
   end
+  object IntelligenceConnection1: TIntelligenceConnection
+    Provider = 'OpenAI'
+    Left = 144
+    Top = 160
+  end
+  object IntelligenceVoiceChat1: TIntelligenceVoiceChat
+    Connection = IntelligenceConnection1
+    Instructions.Strings = (
+      'You are a friendly assistant in a spoken conversation. '
+      'Keep answers short and natural. '
+      'Use the current_time function when the date or time matters.')
+    OnStarted = IntelligenceVoiceChat1Started
+    OnStopped = IntelligenceVoiceChat1Stopped
+    OnTranscript = IntelligenceVoiceChat1Transcript
+    OnUserSpeaking = IntelligenceVoiceChat1UserSpeaking
+    OnFunctionCall = IntelligenceVoiceChat1FunctionCall
+    OnError = IntelligenceVoiceChat1Error
+    Left = 280
+    Top = 160
+  end
 end

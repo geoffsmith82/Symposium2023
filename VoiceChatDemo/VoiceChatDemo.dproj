@@ -62,6 +62,46 @@
             <Form>frmVoiceChat</Form>
             <FormType>dfm</FormType>
         </DCCReference>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.VoiceChat.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.Types.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.Providers.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.Providers.Builtin.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.Connection.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.OpenAICompatible.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.OpenAI.pas"/>
+        <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas"/>
+        <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas"/>
+        <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Azure.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Google.Gemini.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Groq.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.X.Ai.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.OpenRouter.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.DeepSeek.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.HuggingFace.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Mistral.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Ollama.pas"/>
+        <DCCReference Include="..\Libs\Embeddings\uEmbeddings.pas"/>
+        <DCCReference Include="..\Libs\Embeddings\uEmbeddings.OpenAI.pas"/>
+        <DCCReference Include="..\Libs\Embeddings\uEmbeddings.Microsoft.OpenAI.pas"/>
+        <DCCReference Include="..\Libs\Embeddings\uEmbeddings.Ollama.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uDALLe2.DTO.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.XAI.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Recraft.pas"/>
+        <DCCReference Include="..\Libs\Audio\uAudioPlayer.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.OpenAI.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uElevenLabs.Voices.DTO.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.ElevenLabs.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.Microsoft.Cognitive.Voices.DTO.pas"/>
+        <DCCReference Include="..\Libs\TextToSpeech\uTTS.Microsoft.Cognitive.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uSTT.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uSTT.OpenAI.Whisper.Online.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uSTT.Microsoft.pas"/>
+        <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Replicate.pas"/>
         <DCCReference Include="..\Libs\WebSocket\uSecureWebSocket.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.Realtime.pas"/>
