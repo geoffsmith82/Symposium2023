@@ -224,9 +224,21 @@ A blank means the feature is not implemented in this project. The provider itsel
   - Please feel free to raise issues about any questions you have about the code.  I know there is a lot to this project and lots to setup, so I would like to improve the documentation to make it easy for everyone to use all the parts of this project.
 
 ### Potential future areas of research/study
-  - Using Embeddings to search large datasets
-  - Using [Python4Delphi](https://github.com/pyscripter/python4delphi) to be able to call various Python AI libraries from Delphi.
-
+  - Speech
+    - Hold a natural spoken conversation using real-time speech-to-speech models
+    - Add live voice recognition from the microphone to the [Delphi components](#delphi-components), which currently transcribe audio files
+  - Embeddings
+    - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
+  - Agents and tools
+    - Use MCP servers from a Delphi application, as well as creating them
+    - Run MCP servers over HTTP, so they can be used from another computer
+    - Have agents work together, by letting the [Agent](./Agent) example hand tasks to other agents
+  - Language models
+    - Send PDF files and other documents to any provider that accepts them
+    - Keep track of tokens used and what they cost
+    - Add more providers, such as AWS Bedrock, Cohere and Together AI
+  - Python
+    - Use [Python4Delphi](https://github.com/pyscripter/python4delphi) to call Python AI libraries from Delphi
 
 ### Artificial Intelligence Related links
 
