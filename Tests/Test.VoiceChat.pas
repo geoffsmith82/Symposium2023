@@ -1,0 +1,847 @@
+unit Test.VoiceChat;
+
+// Checks the voice chat classes against the public documentation:
+//   OpenAI  https://developers.openai.com/api/docs/guides/realtime-conversations
+//   xAI     https://docs.x.ai/developers/model-capabilities/audio/speech-to-speech
+// A WebSocket server on 127.0.0.1 plays the provider: no key is used, nothing
+// is charged, and no microphone or speaker is needed.
+
+interface
+
+uses
+  System.SysUtils,
+  System.Classes,
+  System.JSON,
+  System.Generics.Collections,
+  OverbyteIcsHttpAppServer,
+  OverbyteIcsWebSocketCli,
+  OverbyteIcsWebSocketSrv,
+  DUnitX.TestFramework,
+  uAudioStream,
+  uVoiceChat;
+
+type
+  TVoiceServer = class
+  private
+    FServer: THttpAppSrv;
+    FClient: THttpWSSrvConn;
+    FReceived: TObjectList<TJSONObject>;
+    procedure ClientConnect(Sender, AClient: TObject; AError: Word);
+    procedure Handshake(AClient: THttpWSSrvConn; var AOK: Boolean; var AWelcome: string);
+    procedure FrameReceived(AClient: THttpWSSrvConn; const APacket: string; var AFrame: TWebSocketReceivedFrame);
+  public
+    Refuse: Boolean;
+    Silent: Boolean; // does not confirm the session
+    Path, Query, Authorization: string;
+    constructor Create;
+    destructor Destroy; override;
+    function URL: string;
+    procedure Pump;
+    procedure Say(const AMessage: string);
+    procedure Close(AReason: TWebSocketCloseReason; const AText: string);
+    // The messages of one type, or all of them for ''
+    function CountOf(const AType: string): Integer;
+    function Message(const AType: string; AIndex: Integer = 0): TJSONObject;
+    function Types: string;
+  end;
+
+  // A speaker that plays only as much as a test says
+  TFakeOutput = class(TInterfacedObject, IAudioStreamOutput)
+  public
+    Rate: Integer;
+    IsOpen: Boolean;
+    Given: Integer;
+    Heard: Int64;
+    Clears: Integer;
+    procedure Open(ASampleRate: Integer);
+    procedure Close;
+    procedure Play(const AData: TBytes);
+    procedure Clear;
+    function PlayedBytes: Int64;
+  end;
+
+  [TestFixture]
+  TVoiceChatTests = class
+  private
+    FServer: TVoiceServer;
+    FChat: TBaseVoiceChat;
+    FOutput: TFakeOutput;
+    FOutputRef: IAudioStreamOutput;
+    FLog: TStringList; // what the program was told, in order
+    FErrors: TStringList;
+    procedure Start(AClass: TVoiceChatClass; AConnect: Boolean = True);
+    procedure WaitFor(const ACondition: TFunc<Boolean>; const AWhat: string);
+    procedure WaitForSent(const AType: string; ACount: Integer = 1);
+    procedure Settle;
+    procedure Reply(const AId: string);
+    procedure Speak(const AReply, AItem: string; ABytes: Integer);
+    procedure NoteError(Sender: TObject; const AMessage: string);
+    procedure NoteTranscript(Sender: TObject; ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
+    procedure NoteConnected(Sender: TObject);
+    procedure NoteDisconnected(Sender: TObject);
+  public
+    [Setup] procedure Setup;
+    [TearDown] procedure TearDown;
+    [Test] procedure OpenAI_Session_Matches;
+    [Test] procedure XAI_Session_Matches;
+    [Test] procedure Sample_Rate_Must_Be_Supported;
+    [Test] procedure Audio_Is_Sent_Only_While_Connected;
+    [Test] procedure Turns_Are_Written_Down_In_Order;
+    [Test] procedure XAI_Transcript_Updates_Replace_Each_Other;
+    [Test] procedure Interruption_Tells_What_Was_Heard;
+    [Test] procedure Nothing_Is_Cut_From_What_Was_Heard;
+    [Test] procedure Interrupt_Cancels_Only_An_Unfinished_Reply;
+    [Test] procedure Text_Is_Sent_As_A_User_Turn;
+    [Test] procedure Functions_Are_Offered_And_Answered;
+    [Test] procedure A_Failing_Function_Is_Reported_To_The_Model;
+    [Test] procedure A_Cut_Off_Reply_Calls_Nothing;
+    [Test] procedure Large_Messages_Arrive_Whole;
+    [Test] procedure Refused_Connection_Is_Reported;
+    [Test] procedure Unreachable_Server_Is_Reported;
+    [Test] procedure Rejected_Settings_End_The_Conversation;
+    [Test] procedure Later_Errors_Do_Not_End_It;
+    [Test] procedure Close_Reason_Is_Reported;
+    [Test] procedure Can_Connect_Again;
+    [Test] procedure Disconnect_Does_Not_Wait_For_A_Slow_Server;
+    [Test] procedure Free_While_Talking_Is_Safe;
+    [Test] procedure Quiet_Microphone_Is_Made_Louder;
+    [Test] procedure Loud_Microphone_Is_Left_Alone;
+  end;
+
+implementation
+
+uses
+  System.NetEncoding,
+  System.Diagnostics,
+  IdContext,
+  IdTCPServer,
+  IdSocketHandle,
+  uAutoVolume,
+  uVoiceChat.OpenAI,
+  uVoiceChat.XAI;
+
+{ TVoiceServer }
+
+constructor TVoiceServer.Create;
+begin
+  inherited;
+  FReceived := TObjectList<TJSONObject>.Create(True);
+  FServer := THttpAppSrv.Create(nil);
+  FServer.Addr := '127.0.0.1';
+  FServer.Port := '0';
+  FServer.ClientClass := THttpWSSrvConn;
+  FServer.OnClientConnect := ClientConnect;
+  FServer.Start;
+end;
+
+destructor TVoiceServer.Destroy;
+begin
+  FServer.Stop;
+  FServer.Free;
+  FReceived.Free;
+  inherited;
+end;
+
+function TVoiceServer.URL: string;
+begin
+  Result := 'ws://127.0.0.1:' + FServer.WSocketServer.GetXPort + '/v1/realtime';
+end;
+
+procedure TVoiceServer.ClientConnect(Sender, AClient: TObject; AError: Word);
+begin
+  FClient := AClient as THttpWSSrvConn;
+  FClient.OnWSHandshake := Handshake;
+  FClient.OnWSFrameRcvd := FrameReceived;
+end;
+
+procedure TVoiceServer.Handshake(AClient: THttpWSSrvConn; var AOK: Boolean; var AWelcome: string);
+begin
+  Path := AClient.WSReqPage;
+  Query := AClient.WSReqParams;
+  Authorization := Trim(AClient.RequestHeader.Values['Authorization']);
+  AOK := not Refuse;
+end;
+
+procedure TVoiceServer.FrameReceived(AClient: THttpWSSrvConn; const APacket: string; var AFrame: TWebSocketReceivedFrame);
+var
+  LMessage: TJSONObject;
+begin
+  if AFrame.Kind <> wsfkText then
+    Exit;
+  LMessage := TJSONObject.ParseJSONValue(APacket) as TJSONObject;
+  FReceived.Add(LMessage);
+  if (LMessage.GetValue<string>('type') = 'session.update') and not Silent then
+    Say('{"type":"session.updated","session":{}}');
+end;
+
+procedure TVoiceServer.Pump;
+begin
+  FServer.ProcessMessages;
+end;
+
+procedure TVoiceServer.Say(const AMessage: string);
+begin
+  FClient.WSSendText(nil, AMessage);
+end;
+
+procedure TVoiceServer.Close(AReason: TWebSocketCloseReason; const AText: string);
+begin
+  FClient.WSClose(AReason, AText);
+end;
+
+function TVoiceServer.CountOf(const AType: string): Integer;
+var
+  LMessage: TJSONObject;
+begin
+  Result := 0;
+  for LMessage in FReceived do
+    if (AType = '') or (LMessage.GetValue<string>('type') = AType) then
+      Inc(Result);
+end;
+
+function TVoiceServer.Message(const AType: string; AIndex: Integer): TJSONObject;
+var
+  LMessage: TJSONObject;
+begin
+  for LMessage in FReceived do
+    if LMessage.GetValue<string>('type') = AType then
+    begin
+      if AIndex = 0 then
+        Exit(LMessage);
+      Dec(AIndex);
+    end;
+  raise Exception.CreateFmt('No %s was sent, only: %s', [AType, Types]);
+end;
+
+function TVoiceServer.Types: string;
+var
+  LMessage: TJSONObject;
+begin
+  Result := '';
+  for LMessage in FReceived do
+    Result := Trim(Result + ' ' + LMessage.GetValue<string>('type'));
+end;
+
+{ TFakeOutput }
+
+procedure TFakeOutput.Open(ASampleRate: Integer);
+begin
+  Rate := ASampleRate;
+  IsOpen := True;
+  Given := 0;
+  Heard := 0;
+end;
+
+procedure TFakeOutput.Close;
+begin
+  IsOpen := False;
+end;
+
+procedure TFakeOutput.Play(const AData: TBytes);
+begin
+  Inc(Given, Length(AData));
+end;
+
+procedure TFakeOutput.Clear;
+begin
+  Inc(Clears);
+end;
+
+function TFakeOutput.PlayedBytes: Int64;
+begin
+  Result := Heard;
+end;
+
+{ TVoiceChatTests }
+
+procedure TVoiceChatTests.Setup;
+begin
+  FServer := TVoiceServer.Create;
+  FLog := TStringList.Create;
+  FErrors := TStringList.Create;
+  FOutput := TFakeOutput.Create;
+  FOutputRef := FOutput;
+end;
+
+procedure TVoiceChatTests.TearDown;
+begin
+  FreeAndNil(FChat);
+  FOutputRef := nil;
+  FreeAndNil(FErrors);
+  FreeAndNil(FLog);
+  FreeAndNil(FServer);
+end;
+
+procedure TVoiceChatTests.NoteError(Sender: TObject; const AMessage: string);
+begin
+  FErrors.Add(AMessage);
+end;
+
+procedure TVoiceChatTests.NoteTranscript(Sender: TObject; ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
+const
+  NAMES: array[TVoiceSpeaker] of string = ('user', 'assistant');
+begin
+  FLog.Add(Format('%s %s "%s"%s', [NAMES[ASpeaker], AId, AText, StringOfChar('.', Ord(AFinal))]));
+end;
+
+procedure TVoiceChatTests.NoteConnected(Sender: TObject);
+begin
+  FLog.Add('connected');
+end;
+
+procedure TVoiceChatTests.NoteDisconnected(Sender: TObject);
+begin
+  FLog.Add('disconnected');
+end;
+
+procedure TVoiceChatTests.WaitFor(const ACondition: TFunc<Boolean>; const AWhat: string);
+var
+  LWatch: TStopwatch;
+begin
+  LWatch := TStopwatch.StartNew;
+  while not ACondition() do
+  begin
+    if LWatch.ElapsedMilliseconds > 5000 then
+      Assert.Fail(Format('Waited in vain for %s. Sent: %s. Errors: %s', [AWhat, FServer.Types, FErrors.CommaText]));
+    FServer.Pump;
+    CheckSynchronize(1);
+  end;
+end;
+
+procedure TVoiceChatTests.WaitForSent(const AType: string; ACount: Integer);
+begin
+  WaitFor(function: Boolean
+    begin
+      Result := FServer.CountOf(AType) >= ACount;
+    end, AType);
+end;
+
+// Long enough for anything that should not happen to have happened
+procedure TVoiceChatTests.Settle;
+var
+  LWatch: TStopwatch;
+begin
+  LWatch := TStopwatch.StartNew;
+  while LWatch.ElapsedMilliseconds < 120 do
+  begin
+    FServer.Pump;
+    CheckSynchronize(1);
+  end;
+end;
+
+procedure TVoiceChatTests.Start(AClass: TVoiceChatClass; AConnect: Boolean);
+begin
+  FChat := AClass.Create('test-key');
+  FChat.BaseURL := FServer.URL;
+  FChat.Output := FOutputRef;
+  FChat.OnError := NoteError;
+  FChat.OnTranscript := NoteTranscript;
+  FChat.OnConnected := NoteConnected;
+  FChat.OnDisconnected := NoteDisconnected;
+  if not AConnect then
+    Exit;
+  FChat.Connect;
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsConnected;
+    end, 'the connection');
+end;
+
+procedure TVoiceChatTests.Reply(const AId: string);
+begin
+  FServer.Say('{"type":"response.created","response":{"id":"' + AId + '","status":"in_progress"}}');
+end;
+
+procedure TVoiceChatTests.Speak(const AReply, AItem: string; ABytes: Integer);
+var
+  LSound: TBytes;
+begin
+  SetLength(LSound, ABytes);
+  FServer.Say(Format('{"type":"response.output_audio.delta","response_id":"%s","item_id":"%s","content_index":0,"delta":"%s"}',
+    [AReply, AItem, TNetEncoding.Base64.EncodeBytesToString(LSound).Replace(sLineBreak, '')]));
+end;
+
+procedure TVoiceChatTests.OpenAI_Session_Matches;
+var
+  LSession: TJSONObject;
+begin
+  Start(TOpenAIVoiceChat, False);
+  FChat.Instructions := 'Be brief.';
+  FChat.Voice := 'cedar';
+  FChat.Connect;
+  WaitForSent('session.update');
+  Assert.AreEqual('/v1/realtime', FServer.Path);
+  Assert.AreEqual('model=gpt-realtime-2.1', FServer.Query);
+  Assert.AreEqual('Bearer test-key', FServer.Authorization);
+
+  LSession := FServer.Message('session.update').GetValue<TJSONObject>('session');
+  Assert.AreEqual('realtime', LSession.GetValue<string>('type'));
+  Assert.AreEqual('Be brief.', LSession.GetValue<string>('instructions'));
+  Assert.AreEqual('["audio"]', LSession.GetValue<TJSONArray>('output_modalities').ToJSON);
+  Assert.AreEqual('audio/pcm', LSession.GetValue<string>('audio.input.format.type'));
+  Assert.AreEqual(24000, LSession.GetValue<Integer>('audio.input.format.rate'));
+  Assert.AreEqual('semantic_vad', LSession.GetValue<string>('audio.input.turn_detection.type'));
+  Assert.AreEqual('gpt-transcribe', LSession.GetValue<string>('audio.input.transcription.model'));
+  Assert.AreEqual(24000, LSession.GetValue<Integer>('audio.output.format.rate'));
+  Assert.AreEqual('cedar', LSession.GetValue<string>('audio.output.voice'));
+  Assert.IsNull(LSession.GetValue('tools'), 'there are none');
+end;
+
+procedure TVoiceChatTests.XAI_Session_Matches;
+var
+  LSession: TJSONObject;
+begin
+  Start(TXAIVoiceChat, False);
+  FChat.SampleRate := 16000;
+  FChat.Connect;
+  WaitForSent('session.update');
+  Assert.AreEqual('model=grok-voice-latest', FServer.Query);
+  Assert.AreEqual('Bearer test-key', FServer.Authorization);
+
+  LSession := FServer.Message('session.update').GetValue<TJSONObject>('session');
+  Assert.AreEqual('eve', LSession.GetValue<string>('voice'));
+  Assert.AreEqual('server_vad', LSession.GetValue<string>('turn_detection.type'));
+  Assert.AreEqual(16000, LSession.GetValue<Integer>('audio.input.format.rate'));
+  Assert.AreEqual(16000, LSession.GetValue<Integer>('audio.output.format.rate'));
+  Assert.AreEqual('grok-transcribe', LSession.GetValue<string>('audio.input.transcription.model'));
+  Assert.AreEqual(16000, FOutput.Rate, 'the speaker has to match');
+end;
+
+procedure TVoiceChatTests.Sample_Rate_Must_Be_Supported;
+begin
+  Start(TOpenAIVoiceChat, False);
+  Assert.WillRaise(procedure
+    begin
+      FChat.SampleRate := 16000;
+    end, EVoiceChatError);
+  Assert.AreEqual(24000, FChat.SampleRate);
+end;
+
+procedure TVoiceChatTests.Audio_Is_Sent_Only_While_Connected;
+var
+  LSound: TBytes;
+  LThread: TThread;
+  I: Integer;
+begin
+  SetLength(LSound, 4800);
+  for I := 0 to High(LSound) do
+    LSound[I] := Byte(I * 7);
+  Start(TOpenAIVoiceChat, False);
+  FChat.SendAudio(LSound);
+  FChat.Connect;
+  FChat.SendAudio(LSound);
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsConnected;
+    end, 'the connection');
+  Settle;
+  Assert.AreEqual(0, FServer.CountOf('input_audio_buffer.append'), 'sent too soon');
+
+  // A recorder calls from a thread of its own
+  LThread := TThread.CreateAnonymousThread(procedure
+    begin
+      FChat.SendAudio(LSound);
+    end);
+  LThread.Start;
+  WaitForSent('input_audio_buffer.append');
+  Assert.AreEqual(LSound, TNetEncoding.Base64.DecodeStringToBytes(
+    FServer.Message('input_audio_buffer.append').GetValue<string>('audio')));
+
+  FChat.Disconnect;
+  FChat.SendAudio(LSound);
+  Settle;
+  Assert.AreEqual(1, FServer.CountOf('input_audio_buffer.append'));
+end;
+
+procedure TVoiceChatTests.Turns_Are_Written_Down_In_Order;
+begin
+  Start(TOpenAIVoiceChat);
+  FServer.Say('{"type":"input_audio_buffer.speech_started","item_id":"u1","audio_start_ms":0}');
+  FServer.Say('{"type":"input_audio_buffer.speech_stopped","item_id":"u1","audio_end_ms":900}');
+  FServer.Say('{"type":"input_audio_buffer.committed","item_id":"u1"}');
+  Reply('r1');
+  FServer.Say('{"type":"response.output_audio_transcript.delta","response_id":"r1","item_id":"a1","delta":"Good "}');
+  FServer.Say('{"type":"conversation.item.input_audio_transcription.completed","item_id":"u1","transcript":"Hello"}');
+  FServer.Say('{"type":"response.output_audio_transcript.delta","response_id":"r1","item_id":"a1","delta":"day"}');
+  FServer.Say('{"type":"response.output_audio_transcript.done","response_id":"r1","item_id":"a1","transcript":"Good day"}');
+  WaitFor(function: Boolean
+    begin
+      Result := FLog.Count >= 6;
+    end, 'the transcripts');
+  Assert.AreEqual('connected|user u1 ""|assistant a1 "Good "|user u1 "Hello".|assistant a1 "Good day"|assistant a1 "Good day".',
+    string.Join('|', FLog.ToStringArray));
+end;
+
+procedure TVoiceChatTests.XAI_Transcript_Updates_Replace_Each_Other;
+begin
+  Start(TXAIVoiceChat);
+  FServer.Say('{"type":"conversation.item.input_audio_transcription.updated","item_id":"u1","transcript":"I scream"}');
+  FServer.Say('{"type":"conversation.item.input_audio_transcription.updated","item_id":"u1","transcript":"Ice cream please"}');
+  FServer.Say('{"type":"conversation.item.input_audio_transcription.completed","item_id":"u1","transcript":"Ice cream please","status":"in_progress"}');
+  FServer.Say('{"type":"conversation.item.input_audio_transcription.completed","item_id":"u1","transcript":"Ice cream, please"}');
+  WaitFor(function: Boolean
+    begin
+      Result := FLog.Count >= 5;
+    end, 'the transcripts');
+  Assert.AreEqual('connected|user u1 "I scream"|user u1 "Ice cream please"|user u1 "Ice cream please"|user u1 "Ice cream, please".',
+    string.Join('|', FLog.ToStringArray));
+end;
+
+procedure TVoiceChatTests.Interruption_Tells_What_Was_Heard;
+begin
+  Start(TOpenAIVoiceChat);
+  Reply('r1');
+  Speak('r1', 'a1', 48000); // a second
+  Speak('r1', 'a2', 48000);
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given = 96000;
+    end, 'the sound');
+  FOutput.Heard := 48000 + 12000; // all of the first, a quarter of the second
+
+  FServer.Say('{"type":"input_audio_buffer.speech_started","item_id":"u1"}');
+  WaitForSent('conversation.item.truncate');
+  Assert.AreEqual(1, FOutput.Clears);
+  Assert.AreEqual('a2', FServer.Message('conversation.item.truncate').GetValue<string>('item_id'));
+  Assert.AreEqual(250, FServer.Message('conversation.item.truncate').GetValue<Integer>('audio_end_ms'));
+  Assert.AreEqual(0, FServer.Message('conversation.item.truncate').GetValue<Integer>('content_index'));
+
+  // The rest of that answer was on its way. The next one counts from its start.
+  Speak('r1', 'a2', 4800);
+  Reply('r2');
+  Speak('r2', 'a3', 9600);
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given >= 105600;
+    end, 'the next answer');
+  Assert.AreEqual(105600, FOutput.Given, 'the stopped answer went on');
+  FOutput.Heard := FOutput.Heard + 4800;
+  FServer.Say('{"type":"input_audio_buffer.speech_started","item_id":"u2"}');
+  WaitForSent('conversation.item.truncate', 2);
+  Settle;
+  Assert.AreEqual(2, FServer.CountOf('conversation.item.truncate'));
+  Assert.AreEqual('a3', FServer.Message('conversation.item.truncate', 1).GetValue<string>('item_id'));
+  Assert.AreEqual(100, FServer.Message('conversation.item.truncate', 1).GetValue<Integer>('audio_end_ms'));
+  Assert.AreEqual(0, FServer.CountOf('response.cancel'), 'the server does that itself');
+end;
+
+procedure TVoiceChatTests.Nothing_Is_Cut_From_What_Was_Heard;
+begin
+  Start(TOpenAIVoiceChat);
+  Reply('r1');
+  Speak('r1', 'a1', 4800);
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given = 4800;
+    end, 'the sound');
+  FOutput.Heard := 4800;
+  FServer.Say('{"type":"input_audio_buffer.speech_started","item_id":"u1"}');
+  Settle;
+  Assert.AreEqual(1, FOutput.Clears);
+  Assert.AreEqual(0, FServer.CountOf('conversation.item.truncate'));
+end;
+
+procedure TVoiceChatTests.Interrupt_Cancels_Only_An_Unfinished_Reply;
+begin
+  Start(TOpenAIVoiceChat);
+  FChat.Interrupt;
+  Settle;
+  Assert.AreEqual('session.update', FServer.Types);
+
+  Reply('r1');
+  Speak('r1', 'a1', 4800);
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given = 4800;
+    end, 'the sound');
+  FChat.Interrupt;
+  WaitForSent('conversation.item.truncate');
+  Assert.AreEqual('session.update response.cancel conversation.item.truncate', FServer.Types);
+
+  // The answer was finished after all
+  FServer.Say('{"type":"error","error":{"code":"response_cancel_not_active","message":"No active response"}}');
+  FServer.Say('{"type":"response.done","response":{"id":"r1","status":"cancelled","output":[]}}');
+  Settle;
+  Assert.AreEqual(0, FErrors.Count);
+  FChat.Interrupt;
+  Settle;
+  Assert.AreEqual(1, FServer.CountOf('response.cancel'));
+end;
+
+procedure TVoiceChatTests.Text_Is_Sent_As_A_User_Turn;
+var
+  LItem: TJSONObject;
+begin
+  Start(TOpenAIVoiceChat);
+  FChat.SendText('Caf'#$00E9' "open"?');
+  WaitForSent('response.create');
+  Assert.AreEqual('session.update conversation.item.create response.create', FServer.Types);
+  LItem := FServer.Message('conversation.item.create').GetValue<TJSONObject>('item');
+  Assert.AreEqual('message', LItem.GetValue<string>('type'));
+  Assert.AreEqual('user', LItem.GetValue<string>('role'));
+  Assert.AreEqual('input_text', LItem.GetValue<string>('content[0].type'));
+  Assert.AreEqual('Caf'#$00E9' "open"?', LItem.GetValue<string>('content[0].text'));
+end;
+
+procedure TVoiceChatTests.Functions_Are_Offered_And_Answered;
+var
+  LTool: TJSONObject;
+begin
+  Start(TOpenAIVoiceChat, False);
+  FChat.Functions.RegisterFunction('get_time', 'The time in a city',
+    TJSONObject.ParseJSONValue('{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}') as TJSONObject,
+    function(const AArguments: TJSONObject): string
+    begin
+      Result := 'noon in ' + AArguments.GetValue<string>('city');
+    end);
+  FChat.Connect;
+  WaitForSent('session.update');
+  LTool := FServer.Message('session.update').GetValue<TJSONObject>('session.tools[0]');
+  Assert.AreEqual('function', LTool.GetValue<string>('type'));
+  Assert.AreEqual('get_time', LTool.GetValue<string>('name'), 'not inside another object');
+  Assert.AreEqual('The time in a city', LTool.GetValue<string>('description'));
+  Assert.AreEqual('string', LTool.GetValue<string>('parameters.properties.city.type'));
+
+  // The first is announced twice, the second only at the end
+  Reply('r1');
+  FServer.Say('{"type":"response.function_call_arguments.done","response_id":"r1","item_id":"f1","call_id":"c1","name":"get_time","arguments":"{\"city\":\"Perth\"}"}');
+  FServer.Say('{"type":"response.done","response":{"id":"r1","status":"completed","output":[' +
+    '{"type":"function_call","call_id":"c1","name":"get_time","arguments":"{\"city\":\"Perth\"}"},' +
+    '{"type":"function_call","call_id":"c2","name":"get_time","arguments":"{\"city\":\"Hobart\"}"}]}}');
+  WaitForSent('response.create');
+  Settle;
+  Assert.AreEqual('session.update conversation.item.create conversation.item.create response.create', FServer.Types);
+  Assert.AreEqual('function_call_output', FServer.Message('conversation.item.create').GetValue<string>('item.type'));
+  Assert.AreEqual('c1', FServer.Message('conversation.item.create').GetValue<string>('item.call_id'));
+  Assert.AreEqual('noon in Perth', FServer.Message('conversation.item.create').GetValue<string>('item.output'));
+  Assert.AreEqual('c2', FServer.Message('conversation.item.create', 1).GetValue<string>('item.call_id'));
+  Assert.AreEqual('noon in Hobart', FServer.Message('conversation.item.create', 1).GetValue<string>('item.output'));
+end;
+
+procedure TVoiceChatTests.A_Failing_Function_Is_Reported_To_The_Model;
+begin
+  Start(TXAIVoiceChat);
+  Reply('r1');
+  FServer.Say('{"type":"response.function_call_arguments.done","call_id":"c1","name":"unknown","arguments":"{}"}');
+  FServer.Say('{"type":"response.done","response":{"id":"r1","status":"completed"}}');
+  WaitForSent('response.create');
+  Assert.StartsWith('Error: ', FServer.Message('conversation.item.create').GetValue<string>('item.output'));
+  Assert.AreEqual(Ord(vcsConnected), Ord(FChat.State));
+end;
+
+procedure TVoiceChatTests.A_Cut_Off_Reply_Calls_Nothing;
+begin
+  Start(TOpenAIVoiceChat);
+  Reply('r1');
+  FServer.Say('{"type":"response.function_call_arguments.done","call_id":"c1","name":"get_time","arguments":"{\"ci"}');
+  FServer.Say('{"type":"response.done","response":{"id":"r1","status":"cancelled","output":[]}}');
+  Settle;
+  Assert.AreEqual('session.update', FServer.Types);
+  Assert.AreEqual(0, FErrors.Count);
+end;
+
+procedure TVoiceChatTests.Large_Messages_Arrive_Whole;
+begin
+  Start(TOpenAIVoiceChat);
+  Reply('r1');
+  Speak('r1', 'a1', 300000);
+  Speak('r1', 'a1', 200);
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given = 300200;
+    end, 'the sound');
+  Assert.AreEqual(300200, FOutput.Given);
+end;
+
+procedure TVoiceChatTests.Refused_Connection_Is_Reported;
+begin
+  FServer.Refuse := True;
+  Start(TOpenAIVoiceChat, False);
+  FChat.Connect;
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsDisconnected;
+    end, 'the refusal');
+  Assert.AreEqual(1, FErrors.Count);
+  Assert.Contains(FErrors[0], 'OpenAI refused the connection');
+  Assert.AreEqual('disconnected', FLog.CommaText);
+  Assert.IsFalse(FOutput.IsOpen);
+end;
+
+procedure TVoiceChatTests.Unreachable_Server_Is_Reported;
+begin
+  Start(TXAIVoiceChat, False);
+  FChat.BaseURL := 'ws://127.0.0.1:1/v1/realtime'; // nothing listens there
+  FChat.Connect;
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsDisconnected;
+    end, 'the failure');
+  Assert.AreEqual(1, FErrors.Count);
+  Assert.Contains(FErrors[0], 'xAI Grok could not be reached');
+end;
+
+procedure TVoiceChatTests.Rejected_Settings_End_The_Conversation;
+begin
+  FServer.Silent := True;
+  Start(TOpenAIVoiceChat, False);
+  FChat.Connect;
+  WaitForSent('session.update');
+  FServer.Say('{"type":"error","error":{"type":"invalid_request_error","code":"invalid_value","message":"Invalid voice"}}');
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsDisconnected;
+    end, 'the end');
+  Assert.AreEqual('OpenAI: Invalid voice', FErrors.Text.Trim);
+  Assert.AreEqual('disconnected', FLog.CommaText);
+end;
+
+procedure TVoiceChatTests.Later_Errors_Do_Not_End_It;
+begin
+  Start(TOpenAIVoiceChat);
+  FServer.Say('{"type":"error","error":{"message":"Something small"}}');
+  FServer.Say('{"type":"response.done","response":{"id":"r1","status":"failed","status_details":{"error":{"message":"Quota used up"}}}}');
+  FServer.Say('not json');
+  FServer.Say('{"type":"something.new"}');
+  Settle;
+  Assert.AreEqual('OpenAI: Something small|OpenAI could not answer: Quota used up', string.Join('|', FErrors.ToStringArray));
+  Assert.AreEqual(Ord(vcsConnected), Ord(FChat.State));
+end;
+
+procedure TVoiceChatTests.Close_Reason_Is_Reported;
+begin
+  Start(TOpenAIVoiceChat);
+  FServer.Close(wscrGoingAway, 'session limit reached');
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsDisconnected;
+    end, 'the end');
+  Assert.AreEqual(1, FErrors.Count);
+  Assert.Contains(FErrors[0], 'session limit reached');
+end;
+
+procedure TVoiceChatTests.Can_Connect_Again;
+begin
+  Start(TOpenAIVoiceChat);
+  FChat.Disconnect;
+  FChat.Disconnect;
+  FChat.Connect;
+  FChat.Connect;
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsConnected;
+    end, 'the second connection');
+  Assert.AreEqual('connected,disconnected,connected', FLog.CommaText);
+  Assert.AreEqual(0, FErrors.Count);
+  Assert.IsTrue(FOutput.IsOpen);
+end;
+
+type
+  TSlowServer = class
+    procedure Execute(AContext: TIdContext);
+  end;
+
+procedure TSlowServer.Execute(AContext: TIdContext);
+begin
+  Sleep(20); // takes the connection and never answers
+  AContext.Connection.CheckForGracefulDisconnect(False);
+end;
+
+procedure TVoiceChatTests.Disconnect_Does_Not_Wait_For_A_Slow_Server;
+var
+  LSlow: TSlowServer;
+  LListener: TIdTCPServer;
+  LBinding: TIdSocketHandle;
+  LWatch: TStopwatch;
+begin
+  LSlow := TSlowServer.Create;
+  LListener := TIdTCPServer.Create(nil);
+  try
+    LBinding := LListener.Bindings.Add;
+    LBinding.IP := '127.0.0.1';
+    LBinding.Port := 0;
+    LListener.OnExecute := LSlow.Execute;
+    LListener.Active := True;
+    Start(TOpenAIVoiceChat, False);
+    FChat.BaseURL := Format('ws://127.0.0.1:%d/', [LListener.Bindings[0].Port]);
+    FChat.Connect;
+    Settle;
+    Assert.AreEqual(Ord(vcsConnecting), Ord(FChat.State));
+    LWatch := TStopwatch.StartNew;
+    FChat.Disconnect;
+    Assert.IsTrue(LWatch.ElapsedMilliseconds < 1000, 'the program would hang');
+    Assert.AreEqual(0, FErrors.Count);
+  finally
+    FreeAndNil(FChat);
+    LListener.Active := False;
+    LListener.Free;
+    LSlow.Free;
+  end;
+end;
+
+procedure TVoiceChatTests.Free_While_Talking_Is_Safe;
+var
+  I: Integer;
+begin
+  Start(TOpenAIVoiceChat);
+  Reply('r1');
+  for I := 1 to 50 do
+    Speak('r1', 'a1', 4800);
+  FServer.Pump;
+  Sleep(50);
+  FLog.Clear;
+  FreeAndNil(FChat);
+  Settle;
+  Assert.AreEqual(0, FLog.Count, 'an event after the end');
+  Assert.IsFalse(FOutput.IsOpen);
+end;
+
+// Puts pieces of 100 ms with this peak through it. Returns the last peak.
+function PeakAfter(AVolume: TAutoVolume; APeak, APieces: Integer): Integer;
+var
+  LSound: array[0..2399] of SmallInt;
+  I, J: Integer;
+begin
+  Result := 0;
+  for J := 1 to APieces do
+  begin
+    for I := 0 to High(LSound) do
+      LSound[I] := Round(APeak * Sin(I * Pi / 20));
+    AVolume.Process(@LSound, SizeOf(LSound));
+    Result := 0;
+    for I := 0 to High(LSound) do
+      if Abs(Integer(LSound[I])) > Result then
+        Result := Abs(Integer(LSound[I]));
+  end;
+end;
+
+procedure TVoiceChatTests.Quiet_Microphone_Is_Made_Louder;
+var
+  LVolume: TAutoVolume;
+begin
+  LVolume := TAutoVolume.Create;
+  try
+    Assert.IsTrue(PeakAfter(LVolume, 1500, 1) > 10000, 'the first word counts');
+    Assert.IsTrue(PeakAfter(LVolume, 20000, 1) <= 20000, 'a sudden loud word is distorted');
+    Assert.IsTrue(PeakAfter(LVolume, 1500, 1) < 3000, 'a pause changes little');
+    Assert.IsTrue(PeakAfter(LVolume, 1500, 300) > 10000, 'it recovers');
+    Assert.AreEqual(0, PeakAfter(LVolume, 0, 1000));
+  finally
+    LVolume.Free;
+  end;
+end;
+
+procedure TVoiceChatTests.Loud_Microphone_Is_Left_Alone;
+var
+  LVolume: TAutoVolume;
+begin
+  LVolume := TAutoVolume.Create;
+  try
+    Assert.AreEqual(30000, PeakAfter(LVolume, 30000, 3));
+    Assert.AreEqual(91, LVolume.Level);
+  finally
+    LVolume.Free;
+  end;
+end;
+
+end.

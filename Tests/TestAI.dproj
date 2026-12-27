@@ -188,6 +188,14 @@
         <DCCReference Include="Test.ApiDocs.MCP.pas"/>
         <DCCReference Include="Test.ApiDocs.Speech.pas"/>
         <DCCReference Include="Test.Speech.Playback.pas"/>
+        <DCCReference Include="Test.VoiceChat.pas"/>
+        <DCCReference Include="..\Libs\Audio\uAudioStream.pas"/>
+        <DCCReference Include="..\Libs\Audio\uAudioStream.Windows.pas"/>
+        <DCCReference Include="..\Libs\Audio\uAutoVolume.pas"/>
+        <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.pas"/>
+        <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.Realtime.pas"/>
+        <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.OpenAI.pas"/>
+        <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.XAI.pas"/>
         <DCCReference Include="Test.ApiDocs.Services.pas"/>
         <DCCReference Include="Test.ApiDocs.GeminiImages.pas"/>
         <DCCReference Include="..\DelphiIdeProxy\uOpenAIRelay.pas"/>

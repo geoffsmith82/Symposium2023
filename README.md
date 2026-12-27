@@ -59,6 +59,8 @@ The example programs below is an attempt to demonstrate the capabilities availab
   - [VoiceRecognition](./VoiceRecognition)
     - Convert speech to text in real-time straight from your microphone, feed it to OpenAI's GPT and have the response read back to you.
     ![image](./VoiceRecognition/screenshot-hal9000.png)
+  - [VoiceChatDemo](./VoiceChatDemo)
+    - Hold a spoken conversation with OpenAI or Grok using their real-time voice models, and interrupt them while they talk.
   - [Talk](./Talk)
     - Try the various Text to Speech API's and the different voices available (FMX).
   - [SpeechToTextDemo](./SpeechToTextDemo)
@@ -149,6 +151,10 @@ To use the components in the form designer, open the packages in [Libs/Intellige
 
 - **[TBubbleText](./Libs/Bubble)** - a VCL chat bubble, used by VoiceRecognition to display the conversation.
 
+#### Voice chat classes
+
+[TBaseVoiceChat](./Libs/VoiceChat/uVoiceChat.pas) holds a spoken conversation with a real-time voice model. A program uses it the same way whichever provider is behind it: `TOpenAIVoiceChat` or `TXAIVoiceChat`. It reports what both sides say, stops talking when it is interrupted, and can call Delphi functions. [VoiceChatDemo](./VoiceChatDemo) shows how to use it.
+
 ### Project Supports LLM Features
 
 | Provider | Streaming | Vision Support | Function Calling | Structured Outputs | Image Generation | Audio Output |
@@ -183,11 +189,11 @@ A blank means the feature is not implemented in this project. The provider itsel
 ### Providers Used/Available
 
 #### Several services
-  - [OpenAI](https://platform.openai.com) - LLM, Embeddings, Image Generation, Text to Speech, Speech to Text
+  - [OpenAI](https://platform.openai.com) - LLM, Embeddings, Image Generation, Text to Speech, Speech to Text, Voice Chat
   - Google - [Gemini](https://ai.google.dev) LLM and Image Generation, [Text to Speech](https://cloud.google.com/text-to-speech), [Speech to Text](https://cloud.google.com/speech-to-text), [Translate](https://cloud.google.com/translate), [Face Detection](https://cloud.google.com/vision), Custom Search (Google closes this service on 1 January 2027)
   - Microsoft Azure - [OpenAI models](https://azure.microsoft.com/en-us/products/ai-foundry/models/openai) and Embeddings, [Text to Speech, Speech to Text](https://azure.microsoft.com/en-us/products/ai-foundry/tools/speech), [Translate](https://azure.microsoft.com/en-us/products/ai-foundry/tools/translator), Face Detection
   - Amazon - [Text to Speech](https://aws.amazon.com/polly/), [Translate](https://aws.amazon.com/translate/)
-  - [xAI](https://x.ai) - Grok LLM, Image Generation
+  - [xAI](https://x.ai) - Grok LLM, Image Generation, Voice Chat
 
 #### LLM
   - [Anthropic](https://www.anthropic.com) - Claude models
@@ -225,7 +231,7 @@ A blank means the feature is not implemented in this project. The provider itsel
 
 ### Potential future areas of research/study
   - Speech
-    - Hold a natural spoken conversation using real-time speech-to-speech models
+    - Add more providers to the [voice chat classes](#voice-chat-classes), such as Gemini Live and Azure, and make a Delphi component from them
     - Add live voice recognition from the microphone to the [Delphi components](#delphi-components), which currently transcribe audio files
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
@@ -283,7 +289,7 @@ You only need the libraries for the projects you want to build.
 | Library | Needed by | Where to get it |
 |---------|-----------|-----------------|
 | [PasDantic](https://github.com/geoffsmith82/PasDantic) | Every project that uses an LLM, and the [Delphi components](#delphi-components) | GitHub, or the `geoffsmith82.PasDantic` package in [DPM](https://github.com/DelphiPackageManager/DPM) |
-| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | VoiceRecognition and the tests, for WebSockets | GetIt, or the ICS website |
+| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | VoiceChatDemo, VoiceRecognition and the tests, for WebSockets | GetIt, or the ICS website |
 | [aws-sdk-delphi](https://github.com/landgraf-dev/aws-sdk-delphi) | DelphiChatGPT, Talk, TestAPIs, Translate, VoiceRecognition, Weather and the tests, for Amazon services | Git submodule |
 | [DelphiMVCFramework](https://github.com/danieleteti/delphimvcframework) | ChatGPTAction and DelphiIdeProxy | Git submodule |
 | [DOSCommand](https://github.com/TurboPack/DOSCommand) | ChatGPTAction | GetIt, or GitHub |

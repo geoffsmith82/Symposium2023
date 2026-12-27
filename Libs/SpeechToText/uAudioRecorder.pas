@@ -29,6 +29,8 @@ type
     procedure AllocateBuffer(var Buf: TWaveHdr);
     procedure FreeBuffer(var Buf: TWaveHdr);
     procedure ProcessBuffer(const Buffer: TWaveHdr);
+    function GetSampleRate: Integer;
+    procedure SetSampleRate(const Value: Integer);
   public
     constructor Create;
     destructor Destroy; override;
@@ -36,6 +38,8 @@ type
     procedure SelectDevice(DeviceID: UINT);
     procedure Start;
     procedure Stop;
+    // Takes effect at the next Start
+    property SampleRate: Integer read GetSampleRate write SetSampleRate;
     property OnAudioData: TAudioDataEvent read FOnAudioData write FOnAudioData;
   end;
 
@@ -96,6 +100,17 @@ begin
   FStream.Free;
   inherited;
 end;
+function TAudioRecorder.GetSampleRate: Integer;
+begin
+  Result := FWaveFormat.nSamplesPerSec;
+end;
+
+procedure TAudioRecorder.SetSampleRate(const Value: Integer);
+begin
+  FWaveFormat.nSamplesPerSec := Value;
+  FWaveFormat.nAvgBytesPerSec := FWaveFormat.nSamplesPerSec * FWaveFormat.nBlockAlign;
+end;
+
 procedure TAudioRecorder.SelectDevice(DeviceID: UINT);
 begin
   FSelectedDeviceID := DeviceID;
@@ -123,9 +138,11 @@ end;
 procedure TAudioRecorder.AllocateBuffer(var Buf: TWaveHdr);
 var
   mmResult: UINT;
+  BufferSize: Integer;
 begin
-  GetMem(Buf.lpData, 3200);
-  Buf.dwBufferLength := 3200;
+  BufferSize := FWaveFormat.nSamplesPerSec div 10 * FWaveFormat.nBlockAlign; // 100 ms
+  GetMem(Buf.lpData, BufferSize);
+  Buf.dwBufferLength := BufferSize;
   Buf.dwFlags := 0;
 
   mmResult := waveInPrepareHeader(FHandle, @Buf, SizeOf(TWaveHdr));
