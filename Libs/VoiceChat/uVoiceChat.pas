@@ -129,6 +129,8 @@ type
     class function Voices: TArray<string>; virtual; abstract;
     class function SampleRates: TArray<Integer>; virtual; abstract;
 
+    // Settings that only one provider has, as name=value; the others ignore them
+    procedure ApplySettings(ASettings: TStrings); virtual;
     // Returns at once; OnConnected or OnError follows
     procedure Connect;
     procedure Disconnect;
@@ -457,12 +459,19 @@ begin
   FStoppedReply := '';
 end;
 
+procedure TBaseVoiceChat.ApplySettings(ASettings: TStrings);
+begin
+  // Most need none
+end;
+
 procedure TBaseVoiceChat.Connect;
 begin
   if FState <> vcsDisconnected then
     Exit;
   if FApiKey = '' then
     raise EVoiceChatError.CreateFmt('An API key is needed for %s', [ProviderName]);
+  if FBaseURL = '' then
+    raise EVoiceChatError.CreateFmt('The address of %s is not set', [ProviderName]);
   ResetConversation;
   SetAccepting(False);
   if Assigned(FOutput) then

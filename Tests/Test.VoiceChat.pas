@@ -33,7 +33,7 @@ type
   public
     Refuse: Boolean;
     Silent: Boolean; // does not confirm the session
-    Path, Query, Authorization, GoogleKey: string;
+    Path, Query, Authorization, GoogleKey, AzureKey: string;
     constructor Create;
     destructor Destroy; override;
     function URL: string;
@@ -87,6 +87,10 @@ type
     [TearDown] procedure TearDown;
     [Test] procedure OpenAI_Session_Matches;
     [Test] procedure XAI_Session_Matches;
+    [Test] procedure Azure_Session_Matches;
+    [Test] procedure Azure_Address_Comes_From_The_Endpoint;
+    [Test] procedure Azure_Can_Leave_Out_Transcription;
+    [Test] procedure Failed_Transcription_Is_Reported_Once;
     [Test] procedure Sample_Rate_Must_Be_Supported;
     [Test] procedure Audio_Is_Sent_Only_While_Connected;
     [Test] procedure Turns_Are_Written_Down_In_Order;
@@ -128,6 +132,7 @@ uses
   IdTCPServer,
   IdSocketHandle,
   uAutoVolume,
+  uVoiceChat.Azure,
   uVoiceChat.Gemini,
   uVoiceChat.OpenAI,
   uVoiceChat.XAI;
@@ -179,6 +184,7 @@ begin
   Path := AClient.WSReqPage;
   Query := AClient.WSReqParams;
   Authorization := Trim(AClient.RequestHeader.Values['Authorization']);
+  AzureKey := Trim(AClient.RequestHeader.Values['api-key']);
   GoogleKey := Trim(AClient.RequestHeader.Values['x-goog-api-key']);
   AOK := not Refuse;
 end;
@@ -440,6 +446,76 @@ begin
   Assert.AreEqual(16000, LSession.GetValue<Integer>('audio.output.format.rate'));
   Assert.AreEqual('grok-transcribe', LSession.GetValue<string>('audio.input.transcription.model'));
   Assert.AreEqual(16000, FOutput.Rate, 'the speaker has to match');
+end;
+
+// https://learn.microsoft.com/azure/foundry/openai/how-to/realtime-audio-websockets
+procedure TVoiceChatTests.Azure_Session_Matches;
+var
+  LSession: TJSONObject;
+begin
+  Start(TAzureVoiceChat, False);
+  FChat.Model := 'my deployment';
+  (FChat as TAzureVoiceChat).TranscriptionDeployment := 'my-transcriber';
+  FChat.Connect;
+  WaitForSent('session.update');
+  Assert.AreEqual('test-key', FServer.AzureKey);
+  Assert.AreEqual('', FServer.Authorization, 'that is for Entra tokens');
+  // The deployment, and no api-version
+  Assert.AreEqual('model=my%20deployment', FServer.Query.Replace('+', '%20'));
+
+  LSession := FServer.Message('session.update').GetValue<TJSONObject>('session');
+  Assert.AreEqual('realtime', LSession.GetValue<string>('type'));
+  Assert.AreEqual('server_vad', LSession.GetValue<string>('audio.input.turn_detection.type'));
+  Assert.AreEqual('my-transcriber', LSession.GetValue<string>('audio.input.transcription.model'));
+  Assert.AreEqual(24000, LSession.GetValue<Integer>('audio.input.format.rate'));
+  Assert.AreEqual('marin', LSession.GetValue<string>('audio.output.voice'));
+end;
+
+procedure TVoiceChatTests.Azure_Address_Comes_From_The_Endpoint;
+const
+  EXPECTED = 'wss://my-resource.openai.azure.com/openai/v1/realtime';
+var
+  LChat: TAzureVoiceChat;
+  LEndpoint: string;
+begin
+  LChat := TAzureVoiceChat.Create('test-key');
+  try
+    for LEndpoint in ['https://my-resource.openai.azure.com', 'https://my-resource.openai.azure.com/',
+      'https://my-resource.openai.azure.com/openai/v1/', ' my-resource.openai.azure.com '] do
+    begin
+      LChat.BaseURL := '';
+      LChat.Endpoint := LEndpoint;
+      Assert.AreEqual(EXPECTED, LChat.BaseURL, LEndpoint);
+    end;
+    LChat.Endpoint := '';
+    Assert.WillRaiseWithMessage(LChat.Connect, EVoiceChatError, 'The address of Azure OpenAI is not set');
+    Assert.AreEqual(Ord(vcsDisconnected), Ord(LChat.State));
+  finally
+    LChat.Free;
+  end;
+end;
+
+procedure TVoiceChatTests.Azure_Can_Leave_Out_Transcription;
+begin
+  Start(TAzureVoiceChat, False);
+  (FChat as TAzureVoiceChat).TranscriptionDeployment := '';
+  FChat.Connect;
+  WaitForSent('session.update');
+  Assert.IsNull(FServer.Message('session.update').FindValue('session.audio.input.transcription'));
+end;
+
+procedure TVoiceChatTests.Failed_Transcription_Is_Reported_Once;
+const
+  FAILED = '{"type":"conversation.item.input_audio_transcription.failed","item_id":"%s",' +
+    '"error":{"type":"transcription_error","message":"No such deployment"}}';
+begin
+  Start(TAzureVoiceChat);
+  FServer.Say(Format(FAILED, ['u1']));
+  FServer.Say(Format(FAILED, ['u2']));
+  Settle;
+  Assert.AreEqual(1, FErrors.Count);
+  Assert.AreEqual('Azure OpenAI could not write down what you said: No such deployment', FErrors[0]);
+  Assert.AreEqual(Ord(vcsConnected), Ord(FChat.State));
 end;
 
 procedure TVoiceChatTests.Sample_Rate_Must_Be_Supported;

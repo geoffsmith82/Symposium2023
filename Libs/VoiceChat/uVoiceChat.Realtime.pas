@@ -23,10 +23,12 @@ type
     FReply: string; // the id of the last response
     FReplying: Boolean; // it is still being made
     FCalls: TList<TCall>;
+    FTranscriptionFailed: Boolean;
     procedure SendObject(AObject: TJSONObject);
     procedure NoteCall(ACall: TJSONObject);
     procedure ReplyDone(AMessage: TJSONObject);
     procedure ErrorReceived(AMessage: TJSONObject);
+    procedure TranscriptionFailed(AMessage: TJSONObject);
   protected
     function ConnectURL: string; override;
     function SessionMessage: string; override;
@@ -67,6 +69,7 @@ end;
 procedure TRealtimeVoiceChat.ResetConversation;
 begin
   inherited;
+  FTranscriptionFailed := False;
   FReply := '';
   FReplying := False;
   FCalls.Clear;
@@ -285,6 +288,16 @@ begin
   ReportError(Format('%s: %s', [ProviderName, LText]));
 end;
 
+// Whatever is wrong is likely to be wrong for every turn: once is enough
+procedure TRealtimeVoiceChat.TranscriptionFailed(AMessage: TJSONObject);
+begin
+  if FTranscriptionFailed then
+    Exit;
+  FTranscriptionFailed := True;
+  ReportError(Format('%s could not write down what you said: %s',
+    [ProviderName, AMessage.GetValue<string>('error.message', 'no reason given')]));
+end;
+
 procedure TRealtimeVoiceChat.HandleMessage(const AMessage: string);
 var
   LValue: TJSONValue;
@@ -321,6 +334,9 @@ begin
       // Grok also sends this during the turn, with a status that says so
       SetTranscript(vsUser, LItem, LMessage.GetValue<string>('transcript', ''),
         LMessage.GetValue<string>('status', '') <> 'in_progress')
+
+    else if LType = 'conversation.item.input_audio_transcription.failed' then
+      TranscriptionFailed(LMessage)
 
     else if LType = 'response.created' then
     begin

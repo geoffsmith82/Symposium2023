@@ -47,6 +47,7 @@ type
     [Test] procedure Settings_Reach_The_Provider;
     [Test] procedure Empty_Settings_Use_The_Defaults;
     [Test] procedure Provider_Decides_The_Protocol;
+    [Test] procedure Azure_Settings_Come_From_The_Connection;
     [Test] procedure Functions_Survive_A_Change_Of_Provider;
     [Test] procedure Events_Come_From_The_Component;
     [Test] procedure Output_Replaces_The_Speakers;
@@ -248,6 +249,17 @@ begin
   Assert.AreEqual(1, FServer.CountOf('setup'));
 end;
 
+procedure TIntelligenceVoiceChatTests.Azure_Settings_Come_From_The_Connection;
+begin
+  FConnection.Provider := 'Azure';
+  FConnection.Params.Values['Endpoint'] := 'https://my-resource.openai.azure.com';
+  FConnection.Params.Values['TranscriptionDeployment'] := 'my-transcriber';
+  Start; // VoiceURL goes before the endpoint
+  Assert.AreEqual(TEST_KEY, FServer.AzureKey);
+  Assert.AreEqual('my-transcriber',
+    FServer.Message('session.update').GetValue<string>('session.audio.input.transcription.model'));
+end;
+
 procedure TIntelligenceVoiceChatTests.Functions_Survive_A_Change_Of_Provider;
 begin
   FChat.OnFunctionCall := NoteFunction;
@@ -441,7 +453,7 @@ procedure TIntelligenceVoiceChatTests.Incomplete_Settings_Are_Explained;
 
 begin
   FConnection.Provider := 'Anthropic';
-  CheckRefused('Providers with voice chat: Gemini, OpenAI, XAI');
+  CheckRefused('Providers with voice chat: Azure, Gemini, OpenAI, XAI');
   Assert.IsFalse(FChat.SupportsVoiceChat);
 
   FConnection.Provider := 'OpenAI';
@@ -468,7 +480,7 @@ begin
   LList := TStringList.Create;
   try
     TIntelligenceVoiceChat.GetProviderNames(LList);
-    Assert.AreEqual('Gemini,OpenAI,XAI', LList.CommaText);
+    Assert.AreEqual('Azure,Gemini,OpenAI,XAI', LList.CommaText);
     FConnection.Provider := 'XAI';
     FChat.GetModels(LList);
     Assert.AreEqual('grok-voice-latest', LList[0]);

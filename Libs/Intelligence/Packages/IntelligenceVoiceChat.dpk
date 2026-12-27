@@ -43,6 +43,7 @@ contains
   uVoiceChat.Realtime in '..\..\VoiceChat\uVoiceChat.Realtime.pas',
   uVoiceChat.OpenAI in '..\..\VoiceChat\uVoiceChat.OpenAI.pas',
   uVoiceChat.XAI in '..\..\VoiceChat\uVoiceChat.XAI.pas',
+  uVoiceChat.Azure in '..\..\VoiceChat\uVoiceChat.Azure.pas',
   uVoiceChat.Gemini in '..\..\VoiceChat\uVoiceChat.Gemini.pas',
   uSecureWebSocket in '..\..\WebSocket\uSecureWebSocket.pas',
   uAudioStream in '..\..\Audio\uAudioStream.pas',

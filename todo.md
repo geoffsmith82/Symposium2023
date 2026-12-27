@@ -78,6 +78,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] **Azure tool calls on GPT-6** — a `gpt-4o` deployment may be upgraded to `gpt-6-luna` by 14 April 2027, which refuses `tools` in chat completions unless `reasoning_effort` is `none`
 - [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so
 - [ ] **MCP** — revision 2026-07-28 is not supported yet
+- [ ] **Azure voice chat: testing needed** — `TAzureVoiceChat` follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource. Needs a voice model deployment, such as `gpt-realtime-2.1`. Check that a conversation works, that interrupting works, and that the default `whisper-1` writes down what the user says without a deployment of its own
 
 ## High Priority: Ollama / local models (done 2026-08-29)
 

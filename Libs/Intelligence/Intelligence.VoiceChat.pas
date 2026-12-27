@@ -163,6 +163,7 @@ uses
   System.Generics.Defaults,
   uAudioRecorder,
   uAudioStream.Windows,
+  uVoiceChat.Azure,
   uVoiceChat.Gemini,
   uVoiceChat.OpenAI,
   uVoiceChat.XAI;
@@ -242,6 +243,7 @@ begin
     ResolveSettings(LKey, LParams);
     Result := LClass.Create(LKey);
     try
+      Result.ApplySettings(LParams);
       if LParams.Values[VOICE_URL_PARAM] <> '' then
         Result.BaseURL := LParams.Values[VOICE_URL_PARAM];
       if FModel <> '' then
@@ -573,6 +575,7 @@ end;
 
 initialization
   TIntelligenceVoiceProviders.RegisterProvider('OpenAI', TOpenAIVoiceChat);
+  TIntelligenceVoiceProviders.RegisterProvider('Azure', TAzureVoiceChat);
   TIntelligenceVoiceProviders.RegisterProvider('XAI', TXAIVoiceChat);
   TIntelligenceVoiceProviders.RegisterProvider('Gemini', TGeminiVoiceChat);
 

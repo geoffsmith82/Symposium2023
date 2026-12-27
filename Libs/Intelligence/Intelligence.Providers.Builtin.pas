@@ -182,7 +182,9 @@ begin
   LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings];
   LInfo.ParamDefs := [
     TIntelligenceParamDef.Create('Endpoint', 'AzureOpenAIEndpoint', '', True),
-    TIntelligenceParamDef.Create('DeploymentId', '', DEFAULT_MODEL_AZURE, False)
+    TIntelligenceParamDef.Create('DeploymentId', '', DEFAULT_MODEL_AZURE, False),
+    // For voice chat: the deployment that writes down what the user says
+    TIntelligenceParamDef.Create('TranscriptionDeployment', '', '', False)
   ];
   LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM

@@ -90,6 +90,7 @@
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.Realtime.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.OpenAI.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.XAI.pas"/>
+        <DCCReference Include="..\..\VoiceChat\uVoiceChat.Azure.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.Gemini.pas"/>
         <DCCReference Include="..\..\WebSocket\uSecureWebSocket.pas"/>
         <DCCReference Include="..\..\Audio\uAudioStream.pas"/>

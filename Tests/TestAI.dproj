@@ -198,6 +198,7 @@
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.Realtime.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.OpenAI.pas"/>
+        <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.Azure.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.Gemini.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.XAI.pas"/>
         <DCCReference Include="Test.ApiDocs.Services.pas"/>
