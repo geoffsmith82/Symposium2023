@@ -73,12 +73,7 @@ implementation
 constructor TOpenAICompatibleLLM.Create(const APIKey: string);
 begin
   inherited Create(APIKey);
-  FFunctions := TFunctionRegistry.Create;
-  FFunctions.OnLog :=
-    procedure(const AMessage: string)
-    begin
-      Log(AMessage);
-    end;
+  FFunctions := NewFunctionRegistry;
 end;
 
 destructor TOpenAICompatibleLLM.Destroy;

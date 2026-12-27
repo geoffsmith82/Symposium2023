@@ -280,14 +280,20 @@ type
   private
     FOnLog: TOnLog;
     FMaxToolCallDepth: Integer;
+    // By thread: requests that run side by side count their own rounds
+    FToolCallDepth: TDictionary<TThreadID, Integer>;
     FMaxRetries: Integer;
     FMaxRetryWait: Integer;
+    function GetToolCallDepth: Integer;
+    procedure SetToolCallDepth(AValue: Integer);
+    function GetMaxToolCallDepth: Integer;
   protected
     FAPIKey : string;
     FFunctions : TFunctionRegistry;
     FModelInfo : TObjectList<TBaseModelInfo>;
-    FToolCallDepth: Integer;
     function GetModelInfo: TObjectList<TBaseModelInfo>; virtual; abstract;
+    function GetFunctions: TFunctionRegistry;
+    class function FunctionRegistryClass: TFunctionRegistryClass; virtual;
     function BuildResponseFormatJSON(ASchema: TClass; const ASchemaName: string): TJSONObject; virtual;
     // Raw JSON schema for ASchema; AStrict additionally enforces OpenAI
     // strict-mode rules (additionalProperties:false, all fields required).
@@ -347,9 +353,17 @@ type
     // when it is worth trying again. ARetry starts at 0.
     function WaitToRetry(AStatusCode: Integer; const AHeader: TFunc<string, string>;
       const ABody: string; var ARetry: Integer): Boolean;
+    // An empty registry of the kind this provider needs. The caller owns it.
+    function NewFunctionRegistry: TFunctionRegistry;
+    // The requests that AWork makes with this LLM offer AFunctions to the
+    // model, and stop after AMaxToolCallDepth rounds. nil and 0: as set on the
+    // LLM. Only the current thread is affected, so requests with different
+    // functions can run side by side.
+    procedure RunWithFunctions(AFunctions: TFunctionRegistry; AMaxToolCallDepth: Integer;
+      const AWork: TProc);
     procedure Log(const AMessage: string);
     property OnLog: TOnLog read FOnLog write FOnLog;
-    property MaxToolCallDepth: Integer read FMaxToolCallDepth write FMaxToolCallDepth;
+    property MaxToolCallDepth: Integer read GetMaxToolCallDepth write FMaxToolCallDepth;
     // How often to try again when the provider is busy. 0 turns it off.
     property MaxRetries: Integer read FMaxRetries write FMaxRetries;
     // When the provider asks for a longer wait than this, in seconds, the
@@ -357,7 +371,8 @@ type
     property MaxRetryWait: Integer read FMaxRetryWait write FMaxRetryWait;
   published
     property ModelInfo: TObjectList<TBaseModelInfo> read GetModelInfo;
-    property Functions: TFunctionRegistry read FFunctions;
+    // Those of the running request, inside RunWithFunctions
+    property Functions: TFunctionRegistry read GetFunctions;
   end;
 {$M-}
 
@@ -740,8 +755,92 @@ begin
   end;
 end;
 
+type
+  TFunctionScope = record
+    LLM: TBaseLLM;
+    Functions: TFunctionRegistry;
+    MaxToolCallDepth: Integer;
+  end;
+
 threadvar
   RetryCancelled: TFunc<Boolean>;
+  FunctionScope: TFunctionScope;
+
+class function TBaseLLM.FunctionRegistryClass: TFunctionRegistryClass;
+begin
+  Result := TFunctionRegistry;
+end;
+
+function TBaseLLM.NewFunctionRegistry: TFunctionRegistry;
+begin
+  Result := FunctionRegistryClass.Create;
+  Result.OnLog :=
+    procedure(const AMessage: string)
+    begin
+      Log(AMessage);
+    end;
+end;
+
+function TBaseLLM.GetFunctions: TFunctionRegistry;
+begin
+  if (FunctionScope.LLM = Self) and Assigned(FunctionScope.Functions) then
+    Result := FunctionScope.Functions
+  else
+    Result := FFunctions;
+end;
+
+function TBaseLLM.GetMaxToolCallDepth: Integer;
+begin
+  if (FunctionScope.LLM = Self) and (FunctionScope.MaxToolCallDepth > 0) then
+    Result := FunctionScope.MaxToolCallDepth
+  else
+    Result := FMaxToolCallDepth;
+end;
+
+function TBaseLLM.GetToolCallDepth: Integer;
+begin
+  TMonitor.Enter(FToolCallDepth);
+  try
+    if not FToolCallDepth.TryGetValue(TThread.CurrentThread.ThreadID, Result) then
+      Result := 0;
+  finally
+    TMonitor.Exit(FToolCallDepth);
+  end;
+end;
+
+procedure TBaseLLM.SetToolCallDepth(AValue: Integer);
+begin
+  TMonitor.Enter(FToolCallDepth);
+  try
+    if AValue > 0 then
+      FToolCallDepth.AddOrSetValue(TThread.CurrentThread.ThreadID, AValue)
+    else
+      FToolCallDepth.Remove(TThread.CurrentThread.ThreadID);
+  finally
+    TMonitor.Exit(FToolCallDepth);
+  end;
+end;
+
+procedure TBaseLLM.RunWithFunctions(AFunctions: TFunctionRegistry; AMaxToolCallDepth: Integer;
+  const AWork: TProc);
+var
+  LOuter: TFunctionScope;
+  LDepth: Integer;
+begin
+  // A function that the model calls may itself start a request
+  LOuter := FunctionScope;
+  LDepth := GetToolCallDepth;
+  SetToolCallDepth(0);
+  FunctionScope.LLM := Self;
+  FunctionScope.Functions := AFunctions;
+  FunctionScope.MaxToolCallDepth := AMaxToolCallDepth;
+  try
+    AWork();
+  finally
+    FunctionScope := LOuter;
+    SetToolCallDepth(LDepth);
+  end;
+end;
 
 procedure SetRetryCancelled(const ACheck: TFunc<Boolean>);
 begin
@@ -997,27 +1096,22 @@ begin
   FAPIKey := APIKey;
   FModelInfo := TObjectList<TBaseModelInfo>.Create;
   FMaxToolCallDepth := 10;
+  FToolCallDepth := TDictionary<TThreadID, Integer>.Create;
   FMaxRetries := DEFAULT_MAX_RETRIES;
   FMaxRetryWait := 60;
 end;
 
-// Atomic: an LLM instance may serve concurrent requests (the Intelligence
-// components allow overlapping calls). The depth budget is shared across
-// concurrent tool loops on the same instance.
 procedure TBaseLLM.EnterToolCall;
 begin
-  if AtomicIncrement(FToolCallDepth) > FMaxToolCallDepth then
-  begin
-    AtomicDecrement(FToolCallDepth);
+  if GetToolCallDepth >= MaxToolCallDepth then
     raise ELLMFunctionError.CreateFmt('tool_call_depth_exceeded', 0,
-      Format('Tool-call loop exceeded MaxToolCallDepth (%d) iterations', [FMaxToolCallDepth]));
-  end;
+      Format('Tool-call loop exceeded MaxToolCallDepth (%d) iterations', [MaxToolCallDepth]));
+  SetToolCallDepth(GetToolCallDepth + 1);
 end;
 
 procedure TBaseLLM.LeaveToolCall;
 begin
-  if AtomicDecrement(FToolCallDepth) < 0 then
-    AtomicIncrement(FToolCallDepth);
+  SetToolCallDepth(GetToolCallDepth - 1);
 end;
 
 function TBaseLLM.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
@@ -1039,6 +1133,7 @@ end;
 
 destructor TBaseLLM.Destroy;
 begin
+  FreeAndNil(FToolCallDepth);
   FreeAndNil(FModelInfo);
   inherited;
 end;

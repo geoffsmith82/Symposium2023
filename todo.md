@@ -177,7 +177,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **Grok and Azure through the Responses API** (2026-12-27) — providers `XAIResponses` and `AzureResponses` (`TXAIResponses`, `TAzureResponses`), both based on `TOpenAIResponses`. They read PDF files and store history on the server. Grok checked live: chat, streaming, function calling, structured output, stored history and PDF files. Covered by `Tests/Test.ResponsesProviders.pas`
 - [ ] **AzureResponses: testing needed** — follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource
 - [ ] xAI calls chat completions deprecated, with no shutdown date. `XAI` still uses it; consider pointing it at `TXAIResponses`
-- [ ] Two `TIntelligenceChat` components on one connection cannot register functions with the same name: the second raises "already registered"
+- [x] **Each chat has its own functions** (2026-12-28) — `TIntelligenceChat` components that share a connection no longer clash over function names, see each other's functions, or share a `MaxToolCallDepth`, and a freed chat leaves nothing behind. `TBaseLLM.RunWithFunctions` does the same for code that uses the LLM directly. Covered by `Tests/Test.ChatFunctions.pas`
 - [ ] Audio in/out at the LLM layer entirely absent (README matrix column is honest); no bridge from TTS/STT hierarchies to `TBaseLLM`
 
 ### MCP

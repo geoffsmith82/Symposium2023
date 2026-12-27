@@ -85,6 +85,7 @@ type
     procedure FetchModelInfo;
     function ConvertMessagesToGeminiContent(const AMessages: TObjectList<TChatMessage>): TJSONArray;
     procedure ParseGeminiResponse(const AJsonResponse: TJSONObject; out AChatResponse: TChatResponse; AParts: TJSONArray);
+    class function FunctionRegistryClass: TFunctionRegistryClass; override;
     function RunTools(AParts: TJSONArray; ACurrent, AOwned: TObjectList<TChatMessage>): Boolean;
     procedure HandleErrorResponse(AResponse: TRESTResponse);
     procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse; const AModel: string);
@@ -282,17 +283,17 @@ end;
 
 
 // --- TGemini ---
+class function TGemini.FunctionRegistryClass: TFunctionRegistryClass;
+begin
+  Result := TGeminiFunctionRegistry;
+end;
+
 constructor TGemini.Create(const AAPIKey: string);
 begin
   inherited Create(AAPIKey);
   FBaseURL := 'https://generativelanguage.googleapis.com';
   FAPIVersion := 'v1beta';
-  FFunctions := TGeminiFunctionRegistry.Create; // Create specific registry
-  FFunctions.OnLog :=
-    procedure(const AMessage: string)
-    begin
-      Log(AMessage);
-    end;
+  FFunctions := NewFunctionRegistry;
 end;
 
 destructor TGemini.Destroy;
@@ -504,9 +505,9 @@ begin
     LSystemParts.Free;
 
   // 2. Add Tools (Function Declarations) if functions are registered
-  if FFunctions.Count > 0 then
+  if Functions.Count > 0 then
   begin
-    LToolsArray := FFunctions.GetAvailableFunctionsJSON; // Use overridden version
+    LToolsArray := Functions.GetAvailableFunctionsJSON; // Use overridden version
     if LToolsArray.Count > 0 then
       Result.AddPair('tools', LToolsArray);
     // Optional: Add tool_config if needed

@@ -66,6 +66,8 @@ type
     property OnLog: TFunctionLogProc read FOnLog write FOnLog;
   end;
 
+  TFunctionRegistryClass = class of TFunctionRegistry;
+
 implementation
 
 uses

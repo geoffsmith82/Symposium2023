@@ -95,6 +95,8 @@ type
   public
     Settings: TChatSettings;
     Messages: TObjectList<TChatMessage>;
+    Functions: TFunctionRegistry; // nil: the LLM's own
+    MaxToolCallDepth: Integer;
     destructor Destroy; override;
   end;
 
@@ -120,8 +122,6 @@ type
     FPendingAttachments: TArray<TIntelligenceAttachment>;
     FLastResponse: TChatResponse;
     FRecordedFunctions: TList<TRecordedFunction>;
-    FFunctionsSyncedConnection: TObject;
-    FFunctionsSyncedGeneration: Integer;
     FOnResponse: TIntelligenceResponseEvent;
     FOnChunk: TIntelligenceChunkEvent;
     FOnStructuredResponse: TIntelligenceStructuredEvent;
@@ -129,7 +129,7 @@ type
     FOnLog: TIntelligenceLogEvent;
     procedure SetSystemPrompt(AValue: TStrings);
     procedure SetSettings(AValue: TIntelligenceChatSettings);
-    procedure SyncFunctions(ALLM: TBaseLLM);
+    function BuildFunctions(ALLM: TBaseLLM): TFunctionRegistry;
     procedure FreeParsedDeep(AObject: TObject);
     function BuildChatSettings(ALLM: TBaseLLM; ASchemaClass: TClass; const ASchemaName: string): TChatSettings;
     function MaterializeMessages(ALLM: TBaseLLM; ANewestOnly: Boolean = False): TObjectList<TChatMessage>;
@@ -168,8 +168,10 @@ type
     // Seeds a prior turn into the history without sending anything - use it
     // to restore a conversation persisted by the application.
     procedure AddHistoryMessage(const ARole, AContent: string);
-    // Function-calling: recorded here and replayed onto whichever provider
-    // instance is current, so provider switches keep the tools.
+    // Function-calling: these belong to this component. Others that share the
+    // connection neither see them nor clash with their names, and changing
+    // provider keeps them. A component without any uses those registered on
+    // Connection.LLM.Functions.
     procedure RegisterFunctions(const AInstance: TObject);
     procedure RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
     property History: TObjectList<TIntelligenceChatMessage> read FHistory;
@@ -221,6 +223,7 @@ uses
 destructor TChatRequestState.Destroy;
 begin
   Messages.Free;
+  Functions.Free;
   inherited;
 end;
 
@@ -366,7 +369,6 @@ begin
   LRec := Default(TRecordedFunction);
   LRec.Instance := AInstance;
   FRecordedFunctions.Add(LRec);
-  FFunctionsSyncedConnection := nil; // force replay on next request
 end;
 
 procedure TIntelligenceChat.RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
@@ -379,41 +381,40 @@ begin
   LRec.SchemaJSON := ASchemaJSON;
   LRec.Handler := AHandler;
   FRecordedFunctions.Add(LRec);
-  FFunctionsSyncedConnection := nil;
 end;
 
-procedure TIntelligenceChat.SyncFunctions(ALLM: TBaseLLM);
+// A new registry for each request, so that one still running is not affected
+// by what is registered later. nil when there are no functions.
+function TIntelligenceChat.BuildFunctions(ALLM: TBaseLLM): TFunctionRegistry;
 var
   LRec: TRecordedFunction;
   LSchema: TJSONObject;
 begin
-  // Generation-based: the LLM instance is replaced whenever the connection
-  // re-opens (pointer identity is unreliable after free/realloc)
-  if ((FFunctionsSyncedConnection = Connection) and
-      (FFunctionsSyncedGeneration = Connection.Generation)) or
-     (FRecordedFunctions.Count = 0) then
-  begin
-    FFunctionsSyncedConnection := Connection;
-    FFunctionsSyncedGeneration := Connection.Generation;
-    Exit;
-  end;
+  if FRecordedFunctions.Count = 0 then
+    Exit(nil);
 
-  for LRec in FRecordedFunctions do
-  begin
-    if Assigned(LRec.Handler) then
+  Result := ALLM.NewFunctionRegistry;
+  try
+    for LRec in FRecordedFunctions do
     begin
-      // TFunctionRegistry takes ownership of the schema - clone per replay
-      LSchema := TJSONObject.ParseJSONValue(LRec.SchemaJSON) as TJSONObject;
-      if not Assigned(LSchema) then
-        raise EIntelligenceError.CreateFmt('Invalid schema JSON for function "%s"', [LRec.Name]);
-      ALLM.Functions.RegisterFunction(LRec.Name, LRec.Description, LSchema, LRec.Handler);
-    end
-    else
-      ALLM.Functions.RegisterFunctions(LRec.Instance);
+      if Assigned(LRec.Handler) then
+      begin
+        // TFunctionRegistry takes ownership of the schema
+        LSchema := TJSONObject.ParseJSONValue(LRec.SchemaJSON) as TJSONObject;
+        if not Assigned(LSchema) then
+          raise EIntelligenceError.CreateFmt('Invalid schema JSON for function "%s"', [LRec.Name]);
+        Result.RegisterFunction(LRec.Name, LRec.Description, LSchema, LRec.Handler);
+      end
+      else
+        Result.RegisterFunctions(LRec.Instance);
+    end;
+  except
+    Result.Free;
+    raise;
   end;
 
   // Route registry logs (tool-call payloads) through the component's events
-  ALLM.Functions.OnLog :=
+  Result.OnLog :=
     procedure(const AMessage: string)
     var
       LDetail: string;
@@ -428,9 +429,6 @@ begin
             FOnLog(Self, LDetail);
         end);
     end;
-
-  FFunctionsSyncedConnection := Connection;
-  FFunctionsSyncedGeneration := Connection.Generation;
 end;
 
 function TIntelligenceChat.BuildChatSettings(ALLM: TBaseLLM; ASchemaClass: TClass; const ASchemaName: string): TChatSettings;
@@ -448,8 +446,6 @@ begin
     else
       Result.ResponseSchemaName := ASchemaName;
   end;
-  if FMaxToolCallDepth > 0 then
-    ALLM.MaxToolCallDepth := FMaxToolCallDepth;
 end;
 
 procedure CopyAttachment(const ASource: TIntelligenceAttachment; ADest: TChatAttachment);
@@ -818,33 +814,39 @@ begin
       [Name]);
 
   LLLM := RequireLLM;
-  SyncFunctions(LLLM);
 
   // Server-side history: the provider stores the conversation; once a
   // handle exists, only the newest turn is transmitted. Needs KeepHistory
   // (the busy gate above then also protects the conversation handle).
   LServerSide := FServerSideHistory and FKeepHistory and LLLM.SupportsServerSideHistory;
 
-  CheckPendingDocuments(LLLM);
-  if not FKeepHistory then
-    FHistory.Clear;
-  AppendHistory('user', AText, FPendingAttachments);
-  FPendingAttachments := nil;
-
-  // Copy everything the worker needs BEFORE capture. The settings live on a
-  // state object rather than in a local because Delphi 11 cannot capture a
-  // custom managed record (TChatSettings has a class operator Initialize) in
-  // an anonymous method - it fails with internal error C24524. Capturing an
-  // object reference is safe on every version. TChatResponse only *contains*
-  // such a record, which captures fine, so it stays a local.
   LState := TChatRequestState.Create;
-  LState.Settings := BuildChatSettings(LLLM, ASchemaClass, ASchemaName);
-  if LServerSide then
-  begin
-    LState.Settings.store := True;
-    LState.Settings.PreviousResponseID := FServerConversationID;
+  try
+    LState.Functions := BuildFunctions(LLLM);
+    LState.MaxToolCallDepth := FMaxToolCallDepth;
+    CheckPendingDocuments(LLLM);
+    if not FKeepHistory then
+      FHistory.Clear;
+    AppendHistory('user', AText, FPendingAttachments);
+    FPendingAttachments := nil;
+
+    // Copy everything the worker needs BEFORE capture. The settings live on a
+    // state object rather than in a local because Delphi 11 cannot capture a
+    // custom managed record (TChatSettings has a class operator Initialize) in
+    // an anonymous method - it fails with internal error C24524. Capturing an
+    // object reference is safe on every version. TChatResponse only *contains*
+    // such a record, which captures fine, so it stays a local.
+    LState.Settings := BuildChatSettings(LLLM, ASchemaClass, ASchemaName);
+    if LServerSide then
+    begin
+      LState.Settings.store := True;
+      LState.Settings.PreviousResponseID := FServerConversationID;
+    end;
+    LState.Messages := MaterializeMessages(LLLM, LServerSide and (FServerConversationID <> ''));
+  except
+    LState.Free;
+    raise;
   end;
-  LState.Messages := MaterializeMessages(LLLM, LServerSide and (FServerConversationID <> ''));
   LStreaming := FStreaming;
   LKeepHistory := FKeepHistory;
 
@@ -852,26 +854,30 @@ begin
     procedure // worker: only touches captured copies
     begin
       try
-        if LStreaming then
-          LResponse := LLLM.ChatCompletionStream(LState.Settings, LState.Messages,
-            procedure(const AChunk: string; ADone: Boolean)
-            var
-              LChunkCopy: string;
-              LDoneCopy: Boolean;
-            begin
-              // copy const params before queue-capture
-              LChunkCopy := AChunk;
-              LDoneCopy := ADone;
-              Deliver(
-                procedure
+        LLLM.RunWithFunctions(LState.Functions, LState.MaxToolCallDepth,
+          procedure
+          begin
+            if LStreaming then
+              LResponse := LLLM.ChatCompletionStream(LState.Settings, LState.Messages,
+                procedure(const AChunk: string; ADone: Boolean)
+                var
+                  LChunkCopy: string;
+                  LDoneCopy: Boolean;
                 begin
-                  if Assigned(FOnChunk) then
-                    FOnChunk(Self, LChunkCopy, LDoneCopy);
-                end,
-                AContext); // Context reads correctly per chunk even with overlapping streams
-            end)
-        else
-          LResponse := LLLM.ChatCompletion(LState.Settings, LState.Messages);
+                  // copy const params before queue-capture
+                  LChunkCopy := AChunk;
+                  LDoneCopy := ADone;
+                  Deliver(
+                    procedure
+                    begin
+                      if Assigned(FOnChunk) then
+                        FOnChunk(Self, LChunkCopy, LDoneCopy);
+                    end,
+                    AContext); // Context reads correctly per chunk even with overlapping streams
+                end)
+            else
+              LResponse := LLLM.ChatCompletion(LState.Settings, LState.Messages);
+          end);
       finally
         // Always runs, even when the component was destroyed mid-flight and
         // the completion below is skipped, so nothing leaks.

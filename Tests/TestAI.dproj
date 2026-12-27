@@ -192,6 +192,7 @@
         <DCCReference Include="Test.ResponsesProviders.pas"/>
         <DCCReference Include="Test.ChatSettings.pas"/>
         <DCCReference Include="Test.Retries.pas"/>
+        <DCCReference Include="Test.ChatFunctions.pas"/>
         <DCCReference Include="Test.ApiDocs.Speech.pas"/>
         <DCCReference Include="Test.Speech.Playback.pas"/>
         <DCCReference Include="Test.SecureWebSocket.pas"/>

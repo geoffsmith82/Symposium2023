@@ -55,6 +55,7 @@ type
     function BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
     procedure BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
     procedure ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; AMessages: TObjectList<TChatMessage>; out AHadToolCall: Boolean);
+    class function FunctionRegistryClass: TFunctionRegistryClass; override;
     function RunTools(ABlocks: TJSONArray; AMessages: TObjectList<TChatMessage>): Boolean;
     procedure HandleErrorResponse(AResponse: TRESTResponse);
   public
@@ -573,16 +574,16 @@ begin
     ApiErrorMessage(AResponse.Content, AResponse.StatusText));
 end;
 
+class function TAnthropic.FunctionRegistryClass: TFunctionRegistryClass;
+begin
+  Result := TClaudeFunctionRegistry;
+end;
+
 constructor TAnthropic.Create(const APIKey: string);
 begin
   inherited Create(APIKey);
   FBaseURL := 'https://api.anthropic.com';
-  FFunctions := TClaudeFunctionRegistry.Create;
-  FFunctions.OnLog :=
-    procedure(const AMessage: string)
-    begin
-      Log(AMessage);
-    end;
+  FFunctions := NewFunctionRegistry;
 end;
 
 class function TAnthropic.CreateChatVisionMessage: TChatVisionMessage;

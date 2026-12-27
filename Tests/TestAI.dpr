@@ -38,6 +38,7 @@ uses
   Test.ResponsesProviders in 'Test.ResponsesProviders.pas',
   Test.ChatSettings in 'Test.ChatSettings.pas',
   Test.Retries in 'Test.Retries.pas',
+  Test.ChatFunctions in 'Test.ChatFunctions.pas',
   Test.ApiDocs.Speech in 'Test.ApiDocs.Speech.pas',
   Test.Speech.Playback in 'Test.Speech.Playback.pas',
   Test.SecureWebSocket in 'Test.SecureWebSocket.pas',

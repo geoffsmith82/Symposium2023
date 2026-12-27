@@ -60,7 +60,7 @@ type
 
     function CreateResponse(AParams: TResponseCreateParams): TResponseObject;
     // Runs CreateResponse, invokes any function_call output items via
-    // FFunctions, feeds the outputs back using previous_response_id (or by
+    // Functions, feeds the outputs back using previous_response_id (or by
     // sending the whole conversation again when Store is off), and
     // repeats until the model produces a response with no function_call
     // items. Caller owns the returned TResponseObject.
@@ -117,7 +117,7 @@ constructor TOpenAIResponses.Create(const APIKey: string);
 begin
   inherited Create(APIKey);
   FBaseURL := 'https://api.openai.com';
-  FFunctions := TFunctionRegistry.Create;
+  FFunctions := NewFunctionRegistry;
 end;
 
 destructor TOpenAIResponses.Destroy;
@@ -433,10 +433,10 @@ var
   LVal: TJSONValue;
   i: Integer;
 begin
-  if (FFunctions = nil) or (FFunctions.Count = 0) then Exit;
+  if (Functions = nil) or (Functions.Count = 0) then Exit;
   if AParams.Tools.Count > 0 then Exit; // caller has already configured tools
 
-  LRegistryJSON := FFunctions.GetAvailableFunctionsJSON(UseStrictFunctionSchema);
+  LRegistryJSON := Functions.GetAvailableFunctionsJSON(UseStrictFunctionSchema);
   try
     // TFunctionRegistry emits the chat-completions shape:
     //   { type: "function", function: { name, description, parameters, strict } }
@@ -482,7 +482,7 @@ begin
   try
     LCallObj.AddPair('name', AItem.Name);
     LCallObj.AddPair('arguments', AItem.Arguments);
-    FFunctions.InvokeFunction(LCallObj, Result);
+    Functions.InvokeFunction(LCallObj, Result);
   finally
     LCallObj.Free;
   end;
@@ -846,7 +846,7 @@ begin
   Result := Default(TChatResponse);
   LParams := BuildParamsFromChat(ChatConfig, AMessages);
   try
-    if (FFunctions <> nil) and (FFunctions.Count > 0) then
+    if (Functions <> nil) and (Functions.Count > 0) then
       LResponseObj := RunWithTools(LParams)
     else
       LResponseObj := CreateResponse(LParams);
@@ -898,7 +898,7 @@ begin
   try
     LParams := BuildParamsFromChat(ChatConfig, AMessages);
     try
-      if (FFunctions <> nil) and (FFunctions.Count > 0) then
+      if (Functions <> nil) and (Functions.Count > 0) then
         PopulateToolsFromRegistry(LParams);
 
       // One more turn than tool rounds, so the reply to the last permitted
@@ -1055,7 +1055,7 @@ begin
             LCallObj.AddPair('name', LPending[i].Name);
             LCallObj.AddPair('arguments', LPending[i].Args);
             LResultText := '';
-            FFunctions.InvokeFunction(LCallObj, LResultText);
+            Functions.InvokeFunction(LCallObj, LResultText);
             LParams.AddFunctionCallOutput(LPending[i].CallID, LResultText);
           finally
             LCallObj.Free;
