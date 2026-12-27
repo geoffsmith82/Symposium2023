@@ -252,9 +252,30 @@ A blank means the feature is not implemented in this project. The provider itsel
 - [Open-Assistant](https://open-assistant.io/)
 
 ### External Libraries required to build projects
- - [ICS 9.0](http://wiki.overbyte.eu/wiki/index.php/ICS_Download) or from the GetIt package manager built into Delphi. - For Web Sockets to support Voice recognition
- - [landgraf-dev/aws-sdk-delphi](https://github.com/landgraf-dev/aws-sdk-delphi) AWS SDK
- - [DelphiMVCFramework](https://github.com/danieleteti/delphimvcframework) for ChatGPTAction 
+
+You only need the libraries for the projects you want to build.
+
+| Library | Needed by | Where to get it |
+|---------|-----------|-----------------|
+| [PasDantic](https://github.com/geoffsmith82/PasDantic) | Every project that uses an LLM, and the [Delphi components](#delphi-components) | GitHub, or the `geoffsmith82.PasDantic` package in [DPM](https://github.com/DelphiPackageManager/DPM) |
+| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | VoiceRecognition and the tests, for WebSockets | GetIt, or the ICS website |
+| [aws-sdk-delphi](https://github.com/landgraf-dev/aws-sdk-delphi) | DelphiChatGPT, Talk, TestAPIs, Translate, VoiceRecognition, Weather and the tests, for Amazon services | Git submodule |
+| [DelphiMVCFramework](https://github.com/danieleteti/delphimvcframework) | ChatGPTAction and DelphiIdeProxy | Git submodule |
+| [DOSCommand](https://github.com/TurboPack/DOSCommand) | ChatGPTAction | GetIt, or GitHub |
+| [JVCL](https://github.com/project-jedi/jvcl) and [JCL](https://github.com/project-jedi/jcl) | FaceDetection | GetIt, or GitHub |
+| [Kastri](https://github.com/DelphiWorlds/Kastri) | Talk, only when building for macOS | Git submodule |
+
+GetIt is the package manager built into Delphi. To download the Git submodules into the `Libs` folder, run this in the project's folder:
+
+```
+git submodule update --init
+```
+
+Some projects look for a library in a folder on my computer, such as `C:\Programming\Components\PasDantic\Source`. If Delphi can't find a unit, add the folder where you put that library to the project's search path.
+
+#### Needed to run some of the projects
+ - [sqlite-vec](https://github.com/asg017/sqlite-vec) for EmbeddingsDemo. The Win64 `vec0.dll` is included in `Bin/Win64/Debug`.
+ - [Picovoice Porcupine](https://github.com/Picovoice/porcupine) for VoiceDetection. Copy its DLL, `porcupine_params.pv` and a keyword file (`.ppn`) next to the program.
 
 ### Tools used to create example projects
  - https://github.com/PKGeorgiev/Delphi-JsonToDelphiClass
