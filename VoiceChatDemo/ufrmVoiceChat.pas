@@ -18,6 +18,7 @@ uses
   Vcl.ExtCtrls,
   Vcl.ComCtrls,
   uAutoVolume,
+  uEchoFreeRecorder,
   uAudioRecorder,
   uVoiceChat;
 
@@ -58,7 +59,7 @@ type
     procedure tmrLevelTimer(Sender: TObject);
   private
     FChat: TBaseVoiceChat;
-    FRecorder: TAudioRecorder;
+    FRecorder: TEchoFreeRecorder;
     FTurns: TList<TTurn>;
     FVolume: TAutoVolume; // used by the recorder's thread
     FMuted: Boolean; // read by the recorder's thread
@@ -84,6 +85,7 @@ implementation
 uses
   ApiKeyStore,
   uAudioStream.Windows,
+  uVoiceChat.Gemini,
   uVoiceChat.OpenAI,
   uVoiceChat.XAI;
 
@@ -94,9 +96,10 @@ type
   end;
 
 const
-  PROVIDERS: array[0..1] of TProvider = (
+  PROVIDERS: array[0..2] of TProvider = (
     (ChatClass: TOpenAIVoiceChat; KeyName: 'chatgpt_apikey'),
-    (ChatClass: TXAIVoiceChat; KeyName: 'X_AI'));
+    (ChatClass: TXAIVoiceChat; KeyName: 'X_AI'),
+    (ChatClass: TGeminiVoiceChat; KeyName: 'google_AI_APIKey'));
 
   ASSISTANT_INSTRUCTIONS = 'You are a friendly assistant in a spoken conversation. ' +
     'Keep answers short and natural. Use the current_time function when the date or time matters.';
@@ -107,7 +110,7 @@ var
   LDevice: TAudioDevice;
 begin
   FTurns := TList<TTurn>.Create;
-  FRecorder := TAudioRecorder.Create;
+  FRecorder := TEchoFreeRecorder.Create;
   FRecorder.OnAudioData := RecorderAudio;
 
   for LProvider in PROVIDERS do
@@ -200,6 +203,7 @@ begin
   FVolume := TAutoVolume.Create;
   try
     FRecorder.Start;
+    lblHint.Visible := not FRecorder.EchoRemoved;
     lblStatus.Caption := 'Listening. Start talking, or type a message.';
   except
     on E: Exception do

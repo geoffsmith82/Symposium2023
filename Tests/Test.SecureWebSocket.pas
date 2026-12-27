@@ -53,6 +53,7 @@ uses
   uDeepGram.SpeechToText,
   uAssemblyAI.SpeechToText,
   uRevAI.SpeechToText,
+  uVoiceChat.Gemini,
   uVoiceChat.OpenAI,
   uVoiceChat.XAI;
 
@@ -216,6 +217,7 @@ procedure TSecureWebSocketTests.Voice_Chat_Is_Not_Fooled;
 begin
   CheckVoiceChat(TOpenAIVoiceChat);
   CheckVoiceChat(TXAIVoiceChat);
+  CheckVoiceChat(TGeminiVoiceChat);
 end;
 
 initialization

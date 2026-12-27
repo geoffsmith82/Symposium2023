@@ -60,6 +60,7 @@ object frmVoiceChat: TfrmVoiceChat
       Caption = 
         'Use headphones, or the assistant will hear itself and stop talki' +
         'ng.'
+      Visible = False
     end
     object cbProvider: TComboBox
       Left = 16

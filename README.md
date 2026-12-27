@@ -60,7 +60,7 @@ The example programs below is an attempt to demonstrate the capabilities availab
     - Convert speech to text in real-time straight from your microphone, feed it to OpenAI's GPT and have the response read back to you.
     ![image](./VoiceRecognition/screenshot-hal9000.png)
   - [VoiceChatDemo](./VoiceChatDemo)
-    - Hold a spoken conversation with OpenAI or Grok using their real-time voice models, and interrupt them while they talk.
+    - Hold a spoken conversation with OpenAI, Grok or Gemini using their real-time voice models, and interrupt them while they talk.
   - [Talk](./Talk)
     - Try the various Text to Speech API's and the different voices available (FMX).
   - [SpeechToTextDemo](./SpeechToTextDemo)
@@ -153,7 +153,7 @@ To use the components in the form designer, open the packages in [Libs/Intellige
 
 #### Voice chat classes
 
-[TBaseVoiceChat](./Libs/VoiceChat/uVoiceChat.pas) holds a spoken conversation with a real-time voice model. A program uses it the same way whichever provider is behind it: `TOpenAIVoiceChat` or `TXAIVoiceChat`. It reports what both sides say, stops talking when it is interrupted, and can call Delphi functions. [VoiceChatDemo](./VoiceChatDemo) shows how to use it.
+[TBaseVoiceChat](./Libs/VoiceChat/uVoiceChat.pas) holds a spoken conversation with a real-time voice model. A program uses it the same way whichever provider is behind it: `TOpenAIVoiceChat`, `TXAIVoiceChat` or `TGeminiVoiceChat`. It reports what both sides say, stops talking when it is interrupted, and can call Delphi functions. [TEchoFreeRecorder](./Libs/Audio/uEchoFreeRecorder.pas) keeps the sound of the speakers out of the microphone, so that the model does not hear itself. [VoiceChatDemo](./VoiceChatDemo) shows how to use it.
 
 ### Project Supports LLM Features
 
@@ -190,7 +190,7 @@ A blank means the feature is not implemented in this project. The provider itsel
 
 #### Several services
   - [OpenAI](https://platform.openai.com) - LLM, Embeddings, Image Generation, Text to Speech, Speech to Text, Voice Chat
-  - Google - [Gemini](https://ai.google.dev) LLM and Image Generation, [Text to Speech](https://cloud.google.com/text-to-speech), [Speech to Text](https://cloud.google.com/speech-to-text), [Translate](https://cloud.google.com/translate), [Face Detection](https://cloud.google.com/vision), Custom Search (Google closes this service on 1 January 2027)
+  - Google - [Gemini](https://ai.google.dev) LLM, Image Generation and Voice Chat, [Text to Speech](https://cloud.google.com/text-to-speech), [Speech to Text](https://cloud.google.com/speech-to-text), [Translate](https://cloud.google.com/translate), [Face Detection](https://cloud.google.com/vision), Custom Search (Google closes this service on 1 January 2027)
   - Microsoft Azure - [OpenAI models](https://azure.microsoft.com/en-us/products/ai-foundry/models/openai) and Embeddings, [Text to Speech, Speech to Text](https://azure.microsoft.com/en-us/products/ai-foundry/tools/speech), [Translate](https://azure.microsoft.com/en-us/products/ai-foundry/tools/translator), Face Detection
   - Amazon - [Text to Speech](https://aws.amazon.com/polly/), [Translate](https://aws.amazon.com/translate/)
   - [xAI](https://x.ai) - Grok LLM, Image Generation, Voice Chat
@@ -231,7 +231,7 @@ A blank means the feature is not implemented in this project. The provider itsel
 
 ### Potential future areas of research/study
   - Speech
-    - Add more providers to the [voice chat classes](#voice-chat-classes), such as Gemini Live and Azure, and make a Delphi component from them
+    - Add more providers to the [voice chat classes](#voice-chat-classes), such as Azure, and make a Delphi component from them
     - Add live voice recognition from the microphone to the [Delphi components](#delphi-components), which currently transcribe audio files
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)

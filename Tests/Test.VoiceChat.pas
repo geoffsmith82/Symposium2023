@@ -3,6 +3,7 @@ unit Test.VoiceChat;
 // Checks the voice chat classes against the public documentation:
 //   OpenAI  https://developers.openai.com/api/docs/guides/realtime-conversations
 //   xAI     https://docs.x.ai/developers/model-capabilities/audio/speech-to-speech
+//   Google  https://ai.google.dev/api/live
 // A WebSocket server on 127.0.0.1 plays the provider: no key is used, nothing
 // is charged, and no microphone or speaker is needed.
 
@@ -32,12 +33,13 @@ type
   public
     Refuse: Boolean;
     Silent: Boolean; // does not confirm the session
-    Path, Query, Authorization: string;
+    Path, Query, Authorization, GoogleKey: string;
     constructor Create;
     destructor Destroy; override;
     function URL: string;
     procedure Pump;
     procedure Say(const AMessage: string);
+    procedure SayBinary(const AMessage: string);
     procedure Close(AReason: TWebSocketCloseReason; const AText: string);
     // The messages of one type, or all of them for ''
     function CountOf(const AType: string): Integer;
@@ -75,6 +77,7 @@ type
     procedure Settle;
     procedure Reply(const AId: string);
     procedure Speak(const AReply, AItem: string; ABytes: Integer);
+    procedure GeminiSays(const AContent: string);
     procedure NoteError(Sender: TObject; const AMessage: string);
     procedure NoteTranscript(Sender: TObject; ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
     procedure NoteConnected(Sender: TObject);
@@ -104,6 +107,14 @@ type
     [Test] procedure Can_Connect_Again;
     [Test] procedure Disconnect_Does_Not_Wait_For_A_Slow_Server;
     [Test] procedure Free_While_Talking_Is_Safe;
+    [Test] procedure Gemini_Session_Matches;
+    [Test] procedure Gemini_Input_Matches;
+    [Test] procedure Gemini_Turns_Are_Written_Down_In_Order;
+    [Test] procedure Gemini_Interruption_Drops_The_Rest;
+    [Test] procedure Gemini_Interruption_Needs_No_Voice_Activity;
+    [Test] procedure Gemini_Functions_Are_Answered_Together;
+    [Test] procedure Gemini_Large_Messages_Arrive_Whole;
+    [Test] procedure Gemini_Refusal_Is_Reported;
     [Test] procedure Quiet_Microphone_Is_Made_Louder;
     [Test] procedure Loud_Microphone_Is_Left_Alone;
   end;
@@ -117,10 +128,19 @@ uses
   IdTCPServer,
   IdSocketHandle,
   uAutoVolume,
+  uVoiceChat.Gemini,
   uVoiceChat.OpenAI,
   uVoiceChat.XAI;
 
 { TVoiceServer }
+
+// Google's messages have no type, but one part that is named after what it is
+function TypeOf(AMessage: TJSONObject): string;
+begin
+  Result := AMessage.GetValue<string>('type', '');
+  if (Result = '') and (AMessage.Count > 0) then
+    Result := AMessage.Pairs[0].JsonString.Value;
+end;
 
 constructor TVoiceServer.Create;
 begin
@@ -159,6 +179,7 @@ begin
   Path := AClient.WSReqPage;
   Query := AClient.WSReqParams;
   Authorization := Trim(AClient.RequestHeader.Values['Authorization']);
+  GoogleKey := Trim(AClient.RequestHeader.Values['x-goog-api-key']);
   AOK := not Refuse;
 end;
 
@@ -170,8 +191,10 @@ begin
     Exit;
   LMessage := TJSONObject.ParseJSONValue(APacket) as TJSONObject;
   FReceived.Add(LMessage);
-  if (LMessage.GetValue<string>('type') = 'session.update') and not Silent then
-    Say('{"type":"session.updated","session":{}}');
+  if (TypeOf(LMessage) = 'session.update') and not Silent then
+    Say('{"type":"session.updated","session":{}}')
+  else if (TypeOf(LMessage) = 'setup') and not Silent then
+    SayBinary('{"setupComplete":{}}');
 end;
 
 procedure TVoiceServer.Pump;
@@ -182,6 +205,18 @@ end;
 procedure TVoiceServer.Say(const AMessage: string);
 begin
   FClient.WSSendText(nil, AMessage);
+end;
+
+procedure TVoiceServer.SayBinary(const AMessage: string);
+var
+  LStream: TStringStream;
+begin
+  LStream := TStringStream.Create(AMessage, TEncoding.UTF8);
+  try
+    FClient.WSSendBinaryStream(nil, LStream);
+  finally
+    LStream.Free;
+  end;
 end;
 
 procedure TVoiceServer.Close(AReason: TWebSocketCloseReason; const AText: string);
@@ -195,7 +230,7 @@ var
 begin
   Result := 0;
   for LMessage in FReceived do
-    if (AType = '') or (LMessage.GetValue<string>('type') = AType) then
+    if (AType = '') or (TypeOf(LMessage) = AType) then
       Inc(Result);
 end;
 
@@ -204,7 +239,7 @@ var
   LMessage: TJSONObject;
 begin
   for LMessage in FReceived do
-    if LMessage.GetValue<string>('type') = AType then
+    if TypeOf(LMessage) = AType then
     begin
       if AIndex = 0 then
         Exit(LMessage);
@@ -219,7 +254,7 @@ var
 begin
   Result := '';
   for LMessage in FReceived do
-    Result := Trim(Result + ' ' + LMessage.GetValue<string>('type'));
+    Result := Trim(Result + ' ' + TypeOf(LMessage));
 end;
 
 { TFakeOutput }
@@ -794,6 +829,186 @@ begin
   Settle;
   Assert.AreEqual(0, FLog.Count, 'an event after the end');
   Assert.IsFalse(FOutput.IsOpen);
+end;
+
+procedure TVoiceChatTests.Gemini_Session_Matches;
+var
+  LSetup: TJSONObject;
+begin
+  Start(TGeminiVoiceChat, False);
+  FChat.Instructions := 'Be brief.';
+  FChat.Voice := 'Kore';
+  FChat.Functions.RegisterFunction('get_time', 'The time in a city',
+    TJSONObject.ParseJSONValue('{"type":"object","properties":{"city":{"type":"string"}}}') as TJSONObject,
+    function(const AArguments: TJSONObject): string
+    begin
+      Result := '';
+    end);
+  FChat.Connect;
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsConnected;
+    end, 'the connection');
+  Assert.AreEqual('test-key', FServer.GoogleKey);
+  Assert.AreEqual('', FServer.Query, 'the key is not in the URL');
+  Assert.AreEqual(24000, FOutput.Rate);
+
+  LSetup := FServer.Message('setup').GetValue<TJSONObject>('setup');
+  Assert.AreEqual('models/gemini-live-1', LSetup.GetValue<string>('model'));
+  Assert.AreEqual('["AUDIO"]', LSetup.GetValue<TJSONArray>('generationConfig.responseModalities').ToJSON);
+  Assert.AreEqual('Kore', LSetup.GetValue<string>('generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName'));
+  Assert.AreEqual('Be brief.', LSetup.GetValue<string>('systemInstruction.parts[0].text'));
+  Assert.AreEqual('get_time', LSetup.GetValue<string>('tools[0].functionDeclarations[0].name'));
+  Assert.AreEqual('string', LSetup.GetValue<string>('tools[0].functionDeclarations[0].parametersJsonSchema.properties.city.type'));
+  Assert.AreEqual('BLOCKING', LSetup.GetValue<string>('tools[0].functionDeclarations[0].behavior'));
+  Assert.AreEqual('{}', LSetup.GetValue<TJSONObject>('inputAudioTranscription').ToJSON);
+  Assert.AreEqual('{}', LSetup.GetValue<TJSONObject>('outputAudioTranscription').ToJSON);
+  Assert.AreEqual('{}', LSetup.GetValue<TJSONObject>('contextWindowCompression.slidingWindow').ToJSON);
+end;
+
+procedure TVoiceChatTests.Gemini_Input_Matches;
+begin
+  Start(TGeminiVoiceChat);
+  FChat.SendAudio(TBytes.Create(1, 2, 3, 4));
+  FChat.SendText('Say "hi"');
+  WaitForSent('clientContent');
+  Assert.AreEqual('setup realtimeInput clientContent', FServer.Types);
+  Assert.AreEqual('{"mimeType":"audio/pcm;rate=24000","data":"AQIDBA=="}',
+    FServer.Message('realtimeInput').GetValue<TJSONObject>('realtimeInput.audio').ToJSON);
+  Assert.AreEqual('user', FServer.Message('clientContent').GetValue<string>('clientContent.turns[0].role'));
+  Assert.AreEqual('Say "hi"', FServer.Message('clientContent').GetValue<string>('clientContent.turns[0].parts[0].text'));
+  Assert.IsTrue(FServer.Message('clientContent').GetValue<Boolean>('clientContent.turnComplete'));
+end;
+
+procedure TVoiceChatTests.GeminiSays(const AContent: string);
+begin
+  FServer.SayBinary('{"serverContent":{' + AContent + '}}');
+end;
+
+// What the user said can arrive after the answer has begun
+procedure TVoiceChatTests.Gemini_Turns_Are_Written_Down_In_Order;
+begin
+  Start(TGeminiVoiceChat);
+  GeminiSays('"modelTurn":{"parts":[{"text":"a thought","thought":true},{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQIDBA=="}}]},"outputTranscription":{"text":"It is"}');
+  GeminiSays('"inputTranscription":{"text":"What time"}');
+  GeminiSays('"inputTranscription":{"text":" is it?"}');
+  GeminiSays('"outputTranscription":{"text":" noon."}');
+  GeminiSays('"generationComplete":true');
+  GeminiSays('"turnComplete":true,"interactionStatus":"IDLE"');
+  GeminiSays('"inputTranscription":{"text":"Thanks"}');
+  WaitFor(function: Boolean
+    begin
+      Result := FLog.Count >= 10;
+    end, 'the transcripts');
+  Assert.AreEqual('connected|user user1 ""|assistant reply2 "It is"|user user1 "What time"|user user1 "What time is it?"|' +
+    'assistant reply2 "It is noon."|assistant reply2 "It is noon.".|user user1 "What time is it?".|user user3 ""|user user3 "Thanks"',
+    string.Join('|', FLog.ToStringArray));
+  Assert.AreEqual(4, FOutput.Given);
+end;
+
+procedure TVoiceChatTests.Gemini_Interruption_Drops_The_Rest;
+const
+  SOUND = '"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AQIDBA=="}}]}';
+begin
+  Start(TGeminiVoiceChat);
+  GeminiSays(SOUND);
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given = 4;
+    end, 'the sound');
+  FServer.SayBinary('{"voiceActivity":{"type":"ACTIVITY_START","audioOffset":"1s"}}');
+  GeminiSays(SOUND); // was on its way
+  GeminiSays('"interrupted":true');
+  GeminiSays('"turnComplete":true');
+  GeminiSays('"inputTranscription":{"text":"Stop"}');
+  FServer.SayBinary('{"voiceActivity":{"type":"ACTIVITY_END","audioOffset":"2s"}}');
+  WaitFor(function: Boolean
+    begin
+      Result := FLog.IndexOf('user user3 "Stop"') >= 0;
+    end, 'the user');
+  Assert.AreEqual(4, FOutput.Given, 'the rest was played');
+  Assert.IsTrue(FOutput.Clears > 0);
+  // The next answer is heard again
+  GeminiSays(SOUND + ',"outputTranscription":{"text":"Sorry"}');
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given = 8;
+    end, 'the next answer');
+  Assert.AreEqual('connected|user user1 ""|user user3 ""|user user3 "Stop"|assistant reply4 "Sorry"',
+    string.Join('|', FLog.ToStringArray));
+end;
+
+// The documentation does not say when voiceActivity is sent
+procedure TVoiceChatTests.Gemini_Interruption_Needs_No_Voice_Activity;
+begin
+  Start(TGeminiVoiceChat);
+  GeminiSays('"outputTranscription":{"text":"Once upon"}');
+  GeminiSays('"interrupted":true');
+  GeminiSays('"turnComplete":true');
+  GeminiSays('"inputTranscription":{"text":"Stop"}');
+  GeminiSays('"outputTranscription":{"text":"Sorry"}');
+  WaitFor(function: Boolean
+    begin
+      Result := FLog.Count >= 7;
+    end, 'the transcripts');
+  Assert.AreEqual('connected|user user1 ""|assistant reply2 "Once upon"|assistant reply2 "Once upon".|' +
+    'user user3 ""|user user3 "Stop"|assistant reply4 "Sorry"', string.Join('|', FLog.ToStringArray));
+  Assert.IsTrue(FOutput.Clears > 0);
+end;
+
+procedure TVoiceChatTests.Gemini_Functions_Are_Answered_Together;
+var
+  LResponses: TJSONArray;
+begin
+  Start(TGeminiVoiceChat, False);
+  FChat.Functions.RegisterFunction('get_time', 'The time in a city',
+    TJSONObject.ParseJSONValue('{"type":"object","properties":{"city":{"type":"string"}}}') as TJSONObject,
+    function(const AArguments: TJSONObject): string
+    begin
+      Result := 'noon in ' + AArguments.GetValue<string>('city');
+    end);
+  FChat.Connect;
+  WaitForSent('setup');
+  FServer.SayBinary('{"toolCall":{"functionCalls":[{"id":"c1","name":"get_time","args":{"city":"Perth"}},{"id":"c2","name":"unknown"}]}}');
+  WaitForSent('toolResponse');
+  Settle;
+  Assert.AreEqual('setup toolResponse', FServer.Types);
+  LResponses := FServer.Message('toolResponse').GetValue<TJSONArray>('toolResponse.functionResponses');
+  Assert.AreEqual(2, LResponses.Count);
+  Assert.AreEqual('{"id":"c1","name":"get_time","response":{"result":"noon in Perth"}}', LResponses[0].ToJSON);
+  Assert.AreEqual('c2', LResponses[1].GetValue<string>('id'));
+  Assert.StartsWith('Error: ', LResponses[1].GetValue<string>('response.result'));
+end;
+
+procedure TVoiceChatTests.Gemini_Large_Messages_Arrive_Whole;
+var
+  LSound: TBytes;
+begin
+  Start(TGeminiVoiceChat);
+  SetLength(LSound, 300000);
+  GeminiSays('"modelTurn":{"parts":[{"inlineData":{"data":"' +
+    TNetEncoding.Base64.EncodeBytesToString(LSound).Replace(sLineBreak, '') + '"}}]}');
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given = 300000;
+    end, 'the sound');
+  Assert.AreEqual(300000, FOutput.Given);
+end;
+
+// What the service does when there is nothing left to pay with
+procedure TVoiceChatTests.Gemini_Refusal_Is_Reported;
+begin
+  FServer.Silent := True;
+  Start(TGeminiVoiceChat, False);
+  FChat.Connect;
+  WaitForSent('setup');
+  FServer.Close(wscrInternalServerError, 'Your prepayment credits are depleted.');
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsDisconnected;
+    end, 'the end');
+  Assert.AreEqual(1, FErrors.Count);
+  Assert.Contains(FErrors[0], 'Your prepayment credits are depleted.');
 end;
 
 // Puts pieces of 100 ms with this peak through it. Returns the last peak.

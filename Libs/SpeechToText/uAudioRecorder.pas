@@ -31,13 +31,15 @@ type
     procedure ProcessBuffer(const Buffer: TWaveHdr);
     function GetSampleRate: Integer;
     procedure SetSampleRate(const Value: Integer);
+  protected
+    property SelectedDeviceID: UINT read FSelectedDeviceID;
   public
     constructor Create;
     destructor Destroy; override;
     function GetAvailableDevices: TAudioDevices;
     procedure SelectDevice(DeviceID: UINT);
-    procedure Start;
-    procedure Stop;
+    procedure Start; virtual;
+    procedure Stop; virtual;
     // Takes effect at the next Start
     property SampleRate: Integer read GetSampleRate write SetSampleRate;
     property OnAudioData: TAudioDataEvent read FOnAudioData write FOnAudioData;

@@ -43,6 +43,7 @@ uses
   uVoiceChat in '..\Libs\VoiceChat\uVoiceChat.pas',
   uVoiceChat.Realtime in '..\Libs\VoiceChat\uVoiceChat.Realtime.pas',
   uVoiceChat.OpenAI in '..\Libs\VoiceChat\uVoiceChat.OpenAI.pas',
+  uVoiceChat.Gemini in '..\Libs\VoiceChat\uVoiceChat.Gemini.pas',
   uVoiceChat.XAI in '..\Libs\VoiceChat\uVoiceChat.XAI.pas',
   Test.ApiDocs.Services in 'Test.ApiDocs.Services.pas',
   Test.ApiDocs.GeminiImages in 'Test.ApiDocs.GeminiImages.pas',

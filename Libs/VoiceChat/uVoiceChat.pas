@@ -188,6 +188,7 @@ type
     procedure RequestDone(Sender: TObject; RqType: THttpRequest; ErrCode: Word);
     procedure FrameReceived(Sender: TSslWebSocketCli; const APacket: string; var AFrame: TWebSocketReceivedFrame);
     procedure NoteClose(AData: TStream);
+    procedure PassOn(const AMessage: string);
     function RefusalText: string;
     procedure Open;
     procedure Run;
@@ -224,18 +225,31 @@ end;
 
 procedure TVoiceLink.FrameReceived(Sender: TSslWebSocketCli; const APacket: string; var AFrame: TWebSocketReceivedFrame);
 var
-  LPacket: string;
+  LBytes: TBytes;
 begin
   if AFrame.Kind = wsfkClose then
     NoteClose(AFrame.Data)
   else if AFrame.Kind = wsfkText then
+    PassOn(APacket)
+  else if (AFrame.Kind = wsfkBin) and Assigned(AFrame.Data) then
   begin
-    LPacket := APacket;
-    Queue(procedure
-      begin
-        FChat.Received(LPacket);
-      end);
+    // Google sends its JSON like this
+    SetLength(LBytes, AFrame.Data.Size);
+    AFrame.Data.Position := 0;
+    AFrame.Data.ReadBuffer(LBytes, Length(LBytes));
+    PassOn(TEncoding.UTF8.GetString(LBytes));
   end;
+end;
+
+procedure TVoiceLink.PassOn(const AMessage: string);
+var
+  LMessage: string;
+begin
+  LMessage := AMessage;
+  Queue(procedure
+    begin
+      FChat.Received(LMessage);
+    end);
 end;
 
 procedure TVoiceLink.NoteClose(AData: TStream);
