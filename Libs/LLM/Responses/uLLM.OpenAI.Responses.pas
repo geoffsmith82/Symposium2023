@@ -44,6 +44,9 @@ type
     procedure HandleErrorResponse(AResponse: TRESTResponse);
     function ExecuteAndParse(ARequest: TRESTRequest; AResponse: TRESTResponse): TResponseObject;
     function InvokeFunctionCall(AItem: TResponseOutputItem): string;
+    // Prepares AParams for the request that carries function results. AOutput
+    // is the output of the response that asked for them.
+    procedure ContinueFrom(AParams: TResponseCreateParams; const AResponseID: string; AOutput: TJSONArray);
     // Translates the generic chat contract into Responses API params
     // (shared by ChatCompletion and ChatCompletionStream); caller owns the
     // result.
@@ -57,7 +60,8 @@ type
 
     function CreateResponse(AParams: TResponseCreateParams): TResponseObject;
     // Runs CreateResponse, invokes any function_call output items via
-    // FFunctions, feeds the outputs back using previous_response_id, and
+    // FFunctions, feeds the outputs back using previous_response_id (or by
+    // sending the whole conversation again when Store is off), and
     // repeats until the model produces a response with no function_call
     // items. Caller owns the returned TResponseObject.
     function RunWithTools(AParams: TResponseCreateParams; const AMaxIterations: Integer = 8): TResponseObject;
@@ -484,6 +488,29 @@ begin
   end;
 end;
 
+procedure TOpenAIResponses.ContinueFrom(AParams: TResponseCreateParams; const AResponseID: string; AOutput: TJSONArray);
+var
+  LItem: TJSONValue;
+begin
+  // The instructions stay, as the server does not carry them over
+  if AParams.Store or not AParams.HasStore then // stored unless told not to
+  begin
+    AParams.ClearInput;
+    AParams.PreviousResponseID := AResponseID;
+    Exit;
+  end;
+
+  // The provider kept nothing, so everything goes back: what was sent, and
+  // each output item unchanged. That includes the encrypted reasoning.
+  // https://developers.openai.com/api/docs/guides/conversation-state
+  if (AParams.Input.Count = 0) and (AParams.InputText <> '') then
+    AParams.AddInputMessage('user', AParams.InputText);
+  AParams.InputText := '';
+  for LItem in AOutput do
+    if LItem is TJSONObject then
+      AParams.AddOutputItem(TJSONObject(LItem));
+end;
+
 function TOpenAIResponses.RunWithTools(AParams: TResponseCreateParams; const AMaxIterations: Integer): TResponseObject;
 var
   LCurrent: TResponseObject;
@@ -494,6 +521,7 @@ var
   i: Integer;
   LCallOutputs: TList<TPair<string, string>>;
   LPair: TPair<string, string>;
+  LOutput: TJSONArray;
 begin
   // First pass — honour whatever the caller set up and add tools if needed.
   PopulateToolsFromRegistry(AParams);
@@ -523,10 +551,15 @@ begin
         Exit;
       end;
 
-      // Build a follow-up request using the previous response as context.
-      // Instructions stay: the server does not carry them over.
-      AParams.ClearInput;
-      AParams.PreviousResponseID := LCurrent.ID;
+      LOutput := TJSONArray.Create;
+      try
+        for LItem in LCurrent.Output do
+          if Assigned(LItem.RawItem) then
+            LOutput.AddElement(LItem.RawItem.Clone as TJSONObject);
+        ContinueFrom(AParams, LCurrent.ID, LOutput);
+      finally
+        LOutput.Free;
+      end;
       for LPair in LCallOutputs do
         AParams.AddFunctionCallOutput(LPair.Key, LPair.Value);
 
@@ -720,17 +753,14 @@ begin
     end;
     if ChatConfig.max_tokens > 0 then
       LParams.MaxOutputTokens := ChatConfig.max_tokens;
-    if ChatConfig.store then
-    begin
-      LParams.Store := True;
-      LParams.HasStore := True;
-    end;
+    // Always said, as the provider keeps a response unless told not to
+    LParams.Store := ChatConfig.store;
+    LParams.HasStore := True;
     if ChatConfig.PreviousResponseID <> '' then
     begin
       // Chain onto a stored response; the server supplies the earlier turns
       LParams.PreviousResponseID := ChatConfig.PreviousResponseID;
       LParams.Store := True;
-      LParams.HasStore := True;
     end;
 
     for i := 0 to AMessages.Count - 1 do
@@ -854,6 +884,7 @@ var
   LIteration, LMaxIterations, i: Integer;
   LCallObj: TJSONObject;
   LResultText: string;
+  LOutput: TJSONArray;
 begin
   LFinal := Default(TChatResponse);
   LFinal.Role := 'assistant';
@@ -863,6 +894,7 @@ begin
     LMaxIterations := 1;
 
   LPending := TList<TResponsesPendingCall>.Create;
+  LOutput := TJSONArray.Create; // the output items of the current turn
   try
     LParams := BuildParamsFromChat(ChatConfig, AMessages);
     try
@@ -880,6 +912,8 @@ begin
         LHasCalls := False;
         LCurrent := Default(TResponsesPendingCall);
         LPending.Clear;
+        while LOutput.Count > 0 do
+          LOutput.Remove(0).Free;
 
         LStream := TOpenAIResponsesStream.Create(FAPIKey);
         try
@@ -893,6 +927,7 @@ begin
               LObj: TJSONObject;
               LType, LName, LCallID, LMsg: TJSONValue;
               LIndex: Integer;
+              LOutputItem: TResponseOutputItem;
             begin
               case AEvent.Kind of
                 rseOutputTextDelta, rseRefusalDelta:
@@ -936,6 +971,8 @@ begin
                     // The whole call. Grok sends only this, without its
                     // arguments bit by bit.
                     LItem := AEvent.Data.GetValue('item');
+                    if LItem is TJSONObject then
+                      LOutput.AddElement(LItem.Clone as TJSONObject);
                     if (LItem is TJSONObject) and
                        (LItem.GetValue<string>('type', '') = 'function_call') then
                     begin
@@ -959,6 +996,10 @@ begin
                     begin
                       // Copy scalars now - FinalResponse is freed after the event
                       LFinal.Log_Id := AEvent.FinalResponse.ID;
+                      if LOutput.Count = 0 then
+                        for LOutputItem in AEvent.FinalResponse.Output do
+                          if Assigned(LOutputItem.RawItem) then
+                            LOutput.AddElement(LOutputItem.RawItem.Clone as TJSONObject);
                       if AEvent.FinalResponse.Model <> '' then
                         LFinal.Model := AEvent.FinalResponse.Model;
                       LFinal.Finish_Reason := AEvent.FinalResponse.Status;
@@ -1004,12 +1045,8 @@ begin
           raise ErrorClass.Create(Format(
             'Tool-call loop exceeded MaxToolCallDepth (%d) iterations', [LMaxIterations]));
 
-        // Invoke the tools and chain a follow-up turn carrying their output.
-        // previous_response_id supplies the conversation, so the input is
-        // reset to just the function results.
-        // The instructions stay, as the server does not carry them over.
-        LParams.ClearInput;
-        LParams.PreviousResponseID := LFinal.Log_Id;
+        // Invoke the tools and send their results in a follow-up turn
+        ContinueFrom(LParams, LFinal.Log_Id, LOutput);
         for i := 0 to LPending.Count - 1 do
         begin
           LCallObj := TJSONObject.Create;
@@ -1028,6 +1065,7 @@ begin
       LParams.Free;
     end;
   finally
+    LOutput.Free;
     LPending.Free;
   end;
 

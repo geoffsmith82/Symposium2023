@@ -250,8 +250,13 @@ begin
   begin
     Send(LProvider, LSettings, LBody, LLog);
     Assert.AreEqual('', LLog, LProvider);
-    for LName in ['temperature', 'top_p', 'topP', 'top_k', 'topK', 'seed', '"n"', 'stop', 'penalty', 'Penalty', 'user_id', 'store'] do
+    for LName in ['temperature', 'top_p', 'topP', 'top_k', 'topK', 'seed', '"n"', 'stop', 'penalty', 'Penalty', 'user_id'] do
       Assert.DoesNotContain(LBody, LName, LProvider);
+    // These keep every answer unless told not to
+    if LProvider.EndsWith('Responses') then
+      Assert.Contains(LBody, '"store":false', LProvider)
+    else
+      Assert.DoesNotContain(LBody, 'store', LProvider);
   end;
 end;
 

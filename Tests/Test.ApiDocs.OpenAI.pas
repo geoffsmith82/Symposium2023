@@ -216,6 +216,7 @@ begin
     LLLM.BaseURL := LServer.URL;
     RegisterPing(LLLM.Functions);
     LSettings.model := AModel;
+    LSettings.store := True;
     if AStream then
       Result := LLLM.ChatCompletionStream(LSettings, LMessages, nil)
     else

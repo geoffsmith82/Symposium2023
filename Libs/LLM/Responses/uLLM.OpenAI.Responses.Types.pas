@@ -71,6 +71,7 @@ type
   TResponseInputItem = class
   private
     FContent: TObjectList<TResponseContentPart>;
+    FRaw: TJSONObject;
   public
     ItemType: string;
     Role: string;
@@ -213,6 +214,9 @@ type
 
     function AddInputMessage(const ARole, AText: string): TResponseInputItem;
     function AddFunctionCallOutput(const ACallID, AOutput: string): TResponseInputItem;
+    // Sends an output item of an earlier response back exactly as it arrived.
+    // Keeps its own copy.
+    function AddOutputItem(AItem: TJSONObject): TResponseInputItem;
     function AddFunctionTool(const AName, ADescription: string;
       AParametersSchemaOwned: TJSONObject; AStrict: Boolean = True): TResponseTool;
     function AddBuiltInTool(AKind: TResponseToolKind): TResponseTool;
@@ -489,6 +493,7 @@ end;
 
 destructor TResponseInputItem.Destroy;
 begin
+  FRaw.Free;
   FreeAndNil(FContent);
   inherited;
 end;
@@ -554,6 +559,8 @@ var
   LText: string;
   i: Integer;
 begin
+  if Assigned(FRaw) then
+    Exit(FRaw.Clone as TJSONObject);
   Result := TJSONObject.Create;
   if SameText(ItemType, 'function_call_output') then
   begin
@@ -758,6 +765,13 @@ begin
   Result.Role := ARole;
   Result.AddText(AText);
   FInput.Add(Result);
+end;
+
+function TResponseCreateParams.AddOutputItem(AItem: TJSONObject): TResponseInputItem;
+begin
+  Result := TResponseInputItem.Create;
+  FInput.Add(Result);
+  Result.FRaw := AItem.Clone as TJSONObject;
 end;
 
 function TResponseCreateParams.AddFunctionCallOutput(

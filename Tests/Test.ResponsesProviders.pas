@@ -28,6 +28,10 @@ type
     [Test] procedure Azure_Calls_Functions;
     [Test] procedure Azure_Takes_PDF_Files_Only;
     [Test] procedure Azure_Error_Code_Is_Reported;
+    [Test] procedure Unstored_Call_Sends_Everything_Back;
+    [Test] procedure Unstored_Streamed_Call_Sends_Everything_Back;
+    [Test] procedure Unstored_InputText_Is_Sent_Back;
+    [Test] procedure Following_A_Stored_Response_Stores;
   end;
 
 implementation
@@ -41,6 +45,7 @@ uses
   Test.LocalServer,
   uLLM,
   uLLM.OpenAI.Responses,
+  uLLM.OpenAI.Responses.Types,
   uLLM.X.Ai.Responses,
   uLLM.Azure.Responses;
 
@@ -200,6 +205,7 @@ begin
         LSettings: TChatSettings;
       begin
         RegisterPing(ALLM, LCalls);
+        LSettings.store := True;
         Assert.AreEqual('done', ALLM.ChatCompletion(LSettings, AMessages).Content);
         Assert.AreEqual('{"a":1}', LCalls.Text.Trim);
         Assert.Contains(AServer.Body(1), '"previous_response_id":"r1"');
@@ -225,6 +231,7 @@ begin
         LSettings: TChatSettings;
       begin
         RegisterPing(ALLM, LCalls);
+        LSettings.store := True;
         Assert.AreEqual('done', ALLM.ChatCompletionStream(LSettings, AMessages, nil).Content);
         Assert.AreEqual('{"a":1}', LCalls.Text.Trim); // once
         Assert.DoesNotContain(AServer.Body(1), 'instructions');
@@ -327,6 +334,114 @@ begin
       Assert.Contains(LError, 'DeploymentNotFound|');
       Assert.Contains(LError, 'no deployment');
     end, 404);
+end;
+
+const
+  // As the documentation has it: reasoning comes with its encrypted text, and
+  // fields this code does not know have to survive too
+  THOUGHT = '{"id":"rs_1","type":"reasoning","summary":[],"status":"completed","encrypted_content":"SECRET==","extra":{"x":1}}';
+  THOUGHT_CALL = '{"id":"r1","object":"response","status":"completed","model":"m","output":[' + THOUGHT + ',' + CALL_ITEM + ']}';
+
+procedure CheckUnstored(AServer: TLocalServer; ALLM: TOpenAIResponses; AStream: Boolean; AMessages: TObjectList<TChatMessage>);
+var
+  LSettings: TChatSettings;
+  LCalls: TStringList;
+  LAnswer: string;
+begin
+  LCalls := TStringList.Create;
+  try
+    RegisterPing(ALLM, LCalls);
+    if AStream then
+      LAnswer := ALLM.ChatCompletionStream(LSettings, AMessages, nil).Content
+    else
+      LAnswer := ALLM.ChatCompletion(LSettings, AMessages).Content;
+    Assert.AreEqual('done', LAnswer);
+    Assert.AreEqual(1, LCalls.Count);
+    Assert.Contains(AServer.Body(0), '"store":false');
+    Assert.Contains(AServer.Body(1), '"store":false');
+    // Nothing was kept, so there is nothing to refer to
+    Assert.DoesNotContain(AServer.Body(1), 'previous_response_id');
+    Assert.Contains(AServer.Body(1), '"instructions":"be brief"');
+    Assert.Contains(AServer.Body(1), '"text":"go"}]},' + THOUGHT + ',' + CALL_ITEM +
+      ',{"type":"function_call_output","call_id":"c1","output":"pong"}]');
+  finally
+    LCalls.Free;
+  end;
+end;
+
+procedure TResponsesProviderTests.Unstored_Call_Sends_Everything_Back;
+var
+  LAzure: Boolean;
+begin
+  for LAzure in [False, True] do
+    Run(LAzure, [THOUGHT_CALL, DONE],
+      procedure(AServer: TLocalServer; ALLM: TOpenAIResponses; AMessages: TObjectList<TChatMessage>)
+      begin
+        CheckUnstored(AServer, ALLM, False, AMessages);
+      end);
+end;
+
+procedure TResponsesProviderTests.Unstored_Streamed_Call_Sends_Everything_Back;
+var
+  LFirst: string;
+begin
+  // The items arrive one by one, or only in the last event
+  for LFirst in [
+    Sse('response.output_item.done', '{"item":' + THOUGHT + '}') +
+      Sse('response.output_item.done', '{"item":' + CALL_ITEM + '}') +
+      Sse('response.completed', '{"response":' + THOUGHT_CALL + '}'),
+    Sse('response.output_item.added', '{"item":{"type":"function_call","name":"ping","call_id":"c1"}}') +
+      Sse('response.function_call_arguments.delta', '{"delta":"{\"a\":1}"}') +
+      Sse('response.function_call_arguments.done', '{}') +
+      Sse('response.completed', '{"response":' + THOUGHT_CALL + '}')] do
+    Run(False, [LFirst, StreamedDone],
+      procedure(AServer: TLocalServer; ALLM: TOpenAIResponses; AMessages: TObjectList<TChatMessage>)
+      begin
+        CheckUnstored(AServer, ALLM, True, AMessages);
+      end);
+end;
+
+procedure TResponsesProviderTests.Unstored_InputText_Is_Sent_Back;
+var
+  LCalls: TStringList;
+begin
+  LCalls := TStringList.Create;
+  try
+    Run(True, [CALL, DONE],
+      procedure(AServer: TLocalServer; ALLM: TOpenAIResponses; AMessages: TObjectList<TChatMessage>)
+      var
+        LParams: TResponseCreateParams;
+      begin
+        RegisterPing(ALLM, LCalls);
+        LParams := TResponseCreateParams.Create;
+        try
+          LParams.InputText := 'the question';
+          LParams.Store := False;
+          LParams.HasStore := True;
+          ALLM.RunWithTools(LParams).Free;
+        finally
+          LParams.Free;
+        end;
+        Assert.Contains(AServer.Body(1), 'the question');
+        Assert.Contains(AServer.Body(1), CALL_ITEM);
+      end);
+  finally
+    LCalls.Free;
+  end;
+end;
+
+procedure TResponsesProviderTests.Following_A_Stored_Response_Stores;
+begin
+  Run(True, [DONE],
+    procedure(AServer: TLocalServer; ALLM: TOpenAIResponses; AMessages: TObjectList<TChatMessage>)
+    var
+      LSettings: TChatSettings;
+    begin
+      LSettings.PreviousResponseID := 'r0';
+      ALLM.ChatCompletion(LSettings, AMessages);
+      Assert.Contains(AServer.Body(0), '"store":true');
+      Assert.Contains(AServer.Body(0), '"previous_response_id":"r0"');
+    end);
 end;
 
 initialization

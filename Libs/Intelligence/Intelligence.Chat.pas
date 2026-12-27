@@ -76,6 +76,8 @@ type
     property N: Integer read FN write FN default 0;
     property MaxTokens: Integer read FMaxTokens write FMaxTokens default 0;
     property JsonMode: Boolean read FJsonMode write FJsonMode default False;
+    // Lets the provider keep the answers. ServerSideHistory needs that, and
+    // turns it on by itself.
     property Store: Boolean read FStore write FStore default False;
     property User: string read FUser write FUser;
     // The answer ends before this text. A model that thinks first may stop

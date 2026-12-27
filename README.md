@@ -160,7 +160,7 @@ Plain text files, such as `.txt`, `.csv` and source code, work with every provid
 | `DeepSeek` | ✔ | ✔ | |
 | `OpenAI`, `OpenRouter` | ✔ | | |
 
-The providers whose names end in `Responses` use the newer Responses API. The provider can store the conversation, so with `ServerSideHistory` only new messages are sent. OpenAI, Azure and xAI keep these conversations for 30 days by default.
+The providers whose names end in `Responses` use the newer Responses API. The provider can store the conversation, so with `ServerSideHistory` only new messages are sent. OpenAI, Azure and xAI keep these conversations for 30 days. Without `ServerSideHistory` or `Settings.Store`, the provider is told not to keep anything.
 
 DeepSeek charges for each page it reads, and so does OpenRouter when the model cannot read PDF files itself.
 

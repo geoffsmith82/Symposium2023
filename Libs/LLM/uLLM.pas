@@ -147,6 +147,8 @@ type
      presence_penalty : Double;
      frequency_penalty : Double;
      user : string;
+     // Lets the provider keep the answer. The Responses providers are told not
+     // to when it is off, unless PreviousResponseID is set.
      store : Boolean;
      // Server-side conversation state (OpenAI Responses API): chain this
      // request onto a stored response. Any number of requests may chain off
