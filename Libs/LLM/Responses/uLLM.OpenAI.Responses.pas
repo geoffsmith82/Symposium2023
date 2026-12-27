@@ -63,8 +63,10 @@ type
     // Functions, feeds the outputs back using previous_response_id (or by
     // sending the whole conversation again when Store is off), and
     // repeats until the model produces a response with no function_call
-    // items. Caller owns the returned TResponseObject.
-    function RunWithTools(AParams: TResponseCreateParams; const AMaxIterations: Integer = 8): TResponseObject;
+    // items. Raises an error when the model still asks for functions after
+    // AMaxIterations rounds of them; 0 means MaxToolCallDepth.
+    // Caller owns the returned TResponseObject.
+    function RunWithTools(AParams: TResponseCreateParams; const AMaxIterations: Integer = 0): TResponseObject;
     function RetrieveResponse(const AResponseID: string): TResponseObject;
     procedure DeleteResponse(const AResponseID: string);
     function CancelResponse(const AResponseID: string): TResponseObject;
@@ -514,7 +516,7 @@ end;
 function TOpenAIResponses.RunWithTools(AParams: TResponseCreateParams; const AMaxIterations: Integer): TResponseObject;
 var
   LCurrent: TResponseObject;
-  LIter: Integer;
+  LIter, LMaxIterations: Integer;
   LHasFnCall: Boolean;
   LItem: TResponseOutputItem;
   LResultText: string;
@@ -526,13 +528,18 @@ var
 begin
   // First pass — honour whatever the caller set up and add tools if needed.
   PopulateToolsFromRegistry(AParams);
+  LMaxIterations := AMaxIterations;
+  if LMaxIterations <= 0 then
+    LMaxIterations := MaxToolCallDepth;
 
   LCurrent := CreateResponse(AParams);
   LTokens := LCurrent.TokenUsage;
   LCallOutputs := TList<TPair<string, string>>.Create;
   try
-    for LIter := 1 to AMaxIterations do
+    LIter := 0;
+    while True do
     begin
+      Inc(LIter);
       LHasFnCall := False;
       LCallOutputs.Clear;
       for i := 0 to LCurrent.Output.Count - 1 do
@@ -540,6 +547,9 @@ begin
         LItem := LCurrent.Output[i];
         if SameText(LItem.ItemType, 'function_call') then
         begin
+          if LIter > LMaxIterations then
+            raise ErrorClass.Create(Format(
+              'Tool-call loop exceeded MaxToolCallDepth (%d) iterations', [LMaxIterations]));
           LHasFnCall := True;
           LResultText := InvokeFunctionCall(LItem);
           LCallOutputs.Add(TPair<string, string>.Create(LItem.CallID, LResultText));
@@ -570,8 +580,6 @@ begin
       LTokens := LTokens + LCurrent.TokenUsage;
       LCurrent.TokenUsage := LTokens;
     end;
-    // Hit the iteration cap — return whatever we have.
-    Result := LCurrent;
   except
     LCurrent.Free;
     LCallOutputs.Free;

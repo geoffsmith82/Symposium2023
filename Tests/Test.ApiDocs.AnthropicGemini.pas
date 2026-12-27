@@ -42,6 +42,7 @@ type
     [Test] procedure Image_File_Gets_Its_Mime_Type;
     [Test] procedure Image_Url_Is_Sent_As_File_Data;
     [Test] procedure Usage_And_Model_Are_Reported;
+    [Test] procedure Function_Limit_Is_An_Error;
     [Test] procedure Blocked_Prompt_Is_Explained;
     [Test] procedure All_Pages_Of_Models_Are_Listed;
     [Test] procedure Streaming_Http_Error_Carries_The_Api_Message;
@@ -582,6 +583,45 @@ procedure TGeminiDocTests.Image_Url_Is_Sent_As_File_Data;
 begin
   Assert.AreEqual('{"fileData":{"mimeType":"image/png","fileUri":"https://example.com/a.png?w=9"}}',
     GeminiImagePart('https://example.com/a.png?w=9'));
+end;
+
+procedure TGeminiDocTests.Function_Limit_Is_An_Error;
+const
+  CALL = '{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"ping","args":{}}}]},"finishReason":"STOP"}]}';
+
+  procedure Check(AStream: Boolean; const AReplies: TArray<string>; AFails: Boolean);
+  begin
+    WithGemini(InTurn(AReplies),
+      procedure(AServer: TLocalServer; ALLM: TOpenGemini; AMessages: TObjectList<TChatMessage>; ACalls: TStringList)
+      var
+        LSettings: TChatSettings;
+        LContent, LError: string;
+      begin
+        RegisterPing(ALLM, ACalls);
+        ALLM.MaxToolCallDepth := 2;
+        try
+          if AStream then
+            LContent := ALLM.ChatCompletionStream(LSettings, AMessages, nil).Content
+          else
+            LContent := ALLM.ChatCompletion(LSettings, AMessages).Content;
+        except
+          on E: ELLMFunctionError do
+            LError := E.Message;
+        end;
+        if AFails then
+          Assert.Contains(LError, 'MaxToolCallDepth (2)')
+        else
+          Assert.AreEqual('done', LContent, LError);
+        Assert.AreEqual(3, AServer.CountOf('POST'));
+      end);
+  end;
+
+begin
+  // Without streaming it used to answer 'Exceeded function call limit.', and a round early
+  Check(False, [CALL, CALL, GEMINI_DONE], False);
+  Check(False, [CALL, CALL, CALL], True);
+  Check(True, [Sse('x', CALL), Sse('x', CALL), Sse('x', GEMINI_DONE)], False);
+  Check(True, [Sse('x', CALL), Sse('x', CALL), Sse('x', CALL)], True);
 end;
 
 procedure TGeminiDocTests.Usage_And_Model_Are_Reported;

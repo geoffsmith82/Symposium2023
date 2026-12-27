@@ -67,6 +67,8 @@ type
   public
     [Test] procedure Streaming_Loop_Raises_At_The_Limit;
     [Test] procedure Reply_After_The_Last_Permitted_Round_Is_Returned;
+    [Test] procedure Whole_Replies_Have_The_Same_Limit;
+    [Test] procedure RunWithTools_Takes_A_Limit_Of_Its_Own;
   end;
 
   [TestFixture]
@@ -98,7 +100,8 @@ uses
   uImageGeneration.Replicate,
   uImageGeneration.XAI,
   uLLM,
-  uLLM.OpenAI.Responses;
+  uLLM.OpenAI.Responses,
+  uLLM.OpenAI.Responses.Types;
 
 type
   // Points the real store at a scratch file instead of the user's own.
@@ -440,8 +443,16 @@ const
     'event: response.completed'#10 +
     'data: {"type":"response.completed","response":{"id":"r2","object":"response","status":"completed","model":"m","output":[]}}'#10#10;
 
+type
+  TLoopKind = (lkStream, lkWhole, lkRunWithTools);
+
 // Runs a chat against a server that asks for the tool AToolTurns times.
-function RunToolLoop(AToolTurns, AMaxDepth: Integer; out ACalls: Integer): string;
+// lkRunWithTools passes AMaxDepth itself, with another MaxToolCallDepth.
+function RunToolLoop(AToolTurns, AMaxDepth: Integer; out ACalls: Integer; AKind: TLoopKind = lkStream): string;
+const
+  WHOLE = '{"id":"r","object":"response","status":"completed","model":"m","output":[%s]}';
+  CALL_ITEM = '{"type":"function_call","call_id":"c1","name":"ping","arguments":"{}"}';
+  TEXT_ITEM = '{"type":"message","role":"assistant","content":[{"type":"output_text","text":"finished","annotations":[]}]}';
 var
   LServer: TLocalServer;
   LLLM: TOpenAIResponses;
@@ -449,6 +460,8 @@ var
   LMessage: TChatMessage;
   LSettings: TChatSettings;
   LTurn, LCalls: Integer;
+  LParams: TResponseCreateParams;
+  LResponse: TResponseObject;
 begin
   LTurn := 0;
   LCalls := 0;
@@ -456,10 +469,17 @@ begin
     function(const ARequest, ABody: string; var AStatus: Integer): string
     begin
       Inc(LTurn);
-      if LTurn <= AToolTurns then
-        Result := TOOL_CALL_TURN
+      if AKind = lkStream then
+      begin
+        if LTurn <= AToolTurns then
+          Result := TOOL_CALL_TURN
+        else
+          Result := TEXT_TURN;
+      end
+      else if LTurn <= AToolTurns then
+        Result := Format(WHOLE, [CALL_ITEM])
       else
-        Result := TEXT_TURN;
+        Result := Format(WHOLE, [TEXT_ITEM]);
     end);
   LLLM := TOpenAIResponses.Create('dummy-key');
   LMessages := TObjectList<TChatMessage>.Create;
@@ -479,7 +499,26 @@ begin
     LMessages.Add(LMessage);
     LSettings.model := 'm';
     try
-      Result := LLLM.ChatCompletionStream(LSettings, LMessages, nil).Content;
+      case AKind of
+        lkStream:
+          Result := LLLM.ChatCompletionStream(LSettings, LMessages, nil).Content;
+        lkWhole:
+          Result := LLLM.ChatCompletion(LSettings, LMessages).Content;
+        lkRunWithTools:
+          begin
+            LLLM.MaxToolCallDepth := 1;
+            LParams := TResponseCreateParams.Create;
+            try
+              LParams.Model := 'm';
+              LParams.InputText := 'go';
+              LResponse := LLLM.RunWithTools(LParams, AMaxDepth);
+              Result := LResponse.OutputText;
+              LResponse.Free;
+            finally
+              LParams.Free;
+            end;
+          end;
+      end;
     finally
       ACalls := LCalls;
     end;
@@ -505,6 +544,31 @@ var
 begin
   Assert.AreEqual('finished', RunToolLoop(3, 3, LCalls));
   Assert.AreEqual(3, LCalls);
+end;
+
+procedure TResponsesToolLoopTests.Whole_Replies_Have_The_Same_Limit;
+var
+  LCalls: Integer;
+begin
+  // They used to stop after 8 rounds, whatever the limit was, with no text
+  Assert.WillRaise(procedure begin RunToolLoop(1000, 3, LCalls, lkWhole); end, EOpenAIResponsesError);
+  Assert.AreEqual(3, LCalls);
+  Assert.AreEqual('finished', RunToolLoop(3, 3, LCalls, lkWhole));
+  Assert.AreEqual(3, LCalls);
+  Assert.AreEqual('finished', RunToolLoop(12, 12, LCalls, lkWhole));
+  Assert.AreEqual(12, LCalls);
+end;
+
+procedure TResponsesToolLoopTests.RunWithTools_Takes_A_Limit_Of_Its_Own;
+var
+  LCalls: Integer;
+begin
+  Assert.AreEqual('finished', RunToolLoop(2, 2, LCalls, lkRunWithTools));
+  Assert.WillRaise(procedure begin RunToolLoop(3, 2, LCalls, lkRunWithTools); end, EOpenAIResponsesError);
+  Assert.AreEqual(2, LCalls);
+  // 0 is MaxToolCallDepth, which is 1 here
+  Assert.WillRaise(procedure begin RunToolLoop(2, 0, LCalls, lkRunWithTools); end, EOpenAIResponsesError);
+  Assert.AreEqual(1, LCalls);
 end;
 
 { TKeyStoreFileTests }

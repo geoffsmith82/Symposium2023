@@ -892,7 +892,7 @@ var
   LJSONResponse: TJSONObject;
   LResource: string;
   LParts: TJSONArray;
-  LLoopIteration: Integer;
+  LRounds: Integer; // of function calls
   LCurrentMessages: TObjectList<TChatMessage>;
   LOwnedMessages: TObjectList<TChatMessage>;
   LContinue: Boolean;
@@ -902,7 +902,7 @@ begin
   LTokens := Default(TTokenUsage);
   if ChatConfig.model.IsEmpty then
     ChatConfig.model := DEFAULT_MODEL_GEMINI;
-  LLoopIteration := 0;
+  LRounds := 0;
   LParts := TJSONArray.Create;
   LCurrentMessages := TObjectList<TChatMessage>.Create(False);
   // Messages created for the tool loop are owned here; the caller's messages
@@ -914,16 +914,6 @@ begin
       LCurrentMessages.Add(msg);
 
     repeat
-      Inc(LLoopIteration);
-      if LLoopIteration > MaxToolCallDepth then
-      begin
-        Result.Finish_Reason := 'FUNCTION_LOOP_LIMIT';
-        Result.Content := 'Exceeded function call limit.';
-        Result.Usage := LTokens;
-        Log('Function call loop limit reached.');
-        Exit;
-      end;
-
       LContinue := False;
       LParts.Free;
       LParts := TJSONArray.Create;
@@ -972,6 +962,11 @@ begin
                 Exit;
               end;
             end;
+            if LContinue then
+            begin
+              EnterToolCall; // raises at the limit
+              Inc(LRounds);
+            end;
           end
           else
           begin
@@ -996,6 +991,8 @@ begin
     until not LContinue;
 
   finally
+    for LRounds := LRounds downto 1 do
+      LeaveToolCall;
     FreeAndNil(LParts);
     FreeAndNil(LCurrentMessages);
     FreeAndNil(LOwnedMessages);

@@ -146,7 +146,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 
 ### Resilience
 
-- [ ] `TOpenAIResponses.ChatCompletion` without streaming ignores `MaxToolCallDepth`: it always stops after 8 rounds, and then returns an empty answer instead of an error
+- [x] **Function-call limit of the Responses providers and Gemini** (2026-12-28) — without streaming, and in `RunWithTools`, they now stop at `MaxToolCallDepth` with an error, instead of after 8 rounds with an empty answer. Gemini without streaming raises it too, instead of answering "Exceeded function call limit." a round early. Covered by `Tests/Test.LocalServer.pas` and `Tests/Test.ApiDocs.AnthropicGemini.pas`
 - [x] **Automatic retries** (2026-12-28) — `TBaseLLM.ExecuteRequest` and `ExecuteStream` try again when a chat provider is busy (429) or has a brief fault (408, 498, 500, 502, 503, 504, 529), after the wait the provider asks for. `MaxRetries` (3) is also on `TIntelligenceConnection`. Document uploads are covered too. Covered by `Tests/Test.Retries.pas`
 - [ ] Retries for the other services (embeddings, images, speech) and for listing models; an overload that Anthropic reports inside a stream that has already started
 - [ ] Configurable timeout in `TChatSettings` (currently hardcoded 80s/60s/180s/unset per provider)
