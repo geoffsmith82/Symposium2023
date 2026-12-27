@@ -213,6 +213,25 @@ These fail straight away:
 - A lost connection or a timeout, because the provider may already have done the work, and would charge for it twice.
 - An answer that fails after it has started to stream.
 
+#### Token use and cost
+`TIntelligenceChat` counts tokens the same way with every provider. `LastResponse.Usage` has the latest reply, including every request it took when functions were called, and `TotalUsage` has everything since the component was created or `ResetUsage` was called.
+
+| Field | Counts |
+|-------|--------|
+| `InputTokens` | Everything sent |
+| `CachedTokens`, `CacheWriteTokens` | The part of the input that was read from, or stored in, the provider's cache |
+| `OutputTokens` | Everything the model wrote, its reasoning included |
+| `ReasoningTokens` | The part of the output that was reasoning |
+
+For the cost, put the prices in the connection's `Prices`, in US dollars for a million tokens: `model=input,output,cached input,cache write`. The last two may be left out. The prices here are made up:
+
+```
+some-model=2.50,15,0.25
+other-model=3,15,0.30,3.75
+```
+
+`TryGetCost` then gives the cost of the latest reply and `TryGetTotalCost` that of everything. They return False when the cost is not known, instead of a figure that is too low. OpenRouter and xAI say what they charged, and that is used when they do. Anything else is an estimate: it leaves out charges for tools such as web search, and prices that depend on the length of the prompt or the service level.
+
 #### Other components
 
 - **[TBubbleText](./Libs/Bubble)** - a VCL chat bubble, used by VoiceRecognition to display the conversation.

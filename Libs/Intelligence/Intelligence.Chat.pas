@@ -121,6 +121,9 @@ type
     FHistory: TObjectList<TIntelligenceChatMessage>;
     FPendingAttachments: TArray<TIntelligenceAttachment>;
     FLastResponse: TChatResponse;
+    FTotalUsage: TTokenUsage;
+    FCost, FTotalCost: Double;
+    FCostKnown, FTotalCostUnknown: Boolean;
     FRecordedFunctions: TList<TRecordedFunction>;
     FOnResponse: TIntelligenceResponseEvent;
     FOnChunk: TIntelligenceChunkEvent;
@@ -135,6 +138,7 @@ type
     function MaterializeMessages(ALLM: TBaseLLM; ANewestOnly: Boolean = False): TObjectList<TChatMessage>;
     procedure AddPendingDocuments(AMessage: TChatVisionMessage);
     procedure CheckPendingDocuments(ALLM: TBaseLLM);
+    procedure CountUsage(const AUsage: TTokenUsage; const AModel, ARequestedModel: string);
     procedure AppendHistory(const ARole, AContent: string; const AAttachments: TArray<TIntelligenceAttachment>);
     procedure DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
     function ParseStructured(ASchemaClass: TClass; const AContent: string): TObject;
@@ -165,6 +169,15 @@ type
     procedure AddUserDocument(const AFileNameOrURL: string; const AMimeType: string = ''); overload;
     procedure AddUserDocument(AStream: TStream; const AFileName: string; const AMimeType: string = ''); overload;
     procedure ClearHistory;
+    // Starts counting TotalUsage and the total cost again
+    procedure ResetUsage;
+    // What the latest reply cost, in US dollars: what the provider says it
+    // charged, or else an estimate from Connection.Prices. False when neither
+    // is known.
+    function TryGetCost(out ACost: Double): Boolean;
+    // The same for everything in TotalUsage. False when any of it is unknown,
+    // as the rest would be too low.
+    function TryGetTotalCost(out ACost: Double): Boolean;
     // Seeds a prior turn into the history without sending anything - use it
     // to restore a conversation persisted by the application.
     procedure AddHistoryMessage(const ARole, AContent: string);
@@ -176,6 +189,10 @@ type
     procedure RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
     property History: TObjectList<TIntelligenceChatMessage> read FHistory;
     property LastResponse: TChatResponse read FLastResponse;
+    // The tokens this component has used since it was created or ResetUsage.
+    // ClearHistory does not change it. A request that failed counts as far as
+    // the provider told what it used.
+    property TotalUsage: TTokenUsage read FTotalUsage;
     // The server-side conversation handle (the provider's stored response
     // id) once ServerSideHistory is active. Assign another chat's handle to
     // FORK that conversation: any number of sessions can chain off the same
@@ -349,6 +366,48 @@ end;
 procedure TIntelligenceChat.SetSettings(AValue: TIntelligenceChatSettings);
 begin
   FSettings.Assign(AValue);
+end;
+
+procedure TIntelligenceChat.ResetUsage;
+begin
+  FTotalUsage := Default(TTokenUsage);
+  FCost := 0;
+  FTotalCost := 0;
+  FCostKnown := False;
+  FTotalCostUnknown := False;
+end;
+
+function TIntelligenceChat.TryGetCost(out ACost: Double): Boolean;
+begin
+  ACost := FCost;
+  Result := FCostKnown;
+end;
+
+function TIntelligenceChat.TryGetTotalCost(out ACost: Double): Boolean;
+begin
+  ACost := FTotalCost;
+  Result := not FTotalCostUnknown;
+end;
+
+procedure TIntelligenceChat.CountUsage(const AUsage: TTokenUsage; const AModel, ARequestedModel: string);
+var
+  LPrice: TTokenPrice;
+begin
+  FTotalUsage := FTotalUsage + AUsage;
+  FCost := 0;
+  FCostKnown := AUsage.HasReportedCost;
+  if FCostKnown then
+    FCost := AUsage.ReportedCost
+  else if (AUsage.TotalTokens > 0) and Assigned(Connection) and
+    (Connection.TryGetPrice(AModel, LPrice) or Connection.TryGetPrice(ARequestedModel, LPrice)) then
+  begin
+    FCostKnown := True;
+    FCost := AUsage.Cost(LPrice);
+  end;
+  if FCostKnown then
+    FTotalCost := FTotalCost + FCost
+  else
+    FTotalCostUnknown := True;
 end;
 
 procedure TIntelligenceChat.ClearHistory;
@@ -803,6 +862,8 @@ var
   LState: TChatRequestState;
   LStreaming: Boolean;
   LResponse: TChatResponse; // written by worker, read after completion
+  LUsage: TTokenUsage; // likewise; also has the requests before a failure
+  LModel: string;
   LKeepHistory: Boolean;
   LServerSide: Boolean;
 begin
@@ -849,6 +910,8 @@ begin
   end;
   LStreaming := FStreaming;
   LKeepHistory := FKeepHistory;
+  LUsage := Default(TTokenUsage);
+  LModel := LState.Settings.model;
 
   RunRequest(
     procedure // worker: only touches captured copies
@@ -877,7 +940,7 @@ begin
                 end)
             else
               LResponse := LLLM.ChatCompletion(LState.Settings, LState.Messages);
-          end);
+          end, @LUsage);
       finally
         // Always runs, even when the component was destroyed mid-flight and
         // the completion below is skipped, so nothing leaks.
@@ -890,10 +953,16 @@ begin
     begin
       if Assigned(AError) then
       begin
+        // One that never got a reply has used nothing
+        if LUsage.Requests > 0 then
+          CountUsage(LUsage, LModel, LModel);
         HandleError(AError);
         Exit;
       end;
       begin
+        if LUsage.Requests = 0 then
+          LUsage := LResponse.Usage; // an LLM that does not report as it goes
+        CountUsage(LUsage, LResponse.Model, LModel);
         FLastResponse := LResponse;
         if LServerSide then
           FServerConversationID := LResponse.Log_Id; // handle for the next turn (or a fork)

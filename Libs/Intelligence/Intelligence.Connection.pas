@@ -109,11 +109,13 @@ type
     FClients: TList<TIntelligenceComponent>;
     FGeneration: Integer;
     FMaxRetries: Integer;
+    FPrices: TStrings;
     FOnBeforeConnect: TNotifyEvent;
     FOnAfterConnect: TNotifyEvent;
     FOnLog: TIntelligenceLogEvent;
     FOnResolveApiKey: TIntelligenceResolveKeyEvent;
     procedure SetMaxRetries(AValue: Integer);
+    procedure SetPrices(AValue: TStrings);
     procedure SetProvider(const AValue: string);
     procedure SetParams(AValue: TStrings);
     procedure SetApiKeyName(const AValue: string);
@@ -154,6 +156,8 @@ type
     function CreateSpeechToText: TBaseSpeechToText;
     function DefaultVoice: string;
     function DefaultTranscribeModel: string;
+    // The price for AModel from Prices. False when it is not there.
+    function TryGetPrice(const AModel: string; out APrice: TTokenPrice): Boolean;
     procedure RegisterClient(AClient: TIntelligenceComponent);
     procedure UnregisterClient(AClient: TIntelligenceComponent);
     // The underlying provider instance; auto-opens on first access.
@@ -170,6 +174,13 @@ type
     // How often a chat request is tried again when the provider is busy.
     // OnLog reports each one.
     property MaxRetries: Integer read FMaxRetries write SetMaxRetries default DEFAULT_MAX_RETRIES;
+    // What models cost, for TIntelligenceChat.TryGetCost: one on each line, in
+    // US dollars for a million tokens, as 'model=input,output,cached input,
+    // cache write', such as 'gpt-5.4=2.50,15,0.25'. The last two may be left
+    // out, and then cost the same as other input. A dated version of the
+    // model, such as gpt-5.4-2026-03-05, has the same price unless it has a
+    // line of its own.
+    property Prices: TStrings read FPrices write SetPrices;
     property Connected: Boolean read GetConnected write SetConnected default False;
     property OnBeforeConnect: TNotifyEvent read FOnBeforeConnect write FOnBeforeConnect;
     property OnAfterConnect: TNotifyEvent read FOnAfterConnect write FOnAfterConnect;
@@ -446,6 +457,7 @@ begin
   TStringList(FParams).OnChange := ParamsChanged;
   FClients := TList<TIntelligenceComponent>.Create;
   FMaxRetries := DEFAULT_MAX_RETRIES;
+  FPrices := TStringList.Create;
 end;
 
 destructor TIntelligenceConnection.Destroy;
@@ -458,6 +470,7 @@ begin
   FreeAndNil(FLLM);
   FreeAndNil(FClients);
   FreeAndNil(FParams);
+  FreeAndNil(FPrices);
   inherited;
 end;
 
@@ -640,6 +653,42 @@ begin
   finally
     LResolved.Free;
   end;
+end;
+
+procedure TIntelligenceConnection.SetPrices(AValue: TStrings);
+begin
+  FPrices.Assign(AValue);
+end;
+
+function TIntelligenceConnection.TryGetPrice(const AModel: string; out APrice: TTokenPrice): Boolean;
+
+  // Not '-mini' or '-pro', which are other models at other prices
+  function IsVersion(const AText: string): Boolean;
+  var
+    LChar: Char;
+  begin
+    Result := AText.StartsWith('-');
+    for LChar in AText do
+      Result := Result and CharInSet(LChar, ['0'..'9', '-']);
+  end;
+
+var
+  I, LBest: Integer;
+  LName: string;
+begin
+  APrice := Default(TTokenPrice);
+  LBest := -1;
+  for I := 0 to FPrices.Count - 1 do
+  begin
+    LName := FPrices.Names[I].Trim;
+    if (LName <> '') and AModel.StartsWith(LName, True) and
+       ((AModel.Length = LName.Length) or IsVersion(AModel.Substring(LName.Length))) and
+       ((LBest < 0) or (LName.Length > FPrices.Names[LBest].Trim.Length)) then
+      LBest := I;
+  end;
+  Result := (LBest >= 0) and TTokenPrice.TryParse(FPrices.ValueFromIndex[LBest], APrice);
+  if (LBest >= 0) and not Result then
+    DoLog('Prices: cannot read "' + FPrices[LBest] + '"');
 end;
 
 procedure TIntelligenceConnection.SetMaxRetries(AValue: Integer);

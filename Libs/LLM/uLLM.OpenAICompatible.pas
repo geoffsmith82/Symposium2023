@@ -149,6 +149,7 @@ var
   LRESTResponse: TRESTResponse;
   LJSONResponse: TJSONObject;
   FunctionReturnValue: string;
+  LEarlier: TTokenUsage;
 begin
   Result := Default(TChatResponse);
 
@@ -165,7 +166,9 @@ begin
       begin
         EnterToolCall;
         try
+          LEarlier := Result.Usage;
           Result := ChatCompletion(ChatConfig, AMessages);
+          Result.Usage := LEarlier + Result.Usage;
         finally
           LeaveToolCall;
         end;
@@ -313,9 +316,7 @@ var
   LModel: string;
   LId: string;
   LFinish: string;
-  LPromptTokens: Cardinal;
-  LCompletionTokens: Cardinal;
-  LTotalTokens: Cardinal;
+  LTokens: TTokenUsage;
   // Accumulated tool-call fragments, indexed by the deltas' "index" field
   LCallIds: TArray<string>;
   LCallNames: TArray<string>;
@@ -333,9 +334,7 @@ begin
   LModel := '';
   LId := '';
   LFinish := '';
-  LPromptTokens := 0;
-  LCompletionTokens := 0;
-  LTotalTokens := 0;
+  LTokens := Default(TTokenUsage);
   LCallIds := nil;
   LCallNames := nil;
   LCallArgs := nil;
@@ -396,11 +395,7 @@ begin
           if LJSON.TryGetValue<string>('id', LStr) and (LStr <> '') then
             LId := LStr;
           if LJSON.TryGetValue<TJSONObject>('usage', LUsage) then
-          begin
-            LUsage.TryGetValue('prompt_tokens', LPromptTokens);
-            LUsage.TryGetValue('completion_tokens', LCompletionTokens);
-            LUsage.TryGetValue('total_tokens', LTotalTokens);
-          end;
+            LTokens := TTokenUsage.FromOpenAI(LUsage);
           if LJSON.TryGetValue<TJSONArray>('choices', LChoices) and (LChoices.Count > 0) then
           begin
             LChoice := LChoices.Items[0] as TJSONObject;
@@ -476,6 +471,7 @@ begin
         ApiErrorMessage(LSink.OtherText, LResp.StatusText));
     end;
     LSink.Flush;
+    ReportUsage(LTokens);
     if LError <> '' then
       raise ErrorClass.Create(LError);
 
@@ -519,7 +515,9 @@ begin
       EnterToolCall;
       try
         // The recursive call fires the final done chunk
-        Exit(ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
+        Result := ChatCompletionStream(ChatConfig, AMessages, AOnChunk);
+        Result.Usage := LTokens + Result.Usage;
+        Exit;
       finally
         LeaveToolCall;
       end;
@@ -529,11 +527,7 @@ begin
     Result.Model := LModel;
     Result.Log_Id := LId;
     Result.Finish_Reason := LFinish;
-    Result.Prompt_Tokens := LPromptTokens;
-    Result.Completion_Tokens := LCompletionTokens;
-    Result.Total_Tokens := LTotalTokens;
-    if (Result.Total_Tokens = 0) and (LPromptTokens + LCompletionTokens > 0) then
-      Result.Total_Tokens := LPromptTokens + LCompletionTokens;
+    Result.Usage := LTokens;
 
     if Assigned(AOnChunk) then
       AOnChunk('', True);
@@ -568,11 +562,8 @@ begin
   LJSONResponse.TryGetValue<string>('id', AResponse.Log_Id);
 
   if LJSONResponse.TryGetValue<TJSONObject>('usage', LUsage) then
-  begin
-    LUsage.TryGetValue('completion_tokens', AResponse.Completion_Tokens);
-    LUsage.TryGetValue('prompt_tokens', AResponse.Prompt_Tokens);
-    LUsage.TryGetValue('total_tokens', AResponse.Total_Tokens);
-  end;
+    AResponse.Usage := TTokenUsage.FromOpenAI(LUsage);
+  ReportUsage(AResponse.Usage);
 
   if LChoices.Count = 0 then
     raise ErrorClass.Create('Invalid response: empty choices array');

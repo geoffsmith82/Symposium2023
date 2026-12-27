@@ -183,7 +183,6 @@ begin
   Result.Finish_Reason := 'stop';
   Result.Prompt_Tokens := 7;
   Result.Completion_Tokens := 5;
-  Result.Total_Tokens := 12;
   Result.Log_Id := 'mock-resp-' + LCall.ToString;
 end;
 

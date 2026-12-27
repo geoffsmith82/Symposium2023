@@ -6,7 +6,8 @@ uses
   System.Classes,
   System.SysUtils,
   System.JSON,
-  System.Generics.Collections;
+  System.Generics.Collections,
+  uLLM;
 
 type
   TResponseContentPartKind = (
@@ -285,7 +286,9 @@ type
     ErrorMessage: string;
     ErrorCode: string;
     IncompleteReason: string;
-    Usage: TResponseUsage;
+    Usage: TResponseUsage; // as the provider gives it
+    // Counted as for every provider. From RunWithTools: of all its requests.
+    TokenUsage: TTokenUsage;
     constructor Create;
     destructor Destroy; override;
     class function FromJSON(AJSON: TJSONObject): TResponseObject;
@@ -1092,7 +1095,10 @@ begin
 
   LObj := AsObj('usage');
   if Assigned(LObj) then
+  begin
     Result.Usage := TResponseUsage.FromJSON(LObj);
+    Result.TokenUsage := TTokenUsage.FromOpenAI(LObj);
+  end;
 
   LArr := AsArr('output');
   if Assigned(LArr) then

@@ -522,11 +522,13 @@ var
   LCallOutputs: TList<TPair<string, string>>;
   LPair: TPair<string, string>;
   LOutput: TJSONArray;
+  LTokens: TTokenUsage;
 begin
   // First pass — honour whatever the caller set up and add tools if needed.
   PopulateToolsFromRegistry(AParams);
 
   LCurrent := CreateResponse(AParams);
+  LTokens := LCurrent.TokenUsage;
   LCallOutputs := TList<TPair<string, string>>.Create;
   try
     for LIter := 1 to AMaxIterations do
@@ -563,8 +565,10 @@ begin
       for LPair in LCallOutputs do
         AParams.AddFunctionCallOutput(LPair.Key, LPair.Value);
 
-      LCurrent.Free;
+      FreeAndNil(LCurrent);
       LCurrent := CreateResponse(AParams);
+      LTokens := LTokens + LCurrent.TokenUsage;
+      LCurrent.TokenUsage := LTokens;
     end;
     // Hit the iteration cap — return whatever we have.
     Result := LCurrent;
@@ -625,6 +629,7 @@ begin
       LBody.Free;
     end;
     Result := ExecuteAndParse(LRequest, LResponse);
+    ReportUsage(Result.TokenUsage);
   finally
     FreeAndNil(LRequest);
     FreeAndNil(LResponse);
@@ -858,10 +863,7 @@ begin
       Result.Model := LResponseObj.Model;
       Result.Log_Id := LResponseObj.ID;
       Result.Finish_Reason := LResponseObj.Status;
-      Result.Prompt_Tokens := LResponseObj.Usage.InputTokens;
-      Result.Completion_Tokens := LResponseObj.Usage.OutputTokens;
-      Result.Cached_Tokens := LResponseObj.Usage.CachedTokens;
-      Result.Total_Tokens := LResponseObj.Usage.TotalTokens;
+      Result.Usage := LResponseObj.TokenUsage;
       Result.ChatConfig := ChatConfig;
     finally
       LResponseObj.Free;
@@ -1004,10 +1006,8 @@ begin
                       if AEvent.FinalResponse.Model <> '' then
                         LFinal.Model := AEvent.FinalResponse.Model;
                       LFinal.Finish_Reason := AEvent.FinalResponse.Status;
-                      LFinal.Prompt_Tokens := AEvent.FinalResponse.Usage.InputTokens;
-                      LFinal.Completion_Tokens := AEvent.FinalResponse.Usage.OutputTokens;
-                      LFinal.Cached_Tokens := AEvent.FinalResponse.Usage.CachedTokens;
-                      LFinal.Total_Tokens := AEvent.FinalResponse.Usage.TotalTokens;
+                      ReportUsage(AEvent.FinalResponse.TokenUsage);
+                      LFinal.Usage := LFinal.Usage + AEvent.FinalResponse.TokenUsage;
                     end;
                     if (AEvent.Kind = rseFailed) and (LErrorMsg = '') then
                     begin

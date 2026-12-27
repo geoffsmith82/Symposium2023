@@ -79,6 +79,12 @@ type
 
 implementation
 
+type
+  // As Claude counts them
+  TClaudeUsage = record
+    Input, CacheRead, CacheWrite, Output, Thinking: Int64;
+  end;
+
 { TAnthropic }
 
 function TAnthropic.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse;
@@ -88,12 +94,9 @@ var
   LRESTResponse: TRESTResponse;
   LJSONResponse: TJSONObject;
   LHadToolCall: Boolean;
+  LEarlier: TTokenUsage;
 begin
   Result := Default(TChatResponse);
-  Result.Content := '';
-  Result.Completion_Tokens := 0;
-  Result.Prompt_Tokens := 0;
-  Result.Total_Tokens := 0;
 
   CreateRESTClientAndRequest(LRESTClient, LRESTRequest, LRESTResponse);
 
@@ -109,7 +112,9 @@ begin
       begin
         EnterToolCall;
         try
+          LEarlier := Result.Usage;
           Result := ChatCompletion(ChatConfig, AMessages);
+          Result.Usage := LEarlier + Result.Usage;
         finally
           LeaveToolCall;
         end;
@@ -314,6 +319,39 @@ begin
   end;
 end;
 
+// Counts that AUsage does not mention stay as they are: a stream gives those of
+// the input first, and the output later.
+procedure ReadUsage(AUsage: TJSONObject; var ACounts: TClaudeUsage);
+
+  procedure Read(const AName: string; var ACount: Int64);
+  var
+    LCount: Int64;
+  begin
+    // TryGetValue clears its result when there is no such value
+    if AUsage.TryGetValue<Int64>(AName, LCount) then
+      ACount := LCount;
+  end;
+
+begin
+  Read('input_tokens', ACounts.Input);
+  Read('cache_read_input_tokens', ACounts.CacheRead);
+  Read('cache_creation_input_tokens', ACounts.CacheWrite);
+  Read('output_tokens', ACounts.Output);
+  Read('output_tokens_details.thinking_tokens', ACounts.Thinking);
+end;
+
+// Claude's input_tokens leaves out what was read from or written to the cache
+function ToTokenUsage(const ACounts: TClaudeUsage): TTokenUsage;
+begin
+  Result := Default(TTokenUsage);
+  Result.Requests := 1;
+  Result.InputTokens := ACounts.Input + ACounts.CacheRead + ACounts.CacheWrite;
+  Result.CachedTokens := ACounts.CacheRead;
+  Result.CacheWriteTokens := ACounts.CacheWrite;
+  Result.OutputTokens := ACounts.Output;
+  Result.ReasoningTokens := ACounts.Thinking;
+end;
+
 function TAnthropic.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
 var
   LHttp: THTTPClient;
@@ -325,8 +363,8 @@ var
   LModel: string;
   LId: string;
   LStopReason: string;
-  LInputTokens: Cardinal;
-  LOutputTokens: Cardinal;
+  LCounts: TClaudeUsage;
+  LTokens: TTokenUsage;
   // The content blocks so far, and what their deltas have added to each
   LBlocks: TJSONArray;
   LTexts: TArray<string>;
@@ -337,8 +375,7 @@ begin
   LModel := '';
   LId := '';
   LStopReason := '';
-  LInputTokens := 0;
-  LOutputTokens := 0;
+  LCounts := Default(TClaudeUsage);
   LTexts := nil;
   LSignatures := nil;
 
@@ -379,7 +416,7 @@ begin
               LMsg.TryGetValue<string>('model', LModel);
               LMsg.TryGetValue<string>('id', LId);
               if LMsg.TryGetValue<TJSONObject>('usage', LUsage) then
-                LUsage.TryGetValue('input_tokens', LInputTokens);
+                ReadUsage(LUsage, LCounts);
             end;
           end
           else if AEventName = 'content_block_start' then
@@ -425,7 +462,7 @@ begin
                 LStopReason := LStr;
             end;
             if LJSON.TryGetValue<TJSONObject>('usage', LUsage) then
-              LUsage.TryGetValue('output_tokens', LOutputTokens);
+              ReadUsage(LUsage, LCounts);
           end
           else if AEventName = 'error' then
           begin
@@ -459,6 +496,8 @@ begin
         ApiErrorMessage(LSink.OtherText, LResp.StatusText));
     end;
     LSink.Flush;
+    LTokens := ToTokenUsage(LCounts);
+    ReportUsage(LTokens);
 
     if LStopReason = 'tool_use' then
     begin
@@ -468,7 +507,9 @@ begin
         EnterToolCall;
         try
           // The recursive call fires the final done chunk
-          Exit(ChatCompletionStream(ChatConfig, AMessages, AOnChunk));
+          Result := ChatCompletionStream(ChatConfig, AMessages, AOnChunk);
+          Result.Usage := LTokens + Result.Usage;
+          Exit;
         finally
           LeaveToolCall;
         end;
@@ -479,9 +520,7 @@ begin
     Result.Model := LModel;
     Result.Log_Id := LId;
     Result.Finish_Reason := LStopReason;
-    Result.Prompt_Tokens := LInputTokens;
-    Result.Completion_Tokens := LOutputTokens;
-    Result.Total_Tokens := LInputTokens + LOutputTokens;
+    Result.Usage := LTokens;
 
     if Assigned(AOnChunk) then
       AOnChunk('', True);
@@ -532,6 +571,7 @@ var
   LBlocks: TJSONArray;
   LBlock: TJSONValue;
   LUsage: TJSONObject;
+  LCounts: TClaudeUsage;
 begin
   AHadToolCall := False;
   if not LJSONResponse.TryGetValue<TJSONArray>('content', LBlocks) then
@@ -542,10 +582,11 @@ begin
   AResponse.Log_Id := LJSONResponse.GetValue<string>('id', '');
   AResponse.Finish_Reason := LJSONResponse.GetValue<string>('stop_reason', '');
 
-  LUsage := LJSONResponse.GetValue<TJSONObject>('usage');
-  LUsage.TryGetValue('input_tokens', AResponse.Prompt_Tokens);
-  LUsage.TryGetValue('output_tokens', AResponse.Completion_Tokens);
-  AResponse.Total_Tokens := AResponse.Prompt_Tokens + AResponse.Completion_Tokens;
+  LCounts := Default(TClaudeUsage);
+  if LJSONResponse.TryGetValue<TJSONObject>('usage', LUsage) then
+    ReadUsage(LUsage, LCounts);
+  AResponse.Usage := ToTokenUsage(LCounts);
+  ReportUsage(AResponse.Usage);
 
   // Thinking and tool_use blocks may come before, between or after the text
   for LBlock in LBlocks do

@@ -62,7 +62,6 @@ type
     FinishReason: string; // e.g., "STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "FUNCTION_CALL"
     SafetyRatings: TJSONArray; // Placeholder, structure depends on API details
     TokenCount: Cardinal; // Often found in usageMetadata instead
-    UsageMetadata: TGeminiUsageMetadata; // Added based on API structure
   end;
 
   // --- Gemini Function Registry ---
@@ -564,6 +563,18 @@ begin
 end;
 
 // Fills AChatResponse, and copies the model's parts to AParts for RunTools.
+// Gemini counts its thinking, and what its own tools read, separately
+function ToTokenUsage(AUsage: TJSONObject): TTokenUsage;
+begin
+  Result := Default(TTokenUsage);
+  Result.Requests := 1;
+  Result.InputTokens := AUsage.GetValue<Int64>('promptTokenCount', 0) +
+    AUsage.GetValue<Int64>('toolUsePromptTokenCount', 0);
+  Result.CachedTokens := AUsage.GetValue<Int64>('cachedContentTokenCount', 0);
+  Result.ReasoningTokens := AUsage.GetValue<Int64>('thoughtsTokenCount', 0);
+  Result.OutputTokens := AUsage.GetValue<Int64>('candidatesTokenCount', 0) + Result.ReasoningTokens;
+end;
+
 procedure TGemini.ParseGeminiResponse(const AJsonResponse: TJSONObject; out AChatResponse: TChatResponse; AParts: TJSONArray);
 var
   LCandidates: TJSONArray;
@@ -576,15 +587,7 @@ begin
   AChatResponse.Model := AJsonResponse.GetValue<string>('modelVersion', '');
 
   if AJsonResponse.TryGetValue<TJSONObject>('usageMetadata', LUsage) then
-  begin
-    // The total also counts thinking tokens, so it can exceed the sum
-    LUsage.TryGetValue('promptTokenCount', AChatResponse.Prompt_Tokens);
-    LUsage.TryGetValue('candidatesTokenCount', AChatResponse.Completion_Tokens);
-    LUsage.TryGetValue('totalTokenCount', AChatResponse.Total_Tokens);
-    AChatResponse.Usage.PromptTokenCount := AChatResponse.Prompt_Tokens;
-    AChatResponse.Usage.CandidatesTokenCount := AChatResponse.Completion_Tokens;
-    AChatResponse.Usage.TotalTokenCount := AChatResponse.Total_Tokens;
-  end;
+    AChatResponse.Usage := ToTokenUsage(LUsage);
 
   if not AJsonResponse.TryGetValue<TJSONArray>('candidates', LCandidates) or (LCandidates.Count = 0) then
   begin
@@ -723,9 +726,7 @@ var
   LContent: string;
   LModel: string;
   LFinish: string;
-  LPromptTokens: Cardinal;
-  LCompletionTokens: Cardinal;
-  LTotalTokens: Cardinal;
+  LTokens: TTokenUsage;
   // Everything the model sent, for replaying the turn after a function call
   LAllParts: TJSONArray;
   LOwned: TObjectList<TChatMessage>;
@@ -738,9 +739,7 @@ begin
   LContent := '';
   LModel := ChatConfig.model;
   LFinish := '';
-  LPromptTokens := 0;
-  LCompletionTokens := 0;
-  LTotalTokens := 0;
+  LTokens := Default(TTokenUsage);
 
   LBody := BuildJSONRequestBody(ChatConfig, AMessages);
 
@@ -782,11 +781,7 @@ begin
           if LJSON.TryGetValue<string>('modelVersion', LStr) and (LStr <> '') then
             LModel := LStr;
           if LJSON.TryGetValue<TJSONObject>('usageMetadata', LUsage) then
-          begin
-            LUsage.TryGetValue('promptTokenCount', LPromptTokens);
-            LUsage.TryGetValue('candidatesTokenCount', LCompletionTokens);
-            LUsage.TryGetValue('totalTokenCount', LTotalTokens);
-          end;
+            LTokens := ToTokenUsage(LUsage); // the latest covers it all
           LStr := LJSON.GetValue<string>('promptFeedback.blockReason', '');
           if LStr <> '' then
           begin
@@ -845,6 +840,7 @@ begin
         ApiErrorMessage(LSink.OtherText, LResp.StatusText));
     end;
     LSink.Flush;
+    ReportUsage(LTokens);
 
     // If the model asked for functions, run them and continue the streamed
     // conversation with the calls and results appended.
@@ -858,7 +854,9 @@ begin
         EnterToolCall;
         try
           // The recursive call fires the final done chunk
-          Exit(ChatCompletionStream(ChatConfig, LCombined, AOnChunk));
+          Result := ChatCompletionStream(ChatConfig, LCombined, AOnChunk);
+          Result.Usage := LTokens + Result.Usage;
+          Exit;
         finally
           LeaveToolCall;
         end;
@@ -871,12 +869,7 @@ begin
     Result.Content := LContent;
     Result.Model := LModel;
     Result.Finish_Reason := LFinish;
-    Result.Prompt_Tokens := LPromptTokens;
-    Result.Completion_Tokens := LCompletionTokens;
-    Result.Total_Tokens := LTotalTokens;
-    Result.Usage.PromptTokenCount := LPromptTokens;
-    Result.Usage.CandidatesTokenCount := LCompletionTokens;
-    Result.Usage.TotalTokenCount := LTotalTokens;
+    Result.Usage := LTokens;
 
     if Assigned(AOnChunk) then
       AOnChunk('', True);
@@ -903,8 +896,10 @@ var
   LCurrentMessages: TObjectList<TChatMessage>;
   LOwnedMessages: TObjectList<TChatMessage>;
   LContinue: Boolean;
+  LTokens: TTokenUsage; // of all the rounds
 begin
   Result := Default(TChatResponse);
+  LTokens := Default(TTokenUsage);
   if ChatConfig.model.IsEmpty then
     ChatConfig.model := DEFAULT_MODEL_GEMINI;
   LLoopIteration := 0;
@@ -924,6 +919,7 @@ begin
       begin
         Result.Finish_Reason := 'FUNCTION_LOOP_LIMIT';
         Result.Content := 'Exceeded function call limit.';
+        Result.Usage := LTokens;
         Log('Function call loop limit reached.');
         Exit;
       end;
@@ -962,6 +958,9 @@ begin
           if Assigned(LJSONResponse) then
           begin
             ParseGeminiResponse(LJSONResponse, Result, LParts);
+            ReportUsage(Result.Usage);
+            LTokens := LTokens + Result.Usage;
+            Result.Usage := LTokens;
             try
               LContinue := RunTools(LParts, LCurrentMessages, LOwnedMessages);
             except

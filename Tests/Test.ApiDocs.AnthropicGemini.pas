@@ -106,7 +106,7 @@ const
   GEMINI_CALLS = '[{"functionCall":{"id":"g1","name":"ping","args":{"a":1}},"thoughtSignature":"sig=="},' +
     '{"functionCall":{"id":"g2","name":"ping","args":{}}}]';
   GEMINI_DONE = '{"candidates":[{"content":{"role":"model","parts":[{"text":"done"}]},"finishReason":"STOP"}],' +
-    '"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"totalTokenCount":9},"modelVersion":"gemini-x"}';
+    '"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4,"thoughtsTokenCount":2,"totalTokenCount":9},"modelVersion":"gemini-x"}';
 
 function TOpenGemini.Body(const AConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
 begin
@@ -595,7 +595,7 @@ begin
       LResponse := ALLM.ChatCompletion(LSettings, AMessages);
       Assert.AreEqual('gemini-x', LResponse.Model);
       Assert.AreEqual(3, Integer(LResponse.Prompt_Tokens));
-      Assert.AreEqual(4, Integer(LResponse.Completion_Tokens));
+      Assert.AreEqual(6, Integer(LResponse.Completion_Tokens), 'thinking is output');
       Assert.AreEqual(9, Integer(LResponse.Total_Tokens));
     end);
 end;

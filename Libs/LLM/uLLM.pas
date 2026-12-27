@@ -124,11 +124,38 @@ type
   end;
 
 
-  TGeminiUsageMetadata = record
-    PromptTokenCount: Cardinal;
-    CandidatesTokenCount: Cardinal;
-    TotalTokenCount: Cardinal;
+  // In US dollars for a million tokens
+  TTokenPrice = record
+    Input: Double;
+    Output: Double;
+    CachedInput: Double;
+    CacheWrite: Double;
+    // 'input,output,cached input,cache write', such as '2.50,15,0.25'. The last
+    // two may be left out, and then cost the same as other input.
+    class function TryParse(const AText: string; out APrice: TTokenPrice): Boolean; static;
   end;
+
+  // What was used, counted the same way for every provider
+  TTokenUsage = record
+    InputTokens: Int64;      // everything sent, the next two included
+    CachedTokens: Int64;     // read from the provider's cache, at a lower price
+    CacheWriteTokens: Int64; // stored in it, which some charge extra for
+    OutputTokens: Int64;     // everything the model wrote, its reasoning included
+    ReasoningTokens: Int64;
+    Requests: Integer;       // a reply takes several when functions are called
+    // What the provider says it charged, in US dollars. Only OpenRouter and xAI
+    // say so.
+    HasReportedCost: Boolean;
+    ReportedCost: Double;
+    function TotalTokens: Int64;
+    // An estimate: a price that depends on the length of the prompt, the time or
+    // the service level, and charges for tools such as web search, are not in it
+    function Cost(const APrice: TTokenPrice): Double;
+    // The 'usage' object of chat completions and of the Responses API
+    class function FromOpenAI(AUsage: TJSONObject): TTokenUsage; static;
+    class operator Add(const A, B: TTokenUsage): TTokenUsage;
+  end;
+  PTokenUsage = ^TTokenUsage;
 
   // The settings that not every provider or model takes
   TChatSetting = (csTemperature, csTopP, csTopK, csSeed, csN, csStop,
@@ -165,21 +192,24 @@ type
 
 
   TChatResponse = record
+  private
+    function GetTotalTokens: Int64;
+  public
     Content : string;
     Role: string;
-    Completion_Tokens : Cardinal;
     Finish_Reason: string;
     System_Fingerprint: string;
-    Prompt_Tokens : Cardinal;
-    // Prompt tokens served from the provider's cache (billed at a reduced
-    // rate). 0 when the provider does not report it.
-    Cached_Tokens : Cardinal;
-    Total_Tokens : Cardinal;
     Tool_Calls : TArray<TChatToolCall>;
-    Usage: TGeminiUsageMetadata;
+    // All the requests that the reply took
+    Usage: TTokenUsage;
     Log_Id : string;
     Model : string;
     ChatConfig : TChatSettings;
+    // The same as in Usage
+    property Prompt_Tokens: Int64 read Usage.InputTokens write Usage.InputTokens;
+    property Cached_Tokens: Int64 read Usage.CachedTokens write Usage.CachedTokens;
+    property Completion_Tokens: Int64 read Usage.OutputTokens write Usage.OutputTokens;
+    property Total_Tokens: Int64 read GetTotalTokens;
   end;
 
 
@@ -301,6 +331,8 @@ type
     // Guard the tool-call continuation loop. Call EnterToolCall before
     // re-entering ChatCompletion for a tool_calls response and LeaveToolCall
     // in a matching finally block.
+    // Call for each reply that tells what it used
+    procedure ReportUsage(const AUsage: TTokenUsage);
     procedure EnterToolCall;
     procedure LeaveToolCall;
     // True when the setting has a value and the provider takes it
@@ -358,9 +390,10 @@ type
     // The requests that AWork makes with this LLM offer AFunctions to the
     // model, and stop after AMaxToolCallDepth rounds. nil and 0: as set on the
     // LLM. Only the current thread is affected, so requests with different
-    // functions can run side by side.
+    // functions can run side by side. What they use is added to AUsage, also
+    // when one fails.
     procedure RunWithFunctions(AFunctions: TFunctionRegistry; AMaxToolCallDepth: Integer;
-      const AWork: TProc);
+      const AWork: TProc; AUsage: PTokenUsage = nil);
     procedure Log(const AMessage: string);
     property OnLog: TOnLog read FOnLog write FOnLog;
     property MaxToolCallDepth: Integer read GetMaxToolCallDepth write FMaxToolCallDepth;
@@ -760,11 +793,18 @@ type
     LLM: TBaseLLM;
     Functions: TFunctionRegistry;
     MaxToolCallDepth: Integer;
+    Usage: PTokenUsage;
   end;
 
 threadvar
   RetryCancelled: TFunc<Boolean>;
   FunctionScope: TFunctionScope;
+
+procedure TBaseLLM.ReportUsage(const AUsage: TTokenUsage);
+begin
+  if (FunctionScope.LLM = Self) and Assigned(FunctionScope.Usage) then
+    FunctionScope.Usage^ := FunctionScope.Usage^ + AUsage;
+end;
 
 class function TBaseLLM.FunctionRegistryClass: TFunctionRegistryClass;
 begin
@@ -822,7 +862,7 @@ begin
 end;
 
 procedure TBaseLLM.RunWithFunctions(AFunctions: TFunctionRegistry; AMaxToolCallDepth: Integer;
-  const AWork: TProc);
+  const AWork: TProc; AUsage: PTokenUsage);
 var
   LOuter: TFunctionScope;
   LDepth: Integer;
@@ -834,6 +874,7 @@ begin
   FunctionScope.LLM := Self;
   FunctionScope.Functions := AFunctions;
   FunctionScope.MaxToolCallDepth := AMaxToolCallDepth;
+  FunctionScope.Usage := AUsage;
   try
     AWork();
   finally
@@ -1639,6 +1680,114 @@ end;
 
 
 { TChatSettings }
+
+{ TTokenPrice }
+
+class function TTokenPrice.TryParse(const AText: string; out APrice: TTokenPrice): Boolean;
+var
+  LParts: TArray<string>;
+  LValues: array[0..3] of Double;
+  I: Integer;
+begin
+  APrice := Default(TTokenPrice);
+  LParts := AText.Split([',']);
+  Result := (Length(LParts) >= 2) and (Length(LParts) <= 4);
+  if not Result then
+    Exit;
+  for I := 0 to High(LParts) do
+    if not TryStrToFloat(LParts[I].Trim, LValues[I], TFormatSettings.Invariant) or (LValues[I] < 0) then
+      Exit(False);
+  for I := Length(LParts) to 3 do
+    LValues[I] := LValues[0];
+  APrice.Input := LValues[0];
+  APrice.Output := LValues[1];
+  APrice.CachedInput := LValues[2];
+  APrice.CacheWrite := LValues[3];
+end;
+
+{ TTokenUsage }
+
+function TTokenUsage.TotalTokens: Int64;
+begin
+  Result := InputTokens + OutputTokens;
+end;
+
+function TTokenUsage.Cost(const APrice: TTokenPrice): Double;
+begin
+  Result := (Max(0, InputTokens - CachedTokens - CacheWriteTokens) * APrice.Input +
+    CachedTokens * APrice.CachedInput + CacheWriteTokens * APrice.CacheWrite +
+    OutputTokens * APrice.Output) / 1000000;
+end;
+
+class function TTokenUsage.FromOpenAI(AUsage: TJSONObject): TTokenUsage;
+
+  // The first of the names that is there
+  function Get(const ANames: array of string): Int64;
+  var
+    LName: string;
+  begin
+    for LName in ANames do
+    begin
+      Result := 0;
+      if AUsage.TryGetValue<Int64>(LName, Result) then
+        Exit;
+    end;
+    Result := 0;
+  end;
+
+const
+  TICKS = 10000000000; // of xAI, in a dollar
+var
+  LTicks: Double;
+begin
+  Result := Default(TTokenUsage);
+  Result.Requests := 1;
+  Result.InputTokens := Get(['prompt_tokens', 'input_tokens']);
+  Result.OutputTokens := Get(['completion_tokens', 'output_tokens']);
+  Result.CachedTokens := Get(['prompt_tokens_details.cached_tokens',
+    'input_tokens_details.cached_tokens', 'prompt_cache_hit_tokens']);
+  Result.CacheWriteTokens := Get(['prompt_tokens_details.cache_write_tokens',
+    'input_tokens_details.cache_write_tokens']);
+  Result.ReasoningTokens := Get(['completion_tokens_details.reasoning_tokens',
+    'output_tokens_details.reasoning_tokens']);
+  // xAI does not always count the reasoning as output. The total tells.
+  if (Result.ReasoningTokens > 0) and
+     (Get(['total_tokens']) >= Result.TotalTokens + Result.ReasoningTokens) then
+    Inc(Result.OutputTokens, Result.ReasoningTokens);
+
+  if AUsage.GetValue('cost') is TJSONNumber then
+  begin
+    Result.HasReportedCost := True;
+    Result.ReportedCost := TJSONNumber(AUsage.GetValue('cost')).AsDouble;
+  end
+  else if AUsage.GetValue('cost_in_usd_ticks') is TJSONNumber then
+  begin
+    LTicks := TJSONNumber(AUsage.GetValue('cost_in_usd_ticks')).AsDouble;
+    Result.HasReportedCost := True;
+    Result.ReportedCost := LTicks / TICKS;
+  end;
+end;
+
+class operator TTokenUsage.Add(const A, B: TTokenUsage): TTokenUsage;
+begin
+  Result.InputTokens := A.InputTokens + B.InputTokens;
+  Result.CachedTokens := A.CachedTokens + B.CachedTokens;
+  Result.CacheWriteTokens := A.CacheWriteTokens + B.CacheWriteTokens;
+  Result.OutputTokens := A.OutputTokens + B.OutputTokens;
+  Result.ReasoningTokens := A.ReasoningTokens + B.ReasoningTokens;
+  Result.Requests := A.Requests + B.Requests;
+  // Only when it covers everything
+  Result.HasReportedCost := (A.HasReportedCost or (A.Requests = 0)) and
+    (B.HasReportedCost or (B.Requests = 0)) and (Result.Requests > 0);
+  Result.ReportedCost := 0;
+  if Result.HasReportedCost then
+    Result.ReportedCost := A.ReportedCost + B.ReportedCost;
+end;
+
+function TChatResponse.GetTotalTokens: Int64;
+begin
+  Result := Usage.TotalTokens;
+end;
 
 class operator TChatSettings.Initialize(out Dest: TChatSettings);
 begin
