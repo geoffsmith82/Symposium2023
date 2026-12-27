@@ -160,7 +160,7 @@ begin
   CreateRESTClientAndRequest(LRESTClient, LRESTRequest, LRESTResponse);
   try
     BuildJSONRequestBody(LRESTRequest, ChatConfig, AMessages);
-    LRESTRequest.Execute;
+    ExecuteRequest(LRESTRequest);
 
     if LRESTResponse.StatusCode = 200 then
     begin
@@ -307,7 +307,6 @@ end;
 function TOpenAICompatibleLLM.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
 var
   LHttp: THTTPClient;
-  LReq: IHTTPRequest;
   LResp: IHTTPResponse;
   LBody: TJSONObject;
   LOpts: TJSONObject;
@@ -368,13 +367,7 @@ begin
       LUrl := LUrl.Substring(0, LUrl.Length - 1);
     LUrl := LUrl + ChatCompletionsResource;
 
-    LReq := LHttp.GetRequest('POST', LUrl);
-    ConfigureStreamRequest(LReq);
-    LReq.AddHeader('Content-Type', 'application/json');
-    LReq.AddHeader('Accept', 'text/event-stream');
-
     LReqStream := TStringStream.Create(LBody.ToJSON, TEncoding.UTF8);
-    LReq.SourceStream := LReqStream;
 
     LSink := TSSEParserStream.Create(
       procedure(const AEventName, AData: string)
@@ -468,7 +461,19 @@ begin
         end;
       end);
 
-    LResp := LHttp.Execute(LReq, LSink);
+    LResp := ExecuteStream(LSink,
+      function: IHTTPResponse
+      var
+        LReq: IHTTPRequest;
+      begin
+        LReq := LHttp.GetRequest('POST', LUrl);
+        ConfigureStreamRequest(LReq);
+        LReq.AddHeader('Content-Type', 'application/json');
+        LReq.AddHeader('Accept', 'text/event-stream');
+        LReqStream.Position := 0;
+        LReq.SourceStream := LReqStream;
+        Result := LHttp.Execute(LReq, LSink);
+      end);
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
     begin
       LSink.Flush;

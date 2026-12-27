@@ -86,7 +86,7 @@ var
   LFileID: string;
 begin
   CheckDocument(AAttachment);
-  LFileID := FUploads.FileID(AAttachment, BaseURL + '/files', FAPIKey, ErrorClass,
+  LFileID := FUploads.FileID(Self, AAttachment, BaseURL + '/files', FAPIKey, ErrorClass,
     ['purpose=' + Purpose, 'expires_after[anchor]=created_at',
      'expires_after[seconds]=' + IntToStr(TDocumentUploads.LIFE_SECONDS)]);
   Result := TJSONObject.Create;

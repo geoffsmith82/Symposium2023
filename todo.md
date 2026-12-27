@@ -146,7 +146,8 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 
 ### Resilience
 
-- [ ] `ExecuteWithRetry` with exponential backoff in the base class; zero 429/`Retry-After` handling exists anywhere
+- [x] **Automatic retries** (2026-12-28) — `TBaseLLM.ExecuteRequest` and `ExecuteStream` try again when a chat provider is busy (429) or has a brief fault (408, 498, 500, 502, 503, 504, 529), after the wait the provider asks for. `MaxRetries` (3) is also on `TIntelligenceConnection`. Document uploads are covered too. Covered by `Tests/Test.Retries.pas`
+- [ ] Retries for the other services (embeddings, images, speech) and for listing models; an overload that Anthropic reports inside a stream that has already started
 - [ ] Configurable timeout in `TChatSettings` (currently hardcoded 80s/60s/180s/unset per provider)
 - [ ] Null-check JSON access: unguarded `GetValue<...>('usage')` in OpenAI/Anthropic, `Items[0]` without count check in OpenAI (:181), unguarded `model`/`finish_reason` in Mistral (:251-252)
 - [x] **Async surface** (2026-08-30) — the `TIntelligence*` component layer (below) runs requests on `TTask` with events marshalled to the main thread via `TThread.Queue`; sync mode (`Asynchronous := False` / `Ask` / `EmbedSync`) remains for console use. `TBaseLLM` itself stays synchronous by design (the components own the threading)

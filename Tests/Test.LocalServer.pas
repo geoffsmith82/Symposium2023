@@ -28,6 +28,7 @@ type
     FHeaders: TStringList;
     FQueries: TStringList;
     FLock: TCriticalSection;
+    FReplyHeaders: TStringList;
     procedure HandleCommand(AContext: TIdContext; ARequestInfo: TIdHTTPRequestInfo;
       AResponseInfo: TIdHTTPResponseInfo);
     procedure AcceptAnyAuthentication(AContext: TIdContext; const AAuthType, AAuthData: string;
@@ -36,6 +37,9 @@ type
     constructor Create(const AResponder: TLocalResponder);
     destructor Destroy; override;
     function URL: string;
+    // Extra headers for the reply, as 'Name=value'. The responder sets them;
+    // they are empty again for the next request.
+    property ReplyHeaders: TStringList read FReplyHeaders;
     // How many requests so far started with APrefix, e.g. 'GET /v1/models'.
     function CountOf(const APrefix: string): Integer;
     // What the client sent, by request number from 0. Read them only after
@@ -121,6 +125,7 @@ begin
   FHeaders := TStringList.Create;
   FQueries := TStringList.Create;
   FLock := TCriticalSection.Create;
+  FReplyHeaders := TStringList.Create;
   FServer := TIdHTTPServer.Create(nil);
   FServer.OnCommandGet := HandleCommand; // Indy sends POST here too
   FServer.OnParseAuthentication := AcceptAnyAuthentication;
@@ -141,6 +146,7 @@ begin
   FHeaders.Free;
   FQueries.Free;
   FLock.Free;
+  FReplyHeaders.Free;
   inherited;
 end;
 
@@ -201,7 +207,7 @@ procedure TLocalServer.HandleCommand(AContext: TIdContext;
   ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
 var
   LRequest, LBody: string;
-  LStatus: Integer;
+  LStatus, I: Integer;
 begin
   LRequest := ARequestInfo.Command + ' ' + ARequestInfo.Document;
   LBody := '';
@@ -217,7 +223,10 @@ begin
     FBodies.Add(LBody);
     FQueries.Add(ARequestInfo.QueryParams);
     FHeaders.Add(ARequestInfo.RawHeaders.Text.Replace(#13, ''));
+    FReplyHeaders.Clear;
     AResponseInfo.ContentText := FResponder(LRequest, LBody, LStatus);
+    for I := 0 to FReplyHeaders.Count - 1 do
+      AResponseInfo.CustomHeaders.AddValue(FReplyHeaders.Names[I], FReplyHeaders.ValueFromIndex[I]);
   finally
     FLock.Leave;
   end;

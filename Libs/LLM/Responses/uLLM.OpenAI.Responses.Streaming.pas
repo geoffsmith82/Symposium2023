@@ -21,6 +21,7 @@ uses
   System.JSON,
   System.Net.HttpClient,
   System.Net.URLClient,
+  uLLM,
   uLLM.OpenAI.Responses.Types;
 
 type
@@ -67,6 +68,7 @@ type
     FResource: string;
     FAuthHeader: TNetHeader;
     FOnEvent: TResponseStreamEventProc;
+    FLLM: TBaseLLM;
     function MapEventName(const AName: string): TResponseStreamEventKind;
     procedure DispatchFrame(const AEventName, ADataJSON: string);
   public
@@ -77,13 +79,14 @@ type
     property BaseURL: string read FBaseURL write FBaseURL;
     property Resource: string read FResource write FResource;
     property AuthHeader: TNetHeader read FAuthHeader write FAuthHeader;
+    // Decides about trying again when the provider is busy. nil: never.
+    property LLM: TBaseLLM read FLLM write FLLM;
     property OnEvent: TResponseStreamEventProc read FOnEvent write FOnEvent;
   end;
 
 implementation
 
 uses
-  uLLM,
   uLLM.OpenAI.Responses;
 
 constructor TOpenAIResponsesStream.Create(const APIKey: string);
@@ -193,7 +196,7 @@ end;
 procedure TOpenAIResponsesStream.RunBody(ABody: TJSONObject);
 var
   LHttp: THTTPClient;
-  LReq: IHTTPRequest;
+  LSend: TFunc<IHTTPResponse>;
   LResp: IHTTPResponse;
   LReqStream: TStringStream;
   LSink: TSSEParserStream;
@@ -207,20 +210,30 @@ begin
   LSink := nil;
   try
     LHttp := THTTPClient.Create;
-    LReq := LHttp.GetRequest('POST', FBaseURL + FResource);
-    LReq.AddHeader(FAuthHeader.Name, FAuthHeader.Value);
-    LReq.AddHeader('Content-Type', 'application/json');
-    LReq.AddHeader('Accept', 'text/event-stream');
-
     LSink := TSSEParserStream.Create(
       procedure(const AEventName, AData: string)
       begin
         DispatchFrame(AEventName, AData);
       end);
-    LReq.SourceStream := LReqStream;
-    // The sink parses events as the bytes arrive, and never splits a
-    // multi-byte character.
-    LResp := LHttp.Execute(LReq, LSink);
+    LSend :=
+      function: IHTTPResponse
+      var
+        LReq: IHTTPRequest;
+      begin
+        LReq := LHttp.GetRequest('POST', FBaseURL + FResource);
+        LReq.AddHeader(FAuthHeader.Name, FAuthHeader.Value);
+        LReq.AddHeader('Content-Type', 'application/json');
+        LReq.AddHeader('Accept', 'text/event-stream');
+        LReqStream.Position := 0;
+        LReq.SourceStream := LReqStream;
+        // The sink parses events as the bytes arrive, and never splits a
+        // multi-byte character.
+        Result := LHttp.Execute(LReq, LSink);
+      end;
+    if Assigned(FLLM) then
+      LResp := FLLM.ExecuteStream(LSink, LSend)
+    else
+      LResp := LSend();
     LSink.Flush;
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
       raise EOpenAIResponsesStreamError.CreateFmt(

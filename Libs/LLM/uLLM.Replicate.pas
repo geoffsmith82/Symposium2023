@@ -103,7 +103,7 @@ begin
       NotifyRESTClientCreated(LRestClient, LRestRequest);
 
       // Execute the request
-      LRestRequest.Execute;
+      ExecuteRequest(LRestRequest);
 
       if LRestResponse.StatusCode = 200 then
       begin
@@ -246,7 +246,7 @@ begin
         LRestRequest.AddBody(LJSONRoot.ToString, TRESTContentType.ctAPPLICATION_JSON);
         NotifyRESTClientCreated(LRestClient, LRestRequest);
         // Execute the request
-        LRestRequest.Execute;
+        ExecuteRequest(LRestRequest);
         if (LRestResponse.StatusCode = 200) or (LRestResponse.StatusCode = 201) then
         begin
           // Assuming the response contains a field called 'completion' with the answer

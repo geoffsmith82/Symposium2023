@@ -203,6 +203,16 @@ A model that thinks before it answers may also stop at the `Stop` text in its th
 
 A `Temperature` of -1, the default, leaves the choice to the provider. 0 asks for the most predictable answer. With `TBaseLLM`, call `SettingProblem` to find out beforehand whether a setting will be sent.
 
+#### When a provider is busy
+A chat request that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every chat provider, streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `TBaseLLM.MaxRetries`) to change the number, or to 0 to turn it off.
+
+These fail straight away:
+
+- Limits that waiting does not lift, such as having no credit or having used up a daily quota.
+- A provider that asks for a wait of more than a minute (`TBaseLLM.MaxRetryWait`).
+- A lost connection or a timeout, because the provider may already have done the work, and would charge for it twice.
+- An answer that fails after it has started to stream.
+
 #### Other components
 
 - **[TBubbleText](./Libs/Bubble)** - a VCL chat bubble, used by VoiceRecognition to display the conversation.

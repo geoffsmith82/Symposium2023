@@ -103,7 +103,7 @@ begin
     AItem.AddFileURL(AAttachment.url)
   else
     // The expiry has to come before the file
-    AItem.AddFile(FUploads.FileID(AAttachment, BaseURL + FilesResource, FAPIKey, ErrorClass,
+    AItem.AddFile(FUploads.FileID(Self, AAttachment, BaseURL + FilesResource, FAPIKey, ErrorClass,
       ['purpose=assistants', 'expires_after=' + IntToStr(TDocumentUploads.LIFE_SECONDS)]));
 end;
 

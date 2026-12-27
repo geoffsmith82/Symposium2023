@@ -714,7 +714,6 @@ end;
 function TGemini.ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse;
 var
   LHttp: THTTPClient;
-  LReq: IHTTPRequest;
   LResp: IHTTPResponse;
   LBody: TJSONObject;
   LReqStream: TStringStream;
@@ -759,12 +758,7 @@ begin
       LUrl := Format('%s/%s/models/%s:streamGenerateContent?alt=sse&key=%s',
         [FBaseURL, FAPIVersion, ChatConfig.model, FAPIKey]);
 
-    LReq := LHttp.GetRequest('POST', LUrl);
-    LReq.AddHeader('Content-Type', 'application/json');
-    LReq.AddHeader('Accept', 'text/event-stream');
-
     LReqStream := TStringStream.Create(LBody.ToJSON, TEncoding.UTF8);
-    LReq.SourceStream := LReqStream;
 
     LSink := TSSEParserStream.Create(
       procedure(const AEventName, AData: string)
@@ -831,7 +825,18 @@ begin
         end;
       end);
 
-    LResp := LHttp.Execute(LReq, LSink);
+    LResp := ExecuteStream(LSink,
+      function: IHTTPResponse
+      var
+        LReq: IHTTPRequest;
+      begin
+        LReq := LHttp.GetRequest('POST', LUrl);
+        LReq.AddHeader('Content-Type', 'application/json');
+        LReq.AddHeader('Accept', 'text/event-stream');
+        LReqStream.Position := 0;
+        LReq.SourceStream := LReqStream;
+        Result := LHttp.Execute(LReq, LSink);
+      end);
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
     begin
       LSink.Flush;
@@ -946,7 +951,7 @@ begin
         Log('Gemini Request: ' + LJSONRequestBody.ToString);
         LRESTRequest.AddBody(LJSONRequestBody, TRESTObjectOwnership.ooApp);
 
-        LRESTRequest.Execute;
+        ExecuteRequest(LRESTRequest);
         Log('Gemini Response Code: ' + LRESTResponse.StatusCode.ToString);
         Log('Gemini Response: ' + LRESTResponse.Content);
 

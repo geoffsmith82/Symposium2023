@@ -7,6 +7,8 @@ uses
   System.Classes,
   System.JSON,
   System.Generics.Collections,
+  System.Net.HttpClient,
+  REST.Client,
   uLLM.Functions
   ;
 
@@ -213,6 +215,10 @@ type
 
   ELLMExceptionClass = class of ELLMException;
 
+{$M+}
+  TBaseLLM = class;
+{$M-}
+
   // For providers that take a document only after it is uploaded. Remembers
   // uploads by content, so a conversation uploads (and pays for) each once.
   TDocumentUploads = class
@@ -230,7 +236,7 @@ type
     constructor Create;
     destructor Destroy; override;
     // AFields are 'name=value' form fields, sent in order before the file
-    function FileID(AAttachment: TChatAttachment; const AURL, AAPIKey: string;
+    function FileID(ALLM: TBaseLLM; AAttachment: TChatAttachment; const AURL, AAPIKey: string;
       AErrorClass: ELLMExceptionClass; const AFields: TArray<string>): string;
   end;
 
@@ -257,6 +263,8 @@ type
     function Write(const Buffer; Count: Longint): Longint; override;
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
     procedure Flush;
+    // Forgets everything received, ready for another try
+    procedure Reset;
     // Whatever was not an SSE field. When the request fails the provider
     // answers with a JSON error document instead of a stream; it ends up here.
     property OtherText: string read FOtherText;
@@ -272,6 +280,8 @@ type
   private
     FOnLog: TOnLog;
     FMaxToolCallDepth: Integer;
+    FMaxRetries: Integer;
+    FMaxRetryWait: Integer;
   protected
     FAPIKey : string;
     FFunctions : TFunctionRegistry;
@@ -326,9 +336,25 @@ type
     // model that refuses it says so.
     function SettingProblem(ASetting: TChatSetting; const AModel: string): string; virtual;
     class function SchemaFallbackPrompt(ASchema: TClass): string;
+    // Sends the request, and again when the provider is busy or has a brief
+    // fault. The last reply is left in the response, good or bad. A lost
+    // connection or a timeout is not tried again: the provider may have done
+    // the work, and charge for it twice.
+    procedure ExecuteRequest(ARequest: TRESTRequest);
+    // The same for a stream. ASend sends the request, from the start.
+    function ExecuteStream(ASink: TSSEParserStream; const ASend: TFunc<IHTTPResponse>): IHTTPResponse;
+    // For other kinds of request: call after a failure. Waits and returns True
+    // when it is worth trying again. ARetry starts at 0.
+    function WaitToRetry(AStatusCode: Integer; const AHeader: TFunc<string, string>;
+      const ABody: string; var ARetry: Integer): Boolean;
     procedure Log(const AMessage: string);
     property OnLog: TOnLog read FOnLog write FOnLog;
     property MaxToolCallDepth: Integer read FMaxToolCallDepth write FMaxToolCallDepth;
+    // How often to try again when the provider is busy. 0 turns it off.
+    property MaxRetries: Integer read FMaxRetries write FMaxRetries;
+    // When the provider asks for a longer wait than this, in seconds, the
+    // request fails straight away
+    property MaxRetryWait: Integer read FMaxRetryWait write FMaxRetryWait;
   published
     property ModelInfo: TObjectList<TBaseModelInfo> read GetModelInfo;
     property Functions: TFunctionRegistry read FFunctions;
@@ -345,6 +371,18 @@ procedure NotifyRESTClientCreated(AClient: TObject; ARequest: TObject);
 // {"message"}, {"detail":"text"} and {"detail":[{"msg"}]}, each optionally
 // wrapped in an array. AFallback when there is none.
 function ApiErrorMessage(const ABody, AFallback: string): string;
+
+const
+  DEFAULT_MAX_RETRIES = 3;
+
+// How long to wait before trying a failed request again, in milliseconds, or
+// -1 when that would not help. ARetry is 0 for the first retry.
+function RetryDelay(AStatusCode: Integer; const AHeader: TFunc<string, string>;
+  const ABody: string; ARetry: Integer): Int64;
+
+// Lets the current thread give up waiting for a retry: ACheck returns True to
+// stop. Pass nil when done.
+procedure SetRetryCancelled(const ACheck: TFunc<Boolean>);
 
 // Why an OpenAI model does not take a setting, or ''. Not all of this is in
 // OpenAI's documentation: it is what the models answered on 2026-12-28, with
@@ -366,7 +404,6 @@ uses
   System.DateUtils,
   System.Math,
   System.Hash,
-  System.Net.HttpClient,
   System.Net.URLClient,
   System.Net.Mime,
   PasDantic.SchemaGenerator
@@ -649,6 +686,14 @@ begin
   FDataBuf := '';
 end;
 
+procedure TSSEParserStream.Reset;
+begin
+  FPending := nil;
+  FEventName := '';
+  FDataBuf := '';
+  FOtherText := '';
+end;
+
 { ELLMException }
 
 constructor ELLMException.Create(const AMessage: string);
@@ -693,6 +738,183 @@ begin
       if Among(['gpt-5.5', 'gpt-5.6', 'gpt-6', 'chat-latest']) then
         Result := AModel + ' only accepts the default';
   end;
+end;
+
+threadvar
+  RetryCancelled: TFunc<Boolean>;
+
+procedure SetRetryCancelled(const ACheck: TFunc<Boolean>);
+begin
+  RetryCancelled := ACheck;
+end;
+
+// Seconds, or a date such as 'Wed, 21 Oct 2026 07:28:00 GMT'. -1 when neither.
+function RetryAfterMs(const AValue: string): Int64;
+const
+  MONTHS = 'JanFebMarAprMayJunJulAugSepOctNovDec';
+var
+  LSeconds: Double;
+  LParts: TArray<string>;
+  LTime: TDateTime;
+  LMonth: Integer;
+  LDate: TDateTime;
+begin
+  Result := -1;
+  if TryStrToFloat(AValue, LSeconds, TFormatSettings.Invariant) then
+  begin
+    if LSeconds >= 0 then
+      Result := Round(Min(LSeconds, 1E9) * 1000);
+    Exit;
+  end;
+  LParts := AValue.Split([' ']);
+  if Length(LParts) <> 6 then
+    Exit;
+  LMonth := MONTHS.IndexOf(LParts[2]);
+  if (LMonth >= 0) and (LMonth mod 3 = 0) and
+     TryEncodeDate(StrToIntDef(LParts[3], 0), LMonth div 3 + 1, StrToIntDef(LParts[1], 0), LDate) and
+     TryStrToTime(LParts[4], LTime, TFormatSettings.Invariant) then
+    Result := Max(0, MilliSecondsBetween(LDate + LTime, TTimeZone.Local.ToUniversalTime(Now)) *
+      CompareDateTime(LDate + LTime, TTimeZone.Local.ToUniversalTime(Now)));
+end;
+
+function RetryDelay(AStatusCode: Integer; const AHeader: TFunc<string, string>;
+  const ABody: string; ARetry: Integer): Int64;
+const
+  // A 429 also reports limits that last until someone pays or a day or month
+  // is over
+  LASTING: array[0..9] of string = (
+    'insufficient_quota', 'credit_balance', 'available credits', 'billing_not_active', // OpenAI, xAI
+    'spend_limit', 'usage_limit_exceeded', // OpenAI, Anthropic
+    'quota_exceeded', 'PerDay', // Gemini
+    'monthly',
+    'Request too large'); // Groq, OpenAI: more than a whole minute's allowance
+
+  // A little extra, so that many clients do not all come back at once
+  function Jitter(AMax: Cardinal): Cardinal;
+  begin
+    Result := TGUID.NewGuid.D1 mod AMax;
+  end;
+
+var
+  LText, LShould: string;
+  LValue: string;
+  LAt: Int64;
+  LPos: Integer;
+begin
+  Result := -1;
+  LShould := AHeader('x-should-retry');
+  if SameText(LShould, 'false') then
+    Exit;
+  if not SameText(LShould, 'true') then
+  begin
+    case AStatusCode of
+      408, 429, 498, 500, 502, 503, 504, 529: ; // 498 Groq, 529 Anthropic
+    else
+      Exit;
+    end;
+    if AStatusCode = 429 then
+    begin
+      for LText in LASTING do
+        if ABody.Contains(LText) then
+          Exit;
+      // Mistral without a subscription
+      if AHeader('x-ratelimit-limit-req-minute') = '0' then
+        Exit;
+    end;
+  end;
+
+  if TryStrToInt64(AHeader('retry-after-ms'), Result) and (Result >= 0) then
+    Exit(Result + Jitter(250));
+  Result := RetryAfterMs(AHeader('retry-after').Trim);
+  if Result >= 0 then
+    Exit(Result + Jitter(250));
+
+  // Gemini puts it in the body: "retryDelay": "34s"
+  LPos := ABody.IndexOf('"retryDelay"');
+  if LPos >= 0 then
+  begin
+    LValue := ABody.Substring(LPos + Length('"retryDelay"')).TrimLeft([':', ' ', '"', #9]);
+    Result := RetryAfterMs(LValue.Substring(0, Max(0, LValue.IndexOf('s'))));
+    if Result >= 0 then
+      Exit(Result + Jitter(250));
+  end;
+
+  // OpenRouter's daily limits: the time in milliseconds since 1970. Others
+  // use this name for a number of seconds, which is not meant for retries.
+  if TryStrToInt64(AHeader('x-ratelimit-reset'), LAt) and (LAt > 1000000000000) then
+    Exit(Max(0, LAt - DateTimeToUnix(Now, False) * 1000) + Jitter(250));
+
+  // 1, 2, 4... seconds, and up to half as much again
+  Result := Int64(1000) shl Min(ARetry, 5);
+  Result := Result + Jitter(Result div 2);
+end;
+
+function TBaseLLM.WaitToRetry(AStatusCode: Integer; const AHeader: TFunc<string, string>;
+  const ABody: string; var ARetry: Integer): Boolean;
+const
+  STEP = 50;
+var
+  LDelay: Int64;
+begin
+  Result := False;
+  if ARetry >= FMaxRetries then
+    Exit;
+  LDelay := RetryDelay(AStatusCode, AHeader, ABody, ARetry);
+  if LDelay < 0 then
+    Exit;
+  if LDelay > Int64(FMaxRetryWait) * 1000 + 250 then
+  begin
+    Log(Format('The provider is busy (%d) and asks to wait %d seconds, which is too long',
+      [AStatusCode, LDelay div 1000]));
+    Exit;
+  end;
+  Inc(ARetry);
+  Log(Format('The provider is busy (%d). Trying again in %.1f seconds (%d of %d)',
+    [AStatusCode, LDelay / 1000, ARetry, FMaxRetries]));
+  repeat
+    if Assigned(RetryCancelled) and RetryCancelled() then
+      Exit;
+    TThread.Sleep(Min(LDelay, STEP));
+    Dec(LDelay, STEP);
+  until LDelay <= 0;
+  Result := True;
+end;
+
+procedure TBaseLLM.ExecuteRequest(ARequest: TRESTRequest);
+var
+  LRetry: Integer;
+begin
+  LRetry := 0;
+  // A 500 is a reply like any other: the caller reads the message in it
+  ARequest.Client.RaiseExceptionOn500 := False;
+  repeat
+    ARequest.Execute;
+  until (ARequest.Response.StatusCode < 400) or
+    not WaitToRetry(ARequest.Response.StatusCode,
+      function(AName: string): string
+      begin
+        Result := ARequest.Response.Headers.Values[AName];
+      end, ARequest.Response.Content, LRetry);
+end;
+
+function TBaseLLM.ExecuteStream(ASink: TSSEParserStream; const ASend: TFunc<IHTTPResponse>): IHTTPResponse;
+var
+  LRetry: Integer;
+  LResponse: IHTTPResponse;
+begin
+  LRetry := 0;
+  repeat
+    ASink.Reset;
+    LResponse := ASend();
+    if LResponse.StatusCode < 400 then
+      Break;
+    ASink.Flush;
+  until not WaitToRetry(LResponse.StatusCode,
+    function(AName: string): string
+    begin
+      Result := LResponse.HeaderValue[AName];
+    end, ASink.OtherText, LRetry);
+  Result := LResponse;
 end;
 
 function TBaseLLM.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
@@ -775,6 +997,8 @@ begin
   FAPIKey := APIKey;
   FModelInfo := TObjectList<TBaseModelInfo>.Create;
   FMaxToolCallDepth := 10;
+  FMaxRetries := DEFAULT_MAX_RETRIES;
+  FMaxRetryWait := 60;
 end;
 
 // Atomic: an LLM instance may serve concurrent requests (the Intelligence
@@ -1021,7 +1245,7 @@ begin
   inherited;
 end;
 
-function TDocumentUploads.FileID(AAttachment: TChatAttachment; const AURL, AAPIKey: string;
+function TDocumentUploads.FileID(ALLM: TBaseLLM; AAttachment: TChatAttachment; const AURL, AAPIKey: string;
   AErrorClass: ELLMExceptionClass; const AFields: TArray<string>): string;
 const
   REUSE_HOURS = 23; // never offer one that is about to be deleted
@@ -1032,7 +1256,7 @@ var
   LForm: TMultipartFormData;
   LResponse: IHTTPResponse;
   LJSON: TJSONValue;
-  LSplit: Integer;
+  LSplit, LRetry: Integer;
 begin
   LKey := THashSHA2.GetHashString(AAttachment.mimeType + ':' + AAttachment.data);
   TMonitor.Enter(Self);
@@ -1054,8 +1278,16 @@ begin
       LForm.AddBytes('file', TNetEncoding.Base64String.DecodeStringToBytes(AAttachment.data),
         AAttachment.FileName, AAttachment.mimeType);
       LUpload.Time := Now;
-      LResponse := LHttp.Post(AURL, LForm, nil,
-        [TNetHeader.Create('Authorization', 'Bearer ' + AAPIKey)]);
+      LRetry := 0;
+      repeat
+        LResponse := LHttp.Post(AURL, LForm, nil,
+          [TNetHeader.Create('Authorization', 'Bearer ' + AAPIKey)]);
+      until (LResponse.StatusCode < 400) or
+        not ALLM.WaitToRetry(LResponse.StatusCode,
+          function(AName: string): string
+          begin
+            Result := LResponse.HeaderValue[AName];
+          end, LResponse.ContentAsString, LRetry);
       if (LResponse.StatusCode < 200) or (LResponse.StatusCode >= 300) then
         raise AErrorClass.CreateFmt('', LResponse.StatusCode, Format('Could not upload %s: %s',
           [AAttachment.DisplayName, ApiErrorMessage(LResponse.ContentAsString, LResponse.StatusText)]));

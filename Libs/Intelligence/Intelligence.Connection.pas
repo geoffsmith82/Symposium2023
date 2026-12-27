@@ -108,10 +108,12 @@ type
     FStreamedConnected: Boolean;
     FClients: TList<TIntelligenceComponent>;
     FGeneration: Integer;
+    FMaxRetries: Integer;
     FOnBeforeConnect: TNotifyEvent;
     FOnAfterConnect: TNotifyEvent;
     FOnLog: TIntelligenceLogEvent;
     FOnResolveApiKey: TIntelligenceResolveKeyEvent;
+    procedure SetMaxRetries(AValue: Integer);
     procedure SetProvider(const AValue: string);
     procedure SetParams(AValue: TStrings);
     procedure SetApiKeyName(const AValue: string);
@@ -165,6 +167,9 @@ type
     property Params: TStrings read FParams write SetParams;
     // Overrides which ApiKeyStore entry supplies the key ('' = provider default)
     property ApiKeyName: string read FApiKeyName write SetApiKeyName;
+    // How often a chat request is tried again when the provider is busy.
+    // OnLog reports each one.
+    property MaxRetries: Integer read FMaxRetries write SetMaxRetries default DEFAULT_MAX_RETRIES;
     property Connected: Boolean read GetConnected write SetConnected default False;
     property OnBeforeConnect: TNotifyEvent read FOnBeforeConnect write FOnBeforeConnect;
     property OnAfterConnect: TNotifyEvent read FOnAfterConnect write FOnAfterConnect;
@@ -395,12 +400,20 @@ begin
       LError: Exception;
     begin
       LError := nil;
+      // The destructor waits for this thread, so stop waiting for a busy
+      // provider once the component is on its way out
+      SetRetryCancelled(
+        function: Boolean
+        begin
+          Result := not LContext.IsAttached;
+        end);
       try
         AWork();
       except
         on E: Exception do
           LError := Exception(AcquireExceptionObject);
       end;
+      SetRetryCancelled(nil);
       TThread.Queue(nil,
         procedure
         begin
@@ -432,6 +445,7 @@ begin
   FParams := TStringList.Create;
   TStringList(FParams).OnChange := ParamsChanged;
   FClients := TList<TIntelligenceComponent>.Create;
+  FMaxRetries := DEFAULT_MAX_RETRIES;
 end;
 
 destructor TIntelligenceConnection.Destroy;
@@ -615,6 +629,7 @@ begin
       FOnBeforeConnect(Self);
     Inc(FGeneration);
     FLLM := LInfo.ChatFactory(LKey, LResolved);
+    FLLM.MaxRetries := FMaxRetries;
     FLLM.OnLog :=
       procedure(inLog: string)
       begin
@@ -625,6 +640,13 @@ begin
   finally
     LResolved.Free;
   end;
+end;
+
+procedure TIntelligenceConnection.SetMaxRetries(AValue: Integer);
+begin
+  FMaxRetries := AValue;
+  if Assigned(FLLM) then
+    FLLM.MaxRetries := AValue;
 end;
 
 procedure TIntelligenceConnection.Close;

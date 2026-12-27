@@ -270,7 +270,7 @@ end;
 
 function TOpenAIResponses.ExecuteAndParse(ARequest: TRESTRequest; AResponse: TRESTResponse): TResponseObject;
 begin
-  ARequest.Execute;
+  ExecuteRequest(ARequest);
   if (AResponse.StatusCode >= 200) and (AResponse.StatusCode < 300) then
   begin
     if not (AResponse.JSONValue is TJSONObject) then
@@ -918,6 +918,7 @@ begin
         LStream := TOpenAIResponsesStream.Create(FAPIKey);
         try
           LStream.BaseURL := FBaseURL;
+          LStream.LLM := Self;
           LStream.Resource := ResponsesResource;
           LStream.AuthHeader := AuthHeader;
           LStream.OnEvent :=
