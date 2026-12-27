@@ -4,7 +4,6 @@ interface
 
 uses
   System.JSON,
-  System.SyncObjs,
   System.Generics.Collections,
   uLLM,
   uLLM.OpenAICompatible
@@ -14,16 +13,8 @@ type
   EDeepSeekError = class(ELLMException);
 
   TDeepSeek = class(TOpenAICompatibleLLM)
-  private type
-    TUpload = record
-      FileID: string;
-      Time: TDateTime;
-    end;
   private
-    // By content, so a conversation uploads (and pays for) a document once
-    FUploads: TDictionary<string, TUpload>;
-    FUploadLock: TCriticalSection;
-    function UploadDocument(AAttachment: TChatAttachment): string;
+    FUploads: TDocumentUploads;
   protected
     function DocumentPart(AAttachment: TChatAttachment): TJSONObject; override;
     function BaseURL: string; override;
@@ -49,32 +40,19 @@ type
 implementation
 
 uses
-  System.SysUtils,
-  System.Classes,
-  System.DateUtils,
-  System.Hash,
-  System.NetEncoding,
-  System.Net.HttpClient,
-  System.Net.URLClient,
-  System.Net.Mime;
-
-const
-  UPLOAD_LIFE_SECONDS = 24 * 60 * 60;
-  UPLOAD_REUSE_HOURS = 23; // never offer one that is about to be deleted
+  System.SysUtils;
 
 { TDeepSeek }
 
 constructor TDeepSeek.Create(const APIKey: string);
 begin
   inherited Create(APIKey);
-  FUploads := TDictionary<string, TUpload>.Create;
-  FUploadLock := TCriticalSection.Create;
+  FUploads := TDocumentUploads.Create;
 end;
 
 destructor TDeepSeek.Destroy;
 begin
   FreeAndNil(FUploads);
-  FreeAndNil(FUploadLock);
   inherited;
 end;
 
@@ -91,17 +69,6 @@ begin
 end;
 
 function TDeepSeek.DocumentPart(AAttachment: TChatAttachment): TJSONObject;
-var
-  LFileID: string;
-begin
-  CheckDocument(AAttachment);
-  LFileID := UploadDocument(AAttachment);
-  Result := TJSONObject.Create;
-  Result.AddPair('type', 'file');
-  Result.AddPair('file_id', LFileID);
-end;
-
-function TDeepSeek.UploadDocument(AAttachment: TChatAttachment): string;
 
   // Spreadsheets and e-books are converted without the document parser
   function Purpose: string;
@@ -114,49 +81,15 @@ function TDeepSeek.UploadDocument(AAttachment: TChatAttachment): string;
   end;
 
 var
-  LKey: string;
-  LUpload: TUpload;
-  LHttp: THTTPClient;
-  LForm: TMultipartFormData;
-  LResponse: IHTTPResponse;
-  LJSON: TJSONValue;
+  LFileID: string;
 begin
-  LKey := THashSHA2.GetHashString(AAttachment.mimeType + ':' + AAttachment.data);
-  FUploadLock.Enter;
-  try
-    if FUploads.TryGetValue(LKey, LUpload) and (HoursBetween(Now, LUpload.Time) < UPLOAD_REUSE_HOURS) then
-      Exit(LUpload.FileID);
-
-    LForm := nil;
-    LJSON := nil;
-    LHttp := THTTPClient.Create;
-    try
-      LHttp.ResponseTimeout := 150000; // the file is read before the reply
-      LForm := TMultipartFormData.Create;
-      LForm.AddField('purpose', Purpose); // has to come before the file
-      LForm.AddField('expires_after[anchor]', 'created_at');
-      LForm.AddField('expires_after[seconds]', IntToStr(UPLOAD_LIFE_SECONDS));
-      LForm.AddBytes('file', TNetEncoding.Base64String.DecodeStringToBytes(AAttachment.data),
-        AAttachment.FileName, AAttachment.mimeType);
-      LUpload.Time := Now;
-      LResponse := LHttp.Post(BaseURL + '/files', LForm, nil,
-        [TNetHeader.Create('Authorization', 'Bearer ' + FAPIKey)]);
-      if (LResponse.StatusCode < 200) or (LResponse.StatusCode >= 300) then
-        raise EDeepSeekError.CreateFmt('', LResponse.StatusCode, Format('Could not upload %s: %s',
-          [AAttachment.DisplayName, ApiErrorMessage(LResponse.ContentAsString, LResponse.StatusText)]));
-      LJSON := TJSONObject.ParseJSONValue(LResponse.ContentAsString);
-      if not Assigned(LJSON) or not LJSON.TryGetValue<string>('id', LUpload.FileID) then
-        raise EDeepSeekError.Create('The upload reply has no file id');
-      FUploads.AddOrSetValue(LKey, LUpload);
-      Result := LUpload.FileID;
-    finally
-      LJSON.Free;
-      LForm.Free;
-      LHttp.Free;
-    end;
-  finally
-    FUploadLock.Leave;
-  end;
+  CheckDocument(AAttachment);
+  LFileID := FUploads.FileID(AAttachment, BaseURL + '/files', FAPIKey, ErrorClass,
+    ['purpose=' + Purpose, 'expires_after[anchor]=created_at',
+     'expires_after[seconds]=' + IntToStr(TDocumentUploads.LIFE_SECONDS)]);
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'file');
+  Result.AddPair('file_id', LFileID);
 end;
 
 function TDeepSeek.BaseURL: string;

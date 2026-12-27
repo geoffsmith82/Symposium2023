@@ -113,7 +113,7 @@ The components are non-visual and work in VCL, FMX and console applications, exc
 
 | Component | `Provider` values |
 |-----------|-------------------|
-| **TIntelligenceChat** | `OpenAI`, `OpenAIResponses`, `Azure`, `Anthropic`, `Gemini`, `Groq`, `XAI`, `Mistral`, `DeepSeek`, `OpenRouter`, `HuggingFace`, `Ollama` |
+| **TIntelligenceChat** | `OpenAI`, `OpenAIResponses`, `Azure`, `AzureResponses`, `Anthropic`, `Gemini`, `Groq`, `XAI`, `XAIResponses`, `Mistral`, `DeepSeek`, `OpenRouter`, `HuggingFace`, `Ollama` |
 | **TIntelligenceEmbeddings** | `OpenAI`, `Azure`, `Ollama` |
 | **TIntelligenceImageGen** | `OpenAI`, `XAI`, `Replicate`, `Recraft` |
 | **TIntelligenceTextToSpeech** | `OpenAI`, `ElevenLabs`, `MicrosoftSpeech` |
@@ -156,9 +156,11 @@ Plain text files, such as `.txt`, `.csv` and source code, work with every provid
 |----------|:---:|:------------:|:-----------:|
 | `OpenAIResponses`, `Mistral` | ✔ | ✔ | ✔ |
 | `Gemini` | ✔ | Depends on the model | ✔ |
-| `Anthropic` | ✔ | | PDF only |
+| `Anthropic`, `AzureResponses`, `XAIResponses` | ✔ | | PDF only |
 | `DeepSeek` | ✔ | ✔ | |
 | `OpenAI`, `OpenRouter` | ✔ | | |
+
+The providers whose names end in `Responses` use the newer Responses API. The provider can store the conversation, so with `ServerSideHistory` only new messages are sent. OpenAI, Azure and xAI keep these conversations for 30 days by default.
 
 DeepSeek charges for each page it reads, and so does OpenRouter when the model cannot read PDF files itself.
 
@@ -185,10 +187,10 @@ TIntelligenceVoiceChat is built on these classes, which can also be used without
 | Provider | Streaming | Vision Support | PDF Documents | Function Calling | Structured Outputs | Image Generation | Audio Output |
 |----------|:---------:|:--------------:|:-------------:|:----------------:|:------------------:|:----------------:|:------------:|
 | **OpenAI**               | ✔ | ✔   | ✔ ^ | ✔   | ✔   | ✔ % | ✔ % |
-| **Azure OpenAI Service** | ✔ | ✔   |     | ✔   | ✔   |     |     |
+| **Azure OpenAI Service** | ✔ | ✔   | ✔ ^ | ✔   | ✔   |     |     |
 | **Anthropic's Claude**   | ✔ | ✔   | ✔   | ✔   | ✔   |     |     |
 | **Google's Gemini**      | ✔ | ✔   | ✔   | ✔   | ✔   | ✔ % |     |
-| **xAI's Grok**           | ✔ | ✔   |     | ✔   | ✔   | ✔ % |     |
+| **xAI's Grok**           | ✔ | ✔   | ✔ ^ | ✔   | ✔   | ✔ % |     |
 | **Mistral**              | ✔ | ✔   | ✔   | ✔   | ✔   |     |     |
 | **Groq**                 | ✔ | ✔ # |     | ✔   | ✔ + |     |     |
 | **DeepSeek**             | ✔ | ✔ # | ✔   | ✔   | *   |     |     |
@@ -200,7 +202,7 @@ A blank means the feature is not implemented in this project. The provider itsel
 
  \# Depends on the model you choose. For example, Groq's default model in this project does not accept images, and only DeepSeek's `deepseek-flash` does.
 
- ^ The `OpenAIResponses` provider also accepts Office files and web addresses. The `OpenAI` provider accepts PDF files only.
+ ^ Through the Responses API: the `OpenAIResponses`, `AzureResponses` and `XAIResponses` providers. The `OpenAI` provider also accepts PDF files, but not Office files or web addresses. `AzureResponses` has not been tried with a real Azure resource yet.
 
  % Supported via a separate class: [image generation](./Libs/ImageGeneration) or [text to speech](./Libs/TextToSpeech).
 

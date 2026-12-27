@@ -325,8 +325,8 @@ const
   REASON = 'Cannot send a.pdf: this provider only accepts plain text';
 begin
   Refused(TGroqLLM.Create('k'), Doc('a.pdf', PDF_TEXT), REASON);
-  Refused(TXGrokAI.Create('k'), Doc('a.pdf', PDF_TEXT), REASON);
-  Refused(TMicrosoftOpenAI.Create('k', 'https://x', 'd'), Doc('a.pdf', PDF_TEXT), REASON);
+  Refused(TXGrokAI.Create('k'), Doc('a.pdf', PDF_TEXT), 'The XAIResponses provider accepts PDF');
+  Refused(TMicrosoftOpenAI.Create('k', 'https://x', 'd'), Doc('a.pdf', PDF_TEXT), 'The AzureResponses provider accepts PDF');
   Refused(THuggingFaceLLM.Create('k'), Doc('a.pdf', PDF_TEXT), REASON);
   Refused(TOllama.Create, Doc('a.pdf', PDF_TEXT), REASON);
 end;

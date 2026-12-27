@@ -201,6 +201,27 @@ type
 
   ELLMExceptionClass = class of ELLMException;
 
+  // For providers that take a document only after it is uploaded. Remembers
+  // uploads by content, so a conversation uploads (and pays for) each once.
+  TDocumentUploads = class
+  public const
+    // Ask the provider to delete the file after this time
+    LIFE_SECONDS = 24 * 60 * 60;
+  private type
+    TUpload = record
+      FileID: string;
+      Time: TDateTime;
+    end;
+  private
+    FUploads: TDictionary<string, TUpload>;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    // AFields are 'name=value' form fields, sent in order before the file
+    function FileID(AAttachment: TChatAttachment; const AURL, AAPIKey: string;
+      AErrorClass: ELLMExceptionClass; const AFields: TArray<string>): string;
+  end;
+
   ELLMFunctionError = class(ELLMException);
   ELLMJSONError = class(ELLMException);
 
@@ -272,6 +293,9 @@ type
     class function SupportsDocuments: Boolean; virtual;
     // Why this provider cannot be sent the document, or '' when it can
     class function DocumentProblem(AAttachment: TChatAttachment): string; virtual;
+    // DocumentProblem for a provider that takes PDF files, as data or by
+    // address, but no Office files
+    class function PDFOnlyProblem(AAttachment: TChatAttachment; const AProvider: string): string;
     // Raises ELLMException when there is a problem
     class procedure CheckDocument(AAttachment: TChatAttachment);
     // True when the provider honors TChatSettings.PreviousResponseID /
@@ -313,6 +337,11 @@ implementation
 
 uses
   NetEncoding,
+  System.DateUtils,
+  System.Hash,
+  System.Net.HttpClient,
+  System.Net.URLClient,
+  System.Net.Mime,
   PasDantic.SchemaGenerator
   ;
 
@@ -729,6 +758,17 @@ begin
     Result := 'its file type is not known';
 end;
 
+class function TBaseLLM.PDFOnlyProblem(AAttachment: TChatAttachment; const AProvider: string): string;
+begin
+  Result := '';
+  if AAttachment.IsTextDocument or SameText(AAttachment.mimeType, MIME_PDF) then
+    Exit;
+  // The address of a PDF does not always say that it is one
+  if AAttachment.data.IsEmpty and AAttachment.mimeType.IsEmpty then
+    Exit;
+  Result := AProvider + ' accepts PDF and plain text files. Convert it to PDF first';
+end;
+
 class procedure TBaseLLM.CheckDocument(AAttachment: TChatAttachment);
 var
   LProblem: string;
@@ -887,6 +927,73 @@ begin
               LSchema.Format;
   finally
     LSchema.Free;
+  end;
+end;
+
+{ TDocumentUploads }
+
+constructor TDocumentUploads.Create;
+begin
+  inherited;
+  FUploads := TDictionary<string, TUpload>.Create;
+end;
+
+destructor TDocumentUploads.Destroy;
+begin
+  FUploads.Free;
+  inherited;
+end;
+
+function TDocumentUploads.FileID(AAttachment: TChatAttachment; const AURL, AAPIKey: string;
+  AErrorClass: ELLMExceptionClass; const AFields: TArray<string>): string;
+const
+  REUSE_HOURS = 23; // never offer one that is about to be deleted
+var
+  LKey, LField: string;
+  LUpload: TUpload;
+  LHttp: THTTPClient;
+  LForm: TMultipartFormData;
+  LResponse: IHTTPResponse;
+  LJSON: TJSONValue;
+  LSplit: Integer;
+begin
+  LKey := THashSHA2.GetHashString(AAttachment.mimeType + ':' + AAttachment.data);
+  TMonitor.Enter(Self);
+  try
+    if FUploads.TryGetValue(LKey, LUpload) and (HoursBetween(Now, LUpload.Time) < REUSE_HOURS) then
+      Exit(LUpload.FileID);
+
+    LForm := nil;
+    LJSON := nil;
+    LHttp := THTTPClient.Create;
+    try
+      LHttp.ResponseTimeout := 150000; // some read the file before they reply
+      LForm := TMultipartFormData.Create;
+      for LField in AFields do
+      begin
+        LSplit := LField.IndexOf('=');
+        LForm.AddField(LField.Substring(0, LSplit), LField.Substring(LSplit + 1));
+      end;
+      LForm.AddBytes('file', TNetEncoding.Base64String.DecodeStringToBytes(AAttachment.data),
+        AAttachment.FileName, AAttachment.mimeType);
+      LUpload.Time := Now;
+      LResponse := LHttp.Post(AURL, LForm, nil,
+        [TNetHeader.Create('Authorization', 'Bearer ' + AAPIKey)]);
+      if (LResponse.StatusCode < 200) or (LResponse.StatusCode >= 300) then
+        raise AErrorClass.CreateFmt('', LResponse.StatusCode, Format('Could not upload %s: %s',
+          [AAttachment.DisplayName, ApiErrorMessage(LResponse.ContentAsString, LResponse.StatusText)]));
+      LJSON := TJSONObject.ParseJSONValue(LResponse.ContentAsString);
+      if not Assigned(LJSON) or not LJSON.TryGetValue<string>('id', LUpload.FileID) then
+        raise AErrorClass.Create('The upload reply has no file id');
+      FUploads.AddOrSetValue(LKey, LUpload);
+      Result := LUpload.FileID;
+    finally
+      LJSON.Free;
+      LForm.Free;
+      LHttp.Free;
+    end;
+  finally
+    TMonitor.Exit(Self);
   end;
 end;
 

@@ -21,8 +21,20 @@ uses
 type
   EOpenAIResponsesError = class(ELLMException);
 
+  // Also the base class for the other providers of this API: see
+  // uLLM.X.Ai.Responses and uLLM.Azure.Responses
   TOpenAIResponses = class(TBaseLLM)
   protected
+    // --- what differs between providers ---
+    function ResponsesResource: string; virtual;
+    function FilesResource: string; virtual;
+    function AuthHeader: TNetHeader; virtual;
+    class function ErrorClass: ELLMExceptionClass; virtual;
+    function UseStrictFunctionSchema: Boolean; virtual;
+    // The request body; the last chance to change it
+    function CreateBody(AParams: TResponseCreateParams; AStream: Boolean): TJSONObject; virtual;
+    // Adds a document that is not plain text
+    procedure AddDocument(AItem: TResponseInputItem; AAttachment: TChatAttachment); virtual;
     function GetModelInfo: TObjectList<TBaseModelInfo>; override;
   private
     FBaseURL: string;
@@ -57,6 +69,7 @@ type
       const ABefore: string = ''): TResponseInputItemList; // ABefore: not in the API, ignored
     // Uploads a file via the Files API and returns its file_id, for use with
     // TResponseInputItem.AddFile (e.g. PDFs as input_file content parts).
+    // Azure does not accept 'user_data': use 'assistants' there.
     function UploadFile(const AFilePath: string; const APurpose: string = 'user_data'): string;
 
     function ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TChatResponse; override;
@@ -106,6 +119,44 @@ destructor TOpenAIResponses.Destroy;
 begin
   FreeAndNil(FFunctions);
   inherited;
+end;
+
+function TOpenAIResponses.ResponsesResource: string;
+begin
+  Result := '/v1/responses';
+end;
+
+function TOpenAIResponses.FilesResource: string;
+begin
+  Result := '/v1/files';
+end;
+
+function TOpenAIResponses.AuthHeader: TNetHeader;
+begin
+  Result := TNetHeader.Create('Authorization', 'Bearer ' + FAPIKey);
+end;
+
+class function TOpenAIResponses.ErrorClass: ELLMExceptionClass;
+begin
+  Result := EOpenAIResponsesError;
+end;
+
+function TOpenAIResponses.UseStrictFunctionSchema: Boolean;
+begin
+  Result := True;
+end;
+
+function TOpenAIResponses.CreateBody(AParams: TResponseCreateParams; AStream: Boolean): TJSONObject;
+begin
+  Result := BuildCreateBody(AParams, AStream);
+end;
+
+procedure TOpenAIResponses.AddDocument(AItem: TResponseInputItem; AAttachment: TChatAttachment);
+begin
+  if AAttachment.data <> '' then
+    AItem.AddFileData(AAttachment.FileName, AAttachment.DataURL)
+  else
+    AItem.AddFileURL(AAttachment.url);
 end;
 
 function TOpenAIResponses.GetModelInfo: TObjectList<TBaseModelInfo>;
@@ -170,7 +221,7 @@ begin
   ARequest.Method := AMethod;
   ARequest.Timeout := 120000;
   ARequest.Resource := AResource;
-  ARequest.Params.AddItem('Authorization', 'Bearer ' + FAPIKey,
+  ARequest.Params.AddItem(AuthHeader.Name, AuthHeader.Value,
     TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
   ARequest.Params.AddItem('Content-Type', 'application/json',
     TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
@@ -185,7 +236,7 @@ var
   LMessage, LErrType: string;
   LVal: TJSONValue;
 begin
-  LMessage := AResponse.StatusText;
+  LMessage := ApiErrorMessage(AResponse.Content, AResponse.StatusText);
   LErrType := '';
   if Assigned(AResponse.JSONValue) and (AResponse.JSONValue is TJSONObject) then
   begin
@@ -194,13 +245,13 @@ begin
     if (LErrorVal <> nil) and (LErrorVal is TJSONObject) then
     begin
       LError := TJSONObject(LErrorVal);
-      LVal := LError.GetValue('message');
-      if (LVal <> nil) and not (LVal is TJSONNull) then LMessage := LVal.Value;
       LVal := LError.GetValue('type');
+      if (LVal = nil) or (LVal is TJSONNull) then
+        LVal := LError.GetValue('code'); // Azure
       if (LVal <> nil) and not (LVal is TJSONNull) then LErrType := LVal.Value;
     end;
   end;
-  raise EOpenAIResponsesError.CreateFmt(LErrType, AResponse.StatusCode, LMessage);
+  raise ErrorClass.CreateFmt(LErrType, AResponse.StatusCode, LMessage);
 end;
 
 function TOpenAIResponses.ExecuteAndParse(ARequest: TRESTRequest; AResponse: TRESTResponse): TResponseObject;
@@ -209,7 +260,7 @@ begin
   if (AResponse.StatusCode >= 200) and (AResponse.StatusCode < 300) then
   begin
     if not (AResponse.JSONValue is TJSONObject) then
-      raise EOpenAIResponsesError.Create('Unexpected response body from Responses API');
+      raise ErrorClass.Create('Unexpected response body from Responses API');
     Result := TResponseObject.FromJSON(TJSONObject(AResponse.JSONValue));
   end
   else
@@ -336,7 +387,7 @@ begin
       Result.AddPair('top_logprobs', TJSONNumber.Create(AParams.TopLogprobs));
 
     if AParams.PromptID <> '' then
-      raise EOpenAIResponsesError.Create('OpenAI shut down saved prompts on ' +
+      raise ErrorClass.Create('OpenAI shut down saved prompts on ' +
         '30 November 2026. Put the prompt text in Instructions or Input instead.');
 
     if AParams.Metadata.Count > 0 then
@@ -368,7 +419,7 @@ begin
   if (FFunctions = nil) or (FFunctions.Count = 0) then Exit;
   if AParams.Tools.Count > 0 then Exit; // caller has already configured tools
 
-  LRegistryJSON := FFunctions.GetAvailableFunctionsJSON(True);
+  LRegistryJSON := FFunctions.GetAvailableFunctionsJSON(UseStrictFunctionSchema);
   try
     // TFunctionRegistry emits the chat-completions shape:
     //   { type: "function", function: { name, description, parameters, strict } }
@@ -384,7 +435,7 @@ begin
 
       LName := '';
       LDescription := '';
-      LStrict := True;
+      LStrict := UseStrictFunctionSchema;
       LParamsSchema := nil;
 
       LVal := LInner.GetValue('name');
@@ -493,15 +544,14 @@ begin
     LForm.AddField('purpose', APurpose);
     LForm.AddFile('file', AFilePath);
 
-    LResp := LHttp.Post(FBaseURL + '/v1/files', LForm, nil,
-      [TNetHeader.Create('Authorization', 'Bearer ' + FAPIKey)]);
+    LResp := LHttp.Post(FBaseURL + FilesResource, LForm, nil, [AuthHeader]);
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
-      raise EOpenAIResponsesError.CreateFmt('', LResp.StatusCode,
+      raise ErrorClass.CreateFmt('', LResp.StatusCode,
         'File upload failed: ' + LResp.ContentAsString);
 
     LJSON := TJSONObject.ParseJSONValue(LResp.ContentAsString) as TJSONObject;
     if not Assigned(LJSON) then
-      raise EOpenAIResponsesError.Create('File upload returned invalid JSON');
+      raise ErrorClass.Create('File upload returned invalid JSON');
     try
       Result := LJSON.GetValue<string>('id');
     finally
@@ -520,9 +570,9 @@ var
   LResponse: TRESTResponse;
   LBody: TJSONObject;
 begin
-  CreateRESTClientAndRequest(rmPOST, '/v1/responses', LClient, LRequest, LResponse);
+  CreateRESTClientAndRequest(rmPOST, ResponsesResource, LClient, LRequest, LResponse);
   try
-    LBody := BuildCreateBody(AParams);
+    LBody := CreateBody(AParams, False);
     try
       LRequest.AddBody(LBody.ToJSON, ctAPPLICATION_JSON);
     finally
@@ -542,7 +592,7 @@ var
   LRequest: TRESTRequest;
   LResponse: TRESTResponse;
 begin
-  CreateRESTClientAndRequest(rmGET, '/v1/responses/' + AResponseID,
+  CreateRESTClientAndRequest(rmGET, ResponsesResource + '/' + AResponseID,
     LClient, LRequest, LResponse);
   try
     Result := ExecuteAndParse(LRequest, LResponse);
@@ -559,7 +609,7 @@ var
   LRequest: TRESTRequest;
   LResponse: TRESTResponse;
 begin
-  CreateRESTClientAndRequest(rmDELETE, '/v1/responses/' + AResponseID,
+  CreateRESTClientAndRequest(rmDELETE, ResponsesResource + '/' + AResponseID,
     LClient, LRequest, LResponse);
   try
     LRequest.Execute;
@@ -578,7 +628,7 @@ var
   LRequest: TRESTRequest;
   LResponse: TRESTResponse;
 begin
-  CreateRESTClientAndRequest(rmPOST, '/v1/responses/' + AResponseID + '/cancel',
+  CreateRESTClientAndRequest(rmPOST, ResponsesResource + '/' + AResponseID + '/cancel',
     LClient, LRequest, LResponse);
   try
     Result := ExecuteAndParse(LRequest, LResponse);
@@ -597,7 +647,7 @@ var
   LResponse: TRESTResponse;
 begin
   CreateRESTClientAndRequest(rmGET,
-    '/v1/responses/' + AResponseID + '/input_items',
+    ResponsesResource + '/' + AResponseID + '/input_items',
     LClient, LRequest, LResponse);
   try
     if ALimit > 0 then
@@ -610,7 +660,7 @@ begin
     if (LResponse.StatusCode >= 200) and (LResponse.StatusCode < 300) then
     begin
       if not (LResponse.JSONValue is TJSONObject) then
-        raise EOpenAIResponsesError.Create('Unexpected list response body');
+        raise ErrorClass.Create('Unexpected list response body');
       Result := TResponseInputItemList.FromJSON(TJSONObject(LResponse.JSONValue));
     end
     else
@@ -692,10 +742,8 @@ begin
             CheckDocument(LAtt);
             if LAtt.IsTextDocument then
               LItem.AddText(LAtt.AsTextBlock)
-            else if LAtt.data <> '' then
-              LItem.AddFileData(LAtt.FileName, LAtt.DataURL)
             else
-              LItem.AddFileURL(LAtt.url);
+              AddDocument(LItem, LAtt);
           end
           else if LAtt.url <> '' then
             LItem.AddImageURL(LAtt.url)
@@ -756,7 +804,7 @@ begin
       LResponseObj := CreateResponse(LParams);
     try
       if SameText(LResponseObj.Status, 'failed') then
-        raise EOpenAIResponsesError.Create(LResponseObj.ErrorCode, LResponseObj.ErrorMessage);
+        raise ErrorClass.Create(LResponseObj.ErrorCode, LResponseObj.ErrorMessage);
       Result.Content := LResponseObj.OutputText;
       Result.Role := 'assistant';
       Result.Model := LResponseObj.Model;
@@ -818,12 +866,15 @@ begin
         LStream := TOpenAIResponsesStream.Create(FAPIKey);
         try
           LStream.BaseURL := FBaseURL;
+          LStream.Resource := ResponsesResource;
+          LStream.AuthHeader := AuthHeader;
           LStream.OnEvent :=
             procedure(const AEvent: TResponseStreamEvent)
             var
               LItem: TJSONValue;
               LObj: TJSONObject;
               LType, LName, LCallID, LMsg: TJSONValue;
+              LIndex: Integer;
             begin
               case AEvent.Kind of
                 rseOutputTextDelta, rseRefusalDelta:
@@ -861,6 +912,29 @@ begin
                       LPending.Add(LCurrent);
                     LCurrent := Default(TResponsesPendingCall);
                   end;
+                rseOutputItemDone:
+                  if Assigned(AEvent.Data) then
+                  begin
+                    // The whole call. Grok sends only this, without its
+                    // arguments bit by bit.
+                    LItem := AEvent.Data.GetValue('item');
+                    if (LItem is TJSONObject) and
+                       (LItem.GetValue<string>('type', '') = 'function_call') then
+                    begin
+                      LHasCalls := True;
+                      LCurrent.Name := LItem.GetValue<string>('name', '');
+                      LCurrent.CallID := LItem.GetValue<string>('call_id', '');
+                      LCurrent.Args := LItem.GetValue<string>('arguments', '');
+                      LIndex := LPending.Count - 1;
+                      while (LIndex >= 0) and (LPending[LIndex].CallID <> LCurrent.CallID) do
+                        Dec(LIndex);
+                      if LIndex >= 0 then
+                        LPending[LIndex] := LCurrent
+                      else if LCurrent.CallID <> '' then
+                        LPending.Add(LCurrent);
+                      LCurrent := Default(TResponsesPendingCall);
+                    end;
+                  end;
                 rseCompleted, rseIncomplete, rseFailed:
                   begin
                     if Assigned(AEvent.FinalResponse) then
@@ -896,20 +970,20 @@ begin
                   end;
               end;
             end;
-          LStream.Run(LParams);
+          LStream.RunBody(CreateBody(LParams, True));
         finally
           LStream.Free;
         end;
 
         if LErrorMsg <> '' then
-          raise EOpenAIResponsesError.Create(LErrorMsg);
+          raise ErrorClass.Create(LErrorMsg);
 
         // No tool calls: this turn's text is the reply.
         if not LHasCalls or (LPending.Count = 0) then
           Break;
 
         if LIteration > LMaxIterations then
-          raise EOpenAIResponsesError.Create(Format(
+          raise ErrorClass.Create(Format(
             'Tool-call loop exceeded MaxToolCallDepth (%d) iterations', [LMaxIterations]));
 
         // Invoke the tools and chain a follow-up turn carrying their output.

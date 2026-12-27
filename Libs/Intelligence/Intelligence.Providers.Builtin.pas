@@ -23,8 +23,10 @@ uses
   uLLM.Anthropic,
   uLLM.Google.Gemini,
   uLLM.Azure,
+  uLLM.Azure.Responses,
   uLLM.Groq,
   uLLM.X.Ai,
+  uLLM.X.Ai.Responses,
   uLLM.OpenRouter,
   uLLM.DeepSeek,
   uLLM.HuggingFace,
@@ -199,6 +201,25 @@ begin
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 
+  // --- Azure OpenAI through the Responses API (server-side history, PDF
+  // files, and function calling on GPT-6) ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'AzureResponses';
+  LInfo.ApiKeyName := 'AzureAPIKey';
+  LInfo.DefaultModel := DEFAULT_MODEL_AZURE;
+  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icDocuments];
+  LInfo.ParamDefs := [
+    TIntelligenceParamDef.Create('Endpoint', 'AzureOpenAIEndpoint', '', True),
+    TIntelligenceParamDef.Create('DeploymentId', '', DEFAULT_MODEL_AZURE, False)
+  ];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TAzureResponses.Create(AApiKey,
+        AResolvedParams.Values['Endpoint'], AResolvedParams.Values['DeploymentId']);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
   // --- Groq ---
   RegisterKeyOnlyProvider('Groq', 'groq_apikey', DEFAULT_MODEL_GROQ,
     CHAT_CAPS + [icStructuredOutput],
@@ -225,6 +246,14 @@ begin
       Result := TImageGenerationXAI.Create(AApiKey);
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- xAI through the Responses API (server-side history and PDF files) ---
+  RegisterKeyOnlyProvider('XAIResponses', 'X_AI', DEFAULT_MODEL_XAI,
+    CHAT_CAPS + [icStructuredOutput, icVision, icDocuments],
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TXAIResponses.Create(AApiKey);
+    end);
 
   // --- Replicate (image generation only; Model must name a model from the
   // Replicate catalog - there is no stable default) ---

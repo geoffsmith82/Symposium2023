@@ -75,7 +75,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **ElevenLabs** — the default voices end on 31 December 2026; `ReplaceMissingVoice` speaks with a voice of the account instead, and the Weather demo uses it
 - [x] **Imagen** — replaced by `uImageGeneration.Gemini.pas` (Nano Banana models) and added to both image demos
 - [x] **Azure** — default is now `gpt-5.4`, and chat uses the v1 API with `max_completion_tokens`
-- [ ] **Azure tool calls on GPT-6** — a `gpt-4o` deployment may be upgraded to `gpt-6-luna` by 14 April 2027, which refuses `tools` in chat completions unless `reasoning_effort` is `none`
+- [ ] **Azure tool calls on GPT-6** — a `gpt-4o` deployment may be upgraded to `gpt-6-luna` by 14 April 2027, which refuses `tools` in chat completions unless `reasoning_effort` is `none`. The `AzureResponses` provider avoids this
 - [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so
 - [ ] **MCP** — revision 2026-07-28 is not supported yet
 - [ ] **Azure voice chat: testing needed** — `TAzureVoiceChat` follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource. Needs a voice model deployment, such as `gpt-realtime-2.1`. Check that a conversation works, that interrupting works, and that the default `whisper-1` writes down what the user says without a deployment of its own
@@ -172,7 +172,10 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] Gemini vision: URL attachments silently dropped; no Files API for large media
 - [x] **PDF and other documents** (2026-12-27) — `TChatVisionMessage.AddDocumentFile/Stream/URL` and `TIntelligenceChat.AddUserDocument`; each provider says what it takes through `TBaseLLM.DocumentProblem`. Plain text files go to every provider as text. Covered by `Tests/Test.Documents.pas`
 - [ ] **Documents: more testing needed** — a PDF file was read correctly by OpenAI (chat and Responses), Anthropic, Gemini and DeepSeek on 2026-12-27. Mistral (needs a subscription) and OpenRouter (needs $0.50 of credit for files) refused the request because of the account. Office files and web addresses have not been tried live
-- [ ] xAI documents — xAI only takes them through its Responses API, and `TXGrokAI` uses chat completions. Azure is similar: Microsoft documents PDF input for Responses only
+- [x] **Grok and Azure through the Responses API** (2026-12-27) — providers `XAIResponses` and `AzureResponses` (`TXAIResponses`, `TAzureResponses`), both based on `TOpenAIResponses`. They read PDF files and store history on the server. Grok checked live: chat, streaming, function calling, structured output, stored history and PDF files. Covered by `Tests/Test.ResponsesProviders.pas`
+- [ ] **AzureResponses: testing needed** — follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource
+- [ ] xAI calls chat completions deprecated, with no shutdown date. `XAI` still uses it; consider pointing it at `TXAIResponses`
+- [ ] Two `TIntelligenceChat` components on one connection cannot register functions with the same name: the second raises "already registered"
 - [ ] Audio in/out at the LLM layer entirely absent (README matrix column is honest); no bridge from TTS/STT hierarchies to `TBaseLLM`
 
 ### MCP

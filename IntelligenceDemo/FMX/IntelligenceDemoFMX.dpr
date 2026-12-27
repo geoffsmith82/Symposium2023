@@ -21,6 +21,8 @@ uses
   uLLM.OpenAI in '..\..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM.OpenAI.Responses.Types in '..\..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas',
   uLLM.OpenAI.Responses in '..\..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas',
+  uLLM.X.Ai.Responses in '..\..\Libs\LLM\Responses\uLLM.X.Ai.Responses.pas',
+  uLLM.Azure.Responses in '..\..\Libs\LLM\Responses\uLLM.Azure.Responses.pas',
   uLLM.OpenAI.Responses.Streaming in '..\..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas',
   uLLM.Anthropic in '..\..\Libs\LLM\uLLM.Anthropic.pas',
   uLLM.Azure in '..\..\Libs\LLM\uLLM.Azure.pas',

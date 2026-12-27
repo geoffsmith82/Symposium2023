@@ -64,13 +64,19 @@ type
   private
     FAPIKey: string;
     FBaseURL: string;
+    FResource: string;
+    FAuthHeader: TNetHeader;
     FOnEvent: TResponseStreamEventProc;
     function MapEventName(const AName: string): TResponseStreamEventKind;
     procedure DispatchFrame(const AEventName, ADataJSON: string);
   public
     constructor Create(const APIKey: string);
     procedure Run(AParams: TResponseCreateParams);
+    // Run with a finished request body, which it frees
+    procedure RunBody(ABody: TJSONObject);
     property BaseURL: string read FBaseURL write FBaseURL;
+    property Resource: string read FResource write FResource;
+    property AuthHeader: TNetHeader read FAuthHeader write FAuthHeader;
     property OnEvent: TResponseStreamEventProc read FOnEvent write FOnEvent;
   end;
 
@@ -85,6 +91,8 @@ begin
   inherited Create;
   FAPIKey := APIKey;
   FBaseURL := 'https://api.openai.com';
+  FResource := '/v1/responses';
+  FAuthHeader := TNetHeader.Create('Authorization', 'Bearer ' + APIKey);
 end;
 
 function TOpenAIResponsesStream.MapEventName(
@@ -178,49 +186,50 @@ begin
 end;
 
 procedure TOpenAIResponsesStream.Run(AParams: TResponseCreateParams);
+begin
+  RunBody(TOpenAIResponses.BuildCreateBody(AParams, True));
+end;
+
+procedure TOpenAIResponsesStream.RunBody(ABody: TJSONObject);
 var
   LHttp: THTTPClient;
   LReq: IHTTPRequest;
   LResp: IHTTPResponse;
-  LReqBody: TJSONObject;
   LReqStream: TStringStream;
   LSink: TSSEParserStream;
 begin
-  LHttp := THTTPClient.Create;
   try
-    LReq := LHttp.GetRequest('POST', FBaseURL + '/v1/responses');
-    LReq.AddHeader('Authorization', 'Bearer ' + FAPIKey);
+    LReqStream := TStringStream.Create(ABody.ToJSON, TEncoding.UTF8);
+  finally
+    ABody.Free;
+  end;
+  LHttp := nil;
+  LSink := nil;
+  try
+    LHttp := THTTPClient.Create;
+    LReq := LHttp.GetRequest('POST', FBaseURL + FResource);
+    LReq.AddHeader(FAuthHeader.Name, FAuthHeader.Value);
     LReq.AddHeader('Content-Type', 'application/json');
     LReq.AddHeader('Accept', 'text/event-stream');
-
-    LReqBody := TOpenAIResponses.BuildCreateBody(AParams, True);
-    try
-      LReqStream := TStringStream.Create(LReqBody.ToJSON, TEncoding.UTF8);
-    finally
-      LReqBody.Free;
-    end;
 
     LSink := TSSEParserStream.Create(
       procedure(const AEventName, AData: string)
       begin
         DispatchFrame(AEventName, AData);
       end);
-    try
-      LReq.SourceStream := LReqStream;
-      // The sink parses events as the bytes arrive, and never splits a
-      // multi-byte character.
-      LResp := LHttp.Execute(LReq, LSink);
-      LSink.Flush;
-      if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
-        raise EOpenAIResponsesStreamError.CreateFmt(
-          'Responses stream HTTP %d: %s',
-          [LResp.StatusCode, ApiErrorMessage(LSink.OtherText, LResp.StatusText)]);
-    finally
-      LSink.Free;
-      LReqStream.Free;
-    end;
+    LReq.SourceStream := LReqStream;
+    // The sink parses events as the bytes arrive, and never splits a
+    // multi-byte character.
+    LResp := LHttp.Execute(LReq, LSink);
+    LSink.Flush;
+    if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
+      raise EOpenAIResponsesStreamError.CreateFmt(
+        'Responses stream HTTP %d: %s',
+        [LResp.StatusCode, ApiErrorMessage(LSink.OtherText, LResp.StatusText)]);
   finally
     LHttp.Free;
+    LSink.Free;
+    LReqStream.Free;
   end;
 end;
 

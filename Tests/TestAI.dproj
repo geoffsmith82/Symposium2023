@@ -178,6 +178,8 @@
         <DCCReference Include="Test.LLM.OpenAI.Responses.pas"/>
         <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas"/>
         <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.pas"/>
+        <DCCReference Include="..\Libs\LLM\Responses\uLLM.X.Ai.Responses.pas"/>
+        <DCCReference Include="..\Libs\LLM\Responses\uLLM.Azure.Responses.pas"/>
         <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas"/>
         <DCCReference Include="Test.ImageGen.Replicate.pas"/>
         <DCCReference Include="Test.ImageGen.Neutral.pas"/>
@@ -187,6 +189,7 @@
         <DCCReference Include="Test.ApiDocs.Providers.pas"/>
         <DCCReference Include="Test.ApiDocs.MCP.pas"/>
         <DCCReference Include="Test.Documents.pas"/>
+        <DCCReference Include="Test.ResponsesProviders.pas"/>
         <DCCReference Include="Test.ApiDocs.Speech.pas"/>
         <DCCReference Include="Test.Speech.Playback.pas"/>
         <DCCReference Include="Test.SecureWebSocket.pas"/>

@@ -585,12 +585,8 @@ end;
 class function TAnthropic.DocumentProblem(AAttachment: TChatAttachment): string;
 begin
   Result := inherited DocumentProblem(AAttachment);
-  if (Result <> '') or AAttachment.IsTextDocument then
-    Exit;
-  // The address of a PDF does not always say that it is one
-  if not SameText(AAttachment.mimeType, MIME_PDF) and
-     not (AAttachment.data.IsEmpty and AAttachment.mimeType.IsEmpty) then
-    Result := 'Claude accepts PDF and plain text files. Convert it to PDF first';
+  if Result = '' then
+    Result := PDFOnlyProblem(AAttachment, 'Claude');
 end;
 
 class function TAnthropic.SupportsStructuredOutput: Boolean;

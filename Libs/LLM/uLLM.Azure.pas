@@ -73,6 +73,7 @@ type
   public
     constructor Create(const APIKey: string; const Endpoint: string; const DeploymentId: string);
     class function SupportsStructuredOutput: Boolean; override;
+    class function DocumentProblem(AAttachment: TChatAttachment): string; override;
     property Endpoint: string read FEndpoint;
     property DeploymentId: string read FDeploymentId write FDeploymentId;
   end;
@@ -167,6 +168,13 @@ begin
   end
   else
     raise EAzureOpenAIError.CreateFmt('', AResponse.StatusCode, AResponse.StatusText);
+end;
+
+class function TMicrosoftOpenAI.DocumentProblem(AAttachment: TChatAttachment): string;
+begin
+  Result := inherited DocumentProblem(AAttachment);
+  if Result <> '' then
+    Result := 'Azure only accepts plain text documents here. The AzureResponses provider accepts PDF files';
 end;
 
 class function TMicrosoftOpenAI.SupportsStructuredOutput: Boolean;

@@ -19,6 +19,7 @@ type
     function UseStrictFunctionSchema: Boolean; override;
   public
     class function SupportsStructuredOutput: Boolean; override;
+    class function DocumentProblem(AAttachment: TChatAttachment): string; override;
   end;
 
 implementation
@@ -48,6 +49,13 @@ end;
 function TXGrokAI.MaxTokensParamName: string;
 begin
   Result := 'max_completion_tokens';
+end;
+
+class function TXGrokAI.DocumentProblem(AAttachment: TChatAttachment): string;
+begin
+  Result := inherited DocumentProblem(AAttachment);
+  if Result <> '' then
+    Result := 'Grok only accepts plain text documents here. The XAIResponses provider accepts PDF files';
 end;
 
 class function TXGrokAI.SupportsStructuredOutput: Boolean;
