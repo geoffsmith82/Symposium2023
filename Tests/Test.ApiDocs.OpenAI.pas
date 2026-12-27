@@ -23,6 +23,7 @@ type
     [Test] procedure Nested_Object_Is_Not_Sent_As_Strict;
     [Test] procedure Conforming_Schema_Is_Sent_As_Strict;
     [Test] procedure Refusal_Is_Returned_As_The_Answer;
+    [Test] procedure Stream_Of_Two_Answers_Keeps_The_First;
     [Test] procedure Streaming_Http_Error_Carries_The_Api_Message;
     [Test] procedure Azure_Request_Matches_The_V1_Api;
     [Test] procedure Azure_Stream_Matches_The_V1_Api;
@@ -320,6 +321,37 @@ begin
   finally
     LTools.Free;
     LRegistry.Free;
+  end;
+end;
+
+procedure TOpenAIChatDocTests.Stream_Of_Two_Answers_Keeps_The_First;
+var
+  LServer: TLocalServer;
+  LLLM: TLocalOpenAI;
+  LMessages: TObjectList<TChatMessage>;
+  LSettings: TChatSettings;
+begin
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      Result :=
+        'data: {"choices":[{"index":0,"delta":{"content":"one "}}]}'#10#10 +
+        'data: {"choices":[{"index":1,"delta":{"content":"uno "}}]}'#10#10 +
+        'data: {"choices":[{"index":0,"delta":{"content":"two"},"finish_reason":"stop"}]}'#10#10 +
+        'data: {"choices":[{"index":1,"delta":{"content":"dos"},"finish_reason":"length"}]}'#10#10 +
+        'data: [DONE]'#10#10;
+    end);
+  LLLM := TLocalOpenAI.Create('dummy-key');
+  LMessages := OneMessage('hi');
+  try
+    LLLM.URL := LServer.URL;
+    LSettings.n := 2;
+    Assert.AreEqual('one two', LLLM.ChatCompletionStream(LSettings, LMessages, nil).Content);
+    Assert.AreEqual('stop', LLLM.ChatCompletionStream(LSettings, LMessages, nil).Finish_Reason);
+  finally
+    LMessages.Free;
+    LLLM.Free;
+    LServer.Free;
   end;
 end;
 

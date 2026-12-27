@@ -21,6 +21,7 @@ type
     function DocumentPart(AAttachment: TChatAttachment): TJSONObject; override;
   public
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     // Chat completions takes PDF files only, and not by address. The Responses
     // API (TOpenAIResponses) also takes addresses and Office files.
     // https://developers.openai.com/api/docs/guides/file-inputs
@@ -81,6 +82,13 @@ function TOpenAI.DocumentPart(AAttachment: TChatAttachment): TJSONObject;
 begin
   CheckDocument(AAttachment);
   Result := FileDataPart(AAttachment);
+end;
+
+function TOpenAI.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  if Result = '' then
+    Result := OpenAIModelProblem(ASetting, AModel);
 end;
 
 class function TOpenAI.SupportsStructuredOutput: Boolean;

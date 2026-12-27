@@ -73,6 +73,7 @@ type
   public
     constructor Create(const APIKey: string; const Endpoint: string; const DeploymentId: string);
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     class function DocumentProblem(AAttachment: TChatAttachment): string; override;
     property Endpoint: string read FEndpoint;
     property DeploymentId: string read FDeploymentId write FDeploymentId;
@@ -175,6 +176,16 @@ begin
   Result := inherited DocumentProblem(AAttachment);
   if Result <> '' then
     Result := 'Azure only accepts plain text documents here. The AzureResponses provider accepts PDF files';
+end;
+
+function TMicrosoftOpenAI.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  // AModel is the name of the deployment, often that of its model.
+  // Microsoft's own pages disagree about temperature, top_p and the penalties
+  // on GPT-6, so this follows what OpenAI's models do.
+  Result := inherited SettingProblem(ASetting, AModel);
+  if Result = '' then
+    Result := OpenAIModelProblem(ASetting, AModel);
 end;
 
 class function TMicrosoftOpenAI.SupportsStructuredOutput: Boolean;

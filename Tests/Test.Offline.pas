@@ -705,7 +705,7 @@ procedure TChatSettingsTests.Initialize_Zeroes_All_Numeric_Fields;
 var
   LSettings: TChatSettings;
 begin
-  Assert.AreEqual(0.0, LSettings.temperature, 0.0, 'temperature');
+  Assert.AreEqual(Double(TEMPERATURE_NOT_SET), LSettings.temperature, 0.0, 'temperature');
   Assert.AreEqual(0.0, LSettings.top_p, 0.0, 'top_p');
   Assert.AreEqual(0.0, LSettings.top_k, 0.0, 'top_k');
   Assert.AreEqual(0.0, LSettings.presence_penalty, 0.0, 'presence_penalty');

@@ -24,8 +24,10 @@ type
     function BaseURL: string; override;
     function DefaultModel: string; override;
     class function ErrorClass: ELLMExceptionClass; override;
+    function UserParamName: string; override;
   public
     constructor Create(const AEndpoint: string = DEFAULT_OLLAMA_ENDPOINT);
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     property Endpoint: string read FEndpoint write FEndpoint;
   end;
 
@@ -53,6 +55,18 @@ end;
 function TOllama.DefaultModel: string;
 begin
   Result := DEFAULT_MODEL_OLLAMA;
+end;
+
+function TOllama.UserParamName: string;
+begin
+  Result := ''; // listed as not supported
+end;
+
+function TOllama.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  if ASetting = csN then
+    Result := NO_SUCH_SETTING;
 end;
 
 class function TOllama.ErrorClass: ELLMExceptionClass;

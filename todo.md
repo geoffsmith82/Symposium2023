@@ -133,7 +133,8 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 
 - [x] **`TChatSettings.Initialize` zero-fills every field** (2026-08-29) — a record with a custom `Initialize` operator gets no automatic zero-fill, so bare locals carried stack garbage in `temperature`/`top_p`/`top_k`/etc., which Gemini's `> 0` guards then sent to the API (live 400 on `topK` with a denormal double, seen in StructuredOutputDemo). Fixed, `topK` now sent as an integer, and a regression test pins the contract
 
-- [ ] `temperature`/`top_p` ignored by 8 of 11 providers; `presence_penalty`/`frequency_penalty`/`stop`/`n` read by zero — wire through or remove
+- [x] **Chat settings are sent or reported** (2026-12-28) — every provider sends the settings it documents, and logs the ones it does not take with the reason (`TBaseLLM.SettingProblem`). `Stop` and the penalties are now on `TIntelligenceChat.Settings`. `temperature` is -1 when not set, so 0 can be sent. Covered by `Tests/Test.ChatSettings.pas`; the rules for OpenAI, Gemini and Grok models follow what the live services answered. Anthropic (no credit), Mistral (subscription), Hugging Face (no key) and Azure (no deployment) could not be tried
+- [ ] `store` = False is not sent to the Responses providers, and OpenAI stores responses unless told not to. There is no way to ask for that through `TChatSettings`
 - [ ] `TChatResponse.Tool_Calls` declared (`uLLM.pas:113`) but never populated by any provider
 - [ ] Gemini never fills top-level token counts (only the `Usage` sub-record)
 - [ ] Remove dead `TPrompt` class (`uLLM.pas:125-137`)

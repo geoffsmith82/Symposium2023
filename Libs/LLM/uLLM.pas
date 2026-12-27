@@ -25,6 +25,9 @@ const
   DEFAULT_MODEL_HUGGINGFACE = 'meta-llama/Llama-3.1-70B-Instruct';
   DEFAULT_MODEL_OLLAMA      = 'llama3.2';  // must be pulled on the Ollama server
 
+  // TChatSettings.temperature when the provider is to choose
+  TEMPERATURE_NOT_SET = -1;
+
 type
   TOnLog = reference to procedure(inLog:string);
   TRESTClientCreatedProc = reference to procedure(AClient: TObject; ARequest: TObject);
@@ -125,15 +128,21 @@ type
     TotalTokenCount: Cardinal;
   end;
 
+  // The settings that not every provider or model takes
+  TChatSetting = (csTemperature, csTopP, csTopK, csSeed, csN, csStop,
+    csPresencePenalty, csFrequencyPenalty, csUser, csJsonMode, csStore);
+
   TChatSettings = record
      model : string;
+     // TEMPERATURE_NOT_SET leaves the choice to the provider. 0 is sent, and
+     // asks for the most predictable answer.
      temperature : Double;
      top_p : Double;
      top_k : Double;
      seed : Integer;
      json_mode : Boolean;
      n : Integer;
-     stop : string;
+     stop : string; // the answer ends before this text
      max_tokens : Integer;
      presence_penalty : Double;
      frequency_penalty : Double;
@@ -147,6 +156,7 @@ type
      ResponseSchema : TClass;
      ResponseSchemaName : string;
      class operator Initialize (out Dest: TChatSettings);
+     function IsSet(ASetting: TChatSetting): Boolean;
   end;
 
 
@@ -275,6 +285,11 @@ type
     // in a matching finally block.
     procedure EnterToolCall;
     procedure LeaveToolCall;
+    // True when the setting has a value and the provider takes it
+    function UseSetting(ASetting: TChatSetting; const ASettings: TChatSettings): Boolean;
+    // Logs each setting that has a value but will not be sent, and why. Call
+    // once for each request.
+    procedure LogUnusedSettings(const ASettings: TChatSettings);
   public
     constructor Create(const APIKey: string);
     destructor Destroy; override;
@@ -304,6 +319,10 @@ type
     // Callers keep the id themselves, so several independent sessions can
     // chain off one stored context.
     class function SupportsServerSideHistory: Boolean; virtual;
+    // Why this provider does not take the setting for that model, or '' when
+    // it does. Only what the provider documents: anything else is sent, so a
+    // model that refuses it says so.
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; virtual;
     class function SchemaFallbackPrompt(ASchema: TClass): string;
     procedure Log(const AMessage: string);
     property OnLog: TOnLog read FOnLog write FOnLog;
@@ -325,6 +344,11 @@ procedure NotifyRESTClientCreated(AClient: TObject; ARequest: TObject);
 // wrapped in an array. AFallback when there is none.
 function ApiErrorMessage(const ABody, AFallback: string): string;
 
+// Why an OpenAI model does not take a setting, or ''. Not all of this is in
+// OpenAI's documentation: it is what the models answered on 2026-12-28, with
+// the reasoning effort left at its default.
+function OpenAIModelProblem(ASetting: TChatSetting; const AModel: string): string;
+
 const
   MIME_PDF = 'application/pdf';
   MIME_UNKNOWN = 'application/octet-stream';
@@ -338,6 +362,7 @@ implementation
 uses
   NetEncoding,
   System.DateUtils,
+  System.Math,
   System.Hash,
   System.Net.HttpClient,
   System.Net.URLClient,
@@ -643,6 +668,56 @@ begin
   inherited Create(AMessage);
   FStatusCode := AStatusCode;
   FErrorType := AErrorType;
+end;
+
+function OpenAIModelProblem(ASetting: TChatSetting; const AModel: string): string;
+
+  function Among(const APrefixes: array of string): Boolean;
+  var
+    LPrefix: string;
+  begin
+    Result := False;
+    for LPrefix in APrefixes do
+      Result := Result or AModel.StartsWith(LPrefix);
+  end;
+
+begin
+  Result := '';
+  case ASetting of
+    csStop:
+      if Among(['gpt-5', 'gpt-6', 'chat-latest']) then
+        Result := AModel + ' does not support stop sequences';
+    csTemperature, csTopP, csPresencePenalty, csFrequencyPenalty:
+      if Among(['gpt-5.5', 'gpt-5.6', 'gpt-6', 'chat-latest']) then
+        Result := AModel + ' only accepts the default';
+  end;
+end;
+
+function TBaseLLM.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := '';
+end;
+
+function TBaseLLM.UseSetting(ASetting: TChatSetting; const ASettings: TChatSettings): Boolean;
+begin
+  Result := ASettings.IsSet(ASetting) and (SettingProblem(ASetting, ASettings.model) = '');
+end;
+
+procedure TBaseLLM.LogUnusedSettings(const ASettings: TChatSettings);
+const
+  NAMES: array[TChatSetting] of string = ('temperature', 'top_p', 'top_k', 'seed', 'n', 'stop',
+    'presence_penalty', 'frequency_penalty', 'user', 'json_mode', 'store');
+var
+  LSetting: TChatSetting;
+  LProblem: string;
+begin
+  for LSetting := Low(TChatSetting) to High(TChatSetting) do
+    if ASettings.IsSet(LSetting) then
+    begin
+      LProblem := SettingProblem(LSetting, ASettings.model);
+      if LProblem <> '' then
+        Log(Format('Setting %s was not sent: %s', [NAMES[LSetting], LProblem]));
+    end;
 end;
 
 procedure TBaseLLM.Log(const AMessage: string);
@@ -1241,7 +1316,7 @@ begin
   // A record with a custom Initialize operator gets NO automatic zero-fill
   // for unmanaged fields - every numeric/boolean field must be set here or
   // callers see stack garbage (which providers then send to the API).
-  Dest.temperature := 0;
+  Dest.temperature := TEMPERATURE_NOT_SET;
   Dest.top_p := 0;
   Dest.top_k := 0;
   Dest.seed := 0;
@@ -1253,6 +1328,25 @@ begin
   Dest.store := False;
   Dest.ResponseSchema := nil;
   Dest.ResponseSchemaName := '';
+end;
+
+function TChatSettings.IsSet(ASetting: TChatSetting): Boolean;
+begin
+  case ASetting of
+    csTemperature: Result := not IsNan(temperature) and (temperature >= 0);
+    csTopP: Result := not IsNan(top_p) and (top_p > 0);
+    csTopK: Result := not IsNan(top_k) and (top_k > 0);
+    csSeed: Result := seed > 0;
+    csN: Result := n > 1; // one is the default everywhere
+    csStop: Result := stop <> '';
+    csPresencePenalty: Result := presence_penalty <> 0;
+    csFrequencyPenalty: Result := frequency_penalty <> 0;
+    csUser: Result := user <> '';
+    csJsonMode: Result := json_mode and not Assigned(ResponseSchema);
+    csStore: Result := store;
+  else
+    Result := False;
+  end;
 end;
 
 end.

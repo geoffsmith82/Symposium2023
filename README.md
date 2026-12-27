@@ -174,6 +174,35 @@ For voice chat with Azure, `Model` is the name of your deployment, and the addre
 
 [IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications. [VoiceChatDemo](./VoiceChatDemo) shows TIntelligenceVoiceChat.
 
+#### Chat settings
+`TIntelligenceChat.Settings` works the same way with every provider, but not every provider and model takes every setting. A setting that is known not to be accepted is left out, and the connection's `OnLog` event says which one and why. Any other setting is sent, so a model that refuses it reports an error.
+
+| Provider | Temperature | TopP | TopK | Seed | N | Stop | Penalties | User |
+|----------|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `OpenAI`, `Azure` | ✔ 1 | ✔ 1 | | ✔ | ✔ | ✔ 1 | ✔ 1 | ✔ |
+| `OpenAIResponses`, `AzureResponses` | ✔ 1 | ✔ 1 | | | | | | ✔ |
+| `Anthropic` | ✔ 2 | ✔ 2 | ✔ 2 | | | ✔ | | ✔ |
+| `Gemini` | ✔ 3 | ✔ 3 | ✔ 3 | ✔ | | ✔ | ✔ 3 | |
+| `Groq` | ✔ | ✔ | | ✔ | | ✔ | | ✔ |
+| `XAI` | ✔ | ✔ | | ✔ | ✔ 4 | ✔ 4 | | ✔ |
+| `XAIResponses` | ✔ | ✔ | ✔ | | | | | ✔ |
+| `DeepSeek` | ✔ 5 | ✔ 5 | | | | ✔ | | ✔ |
+| `Mistral` | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | |
+| `OpenRouter` | ✔ | ✔ | ✔ | ✔ | | ✔ | ✔ | ✔ |
+| `HuggingFace`, `Ollama` | ✔ | ✔ | | ✔ | | ✔ | ✔ | |
+
+1. `Stop` only before GPT-5. The others only before GPT-5.5. The same applies to OpenAI models used through `OpenRouter`.
+2. Only Claude 4.5 and 4.6, and not `Temperature` and `TopP` together.
+3. Only before Gemini 3.6, and the penalties only before Gemini 3.
+4. `N` not with Grok 4.6 or 4.7. `Stop` only with models that do not reason.
+5. Depends on whether the model is thinking, which it does unless functions are registered.
+
+`N` asks for several answers, but only the first is returned, and the provider charges for all of them.
+
+A model that thinks before it answers may also stop at the `Stop` text in its thoughts, and then answer nothing. Groq's `gpt-oss` models do this.
+
+A `Temperature` of -1, the default, leaves the choice to the provider. 0 asks for the most predictable answer. With `TBaseLLM`, call `SettingProblem` to find out beforehand whether a setting will be sent.
+
 #### Other components
 
 - **[TBubbleText](./Libs/Bubble)** - a VCL chat bubble, used by VoiceRecognition to display the conversation.

@@ -36,6 +36,7 @@ uses
   Test.ApiDocs.MCP in 'Test.ApiDocs.MCP.pas',
   Test.Documents in 'Test.Documents.pas',
   Test.ResponsesProviders in 'Test.ResponsesProviders.pas',
+  Test.ChatSettings in 'Test.ChatSettings.pas',
   Test.ApiDocs.Speech in 'Test.ApiDocs.Speech.pas',
   Test.Speech.Playback in 'Test.Speech.Playback.pas',
   Test.SecureWebSocket in 'Test.SecureWebSocket.pas',

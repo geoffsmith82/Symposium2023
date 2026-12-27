@@ -27,6 +27,7 @@ type
     function DocumentPart(AAttachment: TChatAttachment): TJSONObject; override;
   public
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     // Mistral OCR extracts the text of PDF, Office and similar files. If that
     // fails the model answers without the document, and there is no error.
     // https://docs.mistral.ai/capabilities/document_ai/document_qna
@@ -102,6 +103,13 @@ begin
     Result.AddPair('document_url', AAttachment.url)
   else
     Result.AddPair('document_url', AAttachment.DataURL);
+end;
+
+function TMistral.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  if ASetting = csTopK then
+    Result := '';
 end;
 
 class function TMistral.SupportsStructuredOutput: Boolean;

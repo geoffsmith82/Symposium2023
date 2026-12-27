@@ -57,10 +57,14 @@ type
     // Server-side SSE streaming. Falls back to the non-streaming path when
     // functions are registered (the tool-call loop needs whole responses).
     function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     // Convenience wrapper over ChatCompletion. (The legacy /v1/completions
     // endpoint this used to call has been retired by the providers.)
     function Completion(const AQuestion: string; const AModel: string): string; override;
   end;
+
+const
+  NO_SUCH_SETTING = 'this provider has no such setting';
 
 implementation
 
@@ -111,6 +115,16 @@ end;
 function TOpenAICompatibleLLM.UserParamName: string;
 begin
   Result := 'user';
+end;
+
+function TOpenAICompatibleLLM.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  if (ASetting = csTopK) or
+     ((ASetting = csSeed) and (SeedParamName = '')) or
+     ((ASetting = csUser) and (UserParamName = '')) or
+     ((ASetting = csStore) and not SupportsStoreParam) then
+    Result := NO_SUCH_SETTING;
 end;
 
 function TOpenAICompatibleLLM.SupportsStoreParam: Boolean;
@@ -233,14 +247,28 @@ begin
     Result.AddPair('messages', LJSONMessages);
     if ChatConfig.max_tokens > 0 then
       Result.AddPair(MaxTokensParamName, ChatConfig.max_tokens);
-    if (ChatConfig.user.Length > 0) and (UserParamName <> '') then
+    LogUnusedSettings(ChatConfig);
+    if UseSetting(csTemperature, ChatConfig) then
+      Result.AddPair('temperature', TJSONNumber.Create(ChatConfig.temperature));
+    if UseSetting(csTopP, ChatConfig) then
+      Result.AddPair('top_p', TJSONNumber.Create(ChatConfig.top_p));
+    if UseSetting(csTopK, ChatConfig) then
+      Result.AddPair('top_k', TJSONNumber.Create(Round(ChatConfig.top_k)));
+    if UseSetting(csPresencePenalty, ChatConfig) then
+      Result.AddPair('presence_penalty', TJSONNumber.Create(ChatConfig.presence_penalty));
+    if UseSetting(csFrequencyPenalty, ChatConfig) then
+      Result.AddPair('frequency_penalty', TJSONNumber.Create(ChatConfig.frequency_penalty));
+    // Some providers take only a list
+    if UseSetting(csStop, ChatConfig) then
+      Result.AddPair('stop', TJSONArray.Create.Add(ChatConfig.stop));
+    if UseSetting(csUser, ChatConfig) then
       Result.AddPair(UserParamName, ChatConfig.user);
-    // One is the default everywhere, and newer OpenAI models reject n=1
-    if ChatConfig.n > 1 then
+    // Newer OpenAI models reject n=1
+    if UseSetting(csN, ChatConfig) then
       Result.AddPair('n', ChatConfig.n);
-    if (ChatConfig.seed > 0) and (SeedParamName <> '') then
+    if UseSetting(csSeed, ChatConfig) then
       Result.AddPair(SeedParamName, ChatConfig.seed);
-    if SupportsStoreParam and ChatConfig.store then
+    if UseSetting(csStore, ChatConfig) then
       Result.AddPair('store', TJSONBool.Create(ChatConfig.store));
 
     if Assigned(ChatConfig.ResponseSchema) then
@@ -388,6 +416,10 @@ begin
           if LJSON.TryGetValue<TJSONArray>('choices', LChoices) and (LChoices.Count > 0) then
           begin
             LChoice := LChoices.Items[0] as TJSONObject;
+            // With n above 1 the answers arrive mixed together, each piece in
+            // an event of its own. Only the first answer is kept.
+            if LChoice.GetValue<Integer>('index', 0) <> 0 then
+              Exit;
             LStr := '';
             if LChoice.TryGetValue<string>('finish_reason', LStr) and (LStr <> '') then
               LFinish := LStr;

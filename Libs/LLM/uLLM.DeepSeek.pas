@@ -15,6 +15,7 @@ type
   TDeepSeek = class(TOpenAICompatibleLLM)
   private
     FUploads: TDocumentUploads;
+    function Thinking: Boolean;
   protected
     function DocumentPart(AAttachment: TChatAttachment): TJSONObject; override;
     function BaseURL: string; override;
@@ -30,6 +31,7 @@ type
     constructor Create(const APIKey: string);
     destructor Destroy; override;
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     // Documents are uploaded first, and DeepSeek deletes them after a day.
     // The text is read, but not charts and pictures.
     // https://api-docs.deepseek.com/guides/document_parsing
@@ -127,6 +129,12 @@ begin
   Result := False; // only available on https://api.deepseek.com/beta
 end;
 
+function TDeepSeek.Thinking: Boolean;
+begin
+  // See BuildRequestBodyJSON
+  Result := Functions.Count = 0;
+end;
+
 function TDeepSeek.BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
 begin
   Result := inherited BuildRequestBodyJSON(ChatConfig, AMessages);
@@ -134,13 +142,29 @@ begin
   // must then repeat the reasoning_content of all earlier turns or be refused
   // with a 400, and TChatMessage has nowhere to keep it.
   // https://api-docs.deepseek.com/guides/thinking_mode
-  if Functions.Count > 0 then
+  if not Thinking then
     Result.AddPair('thinking', TJSONObject.Create.AddPair('type', 'disabled'));
 end;
 
 function TDeepSeek.ModelsResource: string;
 begin
   Result := '/models';
+end;
+
+function TDeepSeek.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  case ASetting of
+    csN: Result := NO_SUCH_SETTING;
+    csPresencePenalty, csFrequencyPenalty: Result := 'DeepSeek no longer supports it';
+    csTemperature:
+      if Thinking then
+        Result := 'it has no effect while DeepSeek is thinking';
+    csTopP:
+      // The two models are opposites here
+      if Thinking = AModel.Contains('-pro') then
+        Result := AModel + ' uses a fixed value';
+  end;
 end;
 
 class function TDeepSeek.SupportsStructuredOutput: Boolean;

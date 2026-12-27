@@ -186,6 +186,7 @@ type
     HasTemperature: Boolean;
     TopP: Double;
     HasTopP: Boolean;
+    TopK: Integer;               // 0 = unset; xAI only
     MaxOutputTokens: Integer;
     MaxToolCalls: Integer;       // 0 = unset
     TopLogprobs: Integer;
@@ -734,6 +735,7 @@ begin
   HasTopLogprobs := False;
   HasParallelToolCalls := False;
   HasStreamIncludeUsage := False;
+  TopK := 0;
   MaxOutputTokens := 0;
   MaxToolCalls := 0;
   Reasoning.Effort := rreUnset;

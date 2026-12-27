@@ -48,13 +48,27 @@ type
     FJsonMode: Boolean;
     FStore: Boolean;
     FUser: string;
+    FStop: string;
+    FPresencePenalty: Double;
+    FFrequencyPenalty: Double;
+    function PresencePenaltyStored: Boolean;
+    function FrequencyPenaltyStored: Boolean;
     function TemperatureStored: Boolean;
     function TopPStored: Boolean;
     function TopKStored: Boolean;
+    procedure ReadZeroTemperature(AReader: TReader);
+    procedure WriteZeroTemperature(AWriter: TWriter);
+  protected
+    procedure DefineProperties(AFiler: TFiler); override;
   public
+    constructor Create;
     procedure Assign(Source: TPersistent); override;
     procedure ApplyTo(var ASettings: TChatSettings);
+  // Not every provider and model takes every setting. The connection's OnLog
+  // event says which were not sent, and why.
   published
+    // -1 leaves the choice to the provider. 0 is sent, and asks for the most
+    // predictable answer.
     property Temperature: Double read FTemperature write FTemperature stored TemperatureStored;
     property TopP: Double read FTopP write FTopP stored TopPStored;
     property TopK: Double read FTopK write FTopK stored TopKStored;
@@ -64,6 +78,12 @@ type
     property JsonMode: Boolean read FJsonMode write FJsonMode default False;
     property Store: Boolean read FStore write FStore default False;
     property User: string read FUser write FUser;
+    // The answer ends before this text. A model that thinks first may stop
+    // there too and answer nothing, so choose text it would not think of.
+    property Stop: string read FStop write FStop;
+    // From -2 to 2. Higher values discourage repetition.
+    property PresencePenalty: Double read FPresencePenalty write FPresencePenalty stored PresencePenaltyStored;
+    property FrequencyPenalty: Double read FFrequencyPenalty write FFrequencyPenalty stored FrequencyPenaltyStored;
   end;
 
   // Carries the per-request state a worker needs. It exists because Delphi 11
@@ -204,9 +224,44 @@ end;
 
 { TIntelligenceChatSettings }
 
+constructor TIntelligenceChatSettings.Create;
+begin
+  inherited;
+  FTemperature := TEMPERATURE_NOT_SET;
+end;
+
 function TIntelligenceChatSettings.TemperatureStored: Boolean;
 begin
-  Result := FTemperature <> 0;
+  Result := FTemperature <> TEMPERATURE_NOT_SET;
+end;
+
+// Delphi leaves a decimal property out of the form file when it is 0, stored
+// or not, so a temperature of 0 needs an entry of its own.
+procedure TIntelligenceChatSettings.DefineProperties(AFiler: TFiler);
+begin
+  inherited;
+  AFiler.DefineProperty('ZeroTemperature', ReadZeroTemperature, WriteZeroTemperature, FTemperature = 0);
+end;
+
+procedure TIntelligenceChatSettings.ReadZeroTemperature(AReader: TReader);
+begin
+  if AReader.ReadBoolean then
+    FTemperature := 0;
+end;
+
+procedure TIntelligenceChatSettings.WriteZeroTemperature(AWriter: TWriter);
+begin
+  AWriter.WriteBoolean(True);
+end;
+
+function TIntelligenceChatSettings.PresencePenaltyStored: Boolean;
+begin
+  Result := FPresencePenalty <> 0;
+end;
+
+function TIntelligenceChatSettings.FrequencyPenaltyStored: Boolean;
+begin
+  Result := FFrequencyPenalty <> 0;
 end;
 
 function TIntelligenceChatSettings.TopPStored: Boolean;
@@ -235,6 +290,9 @@ begin
     FJsonMode := LSource.FJsonMode;
     FStore := LSource.FStore;
     FUser := LSource.FUser;
+    FStop := LSource.FStop;
+    FPresencePenalty := LSource.FPresencePenalty;
+    FFrequencyPenalty := LSource.FFrequencyPenalty;
   end
   else
     inherited;
@@ -252,6 +310,9 @@ begin
   ASettings.json_mode := FJsonMode;
   ASettings.store := FStore;
   ASettings.user := FUser;
+  ASettings.stop := FStop;
+  ASettings.presence_penalty := FPresencePenalty;
+  ASettings.frequency_penalty := FFrequencyPenalty;
 end;
 
 { TIntelligenceChat }

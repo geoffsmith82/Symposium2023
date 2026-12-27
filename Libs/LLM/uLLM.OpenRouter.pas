@@ -22,6 +22,7 @@ type
     function DocumentPart(AAttachment: TChatAttachment): TJSONObject; override;
   public
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     // Works with every model. When the model cannot read a PDF itself,
     // OpenRouter converts it with mistral-ocr and charges for each page.
     // https://openrouter.ai/docs/guides/overview/multimodal/pdfs
@@ -86,6 +87,19 @@ function TOpenRouter.DocumentPart(AAttachment: TChatAttachment): TJSONObject;
 begin
   CheckDocument(AAttachment);
   Result := FileDataPart(AAttachment);
+end;
+
+function TOpenRouter.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  // When a model does not support a setting, OpenRouter leaves it out itself
+  Result := inherited SettingProblem(ASetting, AModel);
+  case ASetting of
+    csTopK: Result := '';
+    csN: Result := NO_SUCH_SETTING;
+  end;
+  // It does so without saying, but these are known
+  if (Result = '') and AModel.StartsWith('openai/') then
+    Result := OpenAIModelProblem(ASetting, AModel.Substring(Length('openai/')));
 end;
 
 class function TOpenRouter.SupportsStructuredOutput: Boolean;

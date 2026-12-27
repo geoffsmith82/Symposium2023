@@ -101,6 +101,7 @@ type
     function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     // PDF files, as data or by address. Google also lists Office files, but
     // does not say which models read them through generateContent.
     class function SupportsDocuments: Boolean; override;
@@ -114,6 +115,33 @@ implementation
 uses
   System.IOUtils,
   System.Net.Mime; // Needed for TNetEncoding
+
+// True from that version of Gemini, and for names without a version, such as
+// gemini-flash-latest
+function GeminiSince(const AModel: string; AMajor, AMinor: Integer): Boolean;
+var
+  LStart, LEnd: Integer;
+  LParts: TArray<string>;
+  LMajor, LMinor: Integer;
+begin
+  if AModel.IsEmpty then
+    Exit(GeminiSince(DEFAULT_MODEL_GEMINI, AMajor, AMinor));
+  LStart := AModel.IndexOf('gemini-');
+  if LStart < 0 then
+    Exit(False); // Gemma and others
+  Inc(LStart, Length('gemini-'));
+  LEnd := LStart;
+  while (LEnd < AModel.Length) and CharInSet(AModel.Chars[LEnd], ['0'..'9', '.']) do
+    Inc(LEnd);
+  if LEnd = LStart then
+    Exit(True);
+  LParts := AModel.Substring(LStart, LEnd - LStart).Split(['.']);
+  LMajor := StrToIntDef(LParts[0], 0);
+  LMinor := 0;
+  if Length(LParts) > 1 then
+    LMinor := StrToIntDef(LParts[1], 0);
+  Result := (LMajor > AMajor) or ((LMajor = AMajor) and (LMinor >= AMinor));
+end;
 
 // --- TGeminiPart ---
 class function TGeminiPart.FromText(AText: string): TGeminiPart;
@@ -492,26 +520,24 @@ begin
 
   // 3. Add Generation Config
   LGenerationConfig := TJSONObject.Create;
-  if AChatConfig.temperature > 0 then // Gemini default is 0.9 if unset
+  LogUnusedSettings(AChatConfig);
+  if UseSetting(csTemperature, AChatConfig) then
     LGenerationConfig.AddPair('temperature', TJSONNumber.Create(AChatConfig.temperature));
-  if AChatConfig.top_p > 0 then
+  if UseSetting(csTopP, AChatConfig) then
     LGenerationConfig.AddPair('topP', TJSONNumber.Create(AChatConfig.top_p));
-  if AChatConfig.top_k > 0 then // Gemini specific; the API expects an integer
+  if UseSetting(csTopK, AChatConfig) then // the API expects an integer
      LGenerationConfig.AddPair('topK', TJSONNumber.Create(Round(AChatConfig.top_k)));
   if AChatConfig.max_tokens > 0 then
     LGenerationConfig.AddPair('maxOutputTokens', TJSONNumber.Create(AChatConfig.max_tokens));
 
-
-//  if Assigned(AChatConfig.stop_sequences) and (AChatConfig.stop_sequences.Count > 0) then
-//  begin
-//     var LStopSequences := TJSONArray.Create;
-//     for var stopSeq in AChatConfig.stop_sequences do
-//        LStopSequences.Add(stopSeq);
-//     LGenerationConfig.AddPair('stopSequences', LStopSequences);
-//  end;
-
-
-  // Add other generationConfig fields as needed (candidateCount, etc.)
+  if UseSetting(csSeed, AChatConfig) then
+    LGenerationConfig.AddPair('seed', TJSONNumber.Create(AChatConfig.seed));
+  if UseSetting(csStop, AChatConfig) then
+    LGenerationConfig.AddPair('stopSequences', TJSONArray.Create.Add(AChatConfig.stop));
+  if UseSetting(csPresencePenalty, AChatConfig) then
+    LGenerationConfig.AddPair('presencePenalty', TJSONNumber.Create(AChatConfig.presence_penalty));
+  if UseSetting(csFrequencyPenalty, AChatConfig) then
+    LGenerationConfig.AddPair('frequencyPenalty', TJSONNumber.Create(AChatConfig.frequency_penalty));
 
   // Native structured output: constrain the response to the requested schema.
   // Gemini's Schema object rejects additionalProperties, so use the
@@ -658,6 +684,26 @@ end;
 class function TGemini.SupportsDocuments: Boolean;
 begin
   Result := True;
+end;
+
+// https://ai.google.dev/api/generate-content#generationconfig
+function TGemini.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  case ASetting of
+    csTemperature, csTopP, csTopK:
+      if GeminiSince(AModel, 3, 6) then
+        Result := 'Gemini 3.6 and later ignore it';
+    csPresencePenalty, csFrequencyPenalty:
+      // Documented, but every model tried on 2026-12-28 refused it:
+      // "Penalty is not enabled for this model"
+      if GeminiSince(AModel, 3, 0) then
+        Result := 'Gemini 3 and later do not support it';
+    csN:
+      Result := 'only one answer is read from Gemini';
+    csUser, csStore:
+      Result := 'Gemini has no such setting';
+  end;
 end;
 
 class function TGemini.SupportsStructuredOutput: Boolean;

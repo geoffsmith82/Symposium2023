@@ -49,6 +49,7 @@ type
     // result.
     function BuildParamsFromChat(const ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TResponseCreateParams;
   public
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     procedure PopulateToolsFromRegistry(AParams: TResponseCreateParams);
     constructor Create(const APIKey: string);
     destructor Destroy; override;
@@ -119,6 +120,15 @@ destructor TOpenAIResponses.Destroy;
 begin
   FreeAndNil(FFunctions);
   inherited;
+end;
+
+function TOpenAIResponses.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  if ASetting in [csTopK, csSeed, csN, csStop, csPresencePenalty, csFrequencyPenalty] then
+    Result := 'the Responses API has no such setting';
+  if Result = '' then
+    Result := OpenAIModelProblem(ASetting, AModel);
 end;
 
 function TOpenAIResponses.ResponsesResource: string;
@@ -315,6 +325,9 @@ begin
 
     if AParams.HasTopP then
       Result.AddPair('top_p', TJSONNumber.Create(AParams.TopP));
+
+    if AParams.TopK > 0 then
+      Result.AddPair('top_k', TJSONNumber.Create(AParams.TopK));
 
     if AParams.MaxOutputTokens > 0 then
       Result.AddPair('max_output_tokens', TJSONNumber.Create(AParams.MaxOutputTokens));
@@ -690,12 +703,17 @@ begin
   try
     LParams.Model := ChatConfig.model;
 
-    if not IsNan(ChatConfig.temperature) and (ChatConfig.temperature <> 0) then
+    LogUnusedSettings(ChatConfig);
+    if UseSetting(csTemperature, ChatConfig) then
     begin
       LParams.Temperature := ChatConfig.temperature;
       LParams.HasTemperature := True;
     end;
-    if not IsNan(ChatConfig.top_p) and (ChatConfig.top_p <> 0) then
+    if UseSetting(csTopK, ChatConfig) then
+      LParams.TopK := Round(ChatConfig.top_k);
+    if UseSetting(csUser, ChatConfig) then
+      LParams.User := ChatConfig.user;
+    if UseSetting(csTopP, ChatConfig) then
     begin
       LParams.TopP := ChatConfig.top_p;
       LParams.HasTopP := True;

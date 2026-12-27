@@ -68,6 +68,7 @@ type
 
     class function CreateChatVisionMessage: TChatVisionMessage; override;
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     // PDF files, as data or by address. Office files are not accepted.
     // https://platform.claude.com/docs/en/build-with-claude/pdf-support
     class function SupportsDocuments: Boolean; override;
@@ -221,8 +222,21 @@ begin
       Result.AddPair('max_tokens', ChatConfig.max_tokens)
     else
       Result.AddPair('max_tokens', 20000);
-    // There is no seed parameter; the user id has its own object
-    if ChatConfig.user.Length > 0 then
+    LogUnusedSettings(ChatConfig);
+    if UseSetting(csTemperature, ChatConfig) then
+    begin
+      Result.AddPair('temperature', TJSONNumber.Create(ChatConfig.temperature));
+      if UseSetting(csTopP, ChatConfig) then
+        Log('Setting top_p was not sent: Claude does not accept it together with temperature');
+    end
+    else if UseSetting(csTopP, ChatConfig) then
+      Result.AddPair('top_p', TJSONNumber.Create(ChatConfig.top_p));
+    if UseSetting(csTopK, ChatConfig) then
+      Result.AddPair('top_k', TJSONNumber.Create(Round(ChatConfig.top_k)));
+    if UseSetting(csStop, ChatConfig) then
+      Result.AddPair('stop_sequences', TJSONArray.Create.Add(ChatConfig.stop));
+    // The user id has its own object
+    if UseSetting(csUser, ChatConfig) then
       Result.AddPair('metadata', TJSONObject.Create.AddPair('user_id', ChatConfig.user));
 
     if Assigned(ChatConfig.ResponseSchema) then
@@ -539,25 +553,19 @@ end;
 
 procedure TAnthropic.HandleErrorResponse(AResponse: TRESTResponse);
 var
-  LJSONResponse: TJSONObject;
-  LJSONMsg: TJSONObject;
-  param : string;
+  LJSON: TJSONValue;
+  LType: string;
 begin
-  LJSONResponse := TJSONObject.ParseJSONValue(AResponse.Content) as TJSONObject;
-  if Assigned(LJSONResponse) then
+  LType := '';
+  LJSON := TJSONObject.ParseJSONValue(AResponse.Content);
   try
-    if LJSONResponse.TryGetValue<TJSONObject>('error', LJSONMsg) then
-    begin
-      LJSONMsg.TryGetValue<string>('param', param);
-      raise EAnthropicError.CreateFmt(LJSONMsg.GetValue<string>('type'), AResponse.StatusCode, LJSONMsg.GetValue<string>('message'))
-    end
-    else
-      raise EAnthropicError.CreateFmt('', AResponse.StatusCode, AResponse.StatusText);
+    if LJSON is TJSONObject then
+      LJSON.TryGetValue<string>('error.type', LType);
   finally
-    LJSONResponse.Free;
-  end
-  else
-    raise EAnthropicError.CreateFmt('', AResponse.StatusCode, AResponse.StatusText);
+    LJSON.Free;
+  end;
+  raise EAnthropicError.CreateFmt(LType, AResponse.StatusCode,
+    ApiErrorMessage(AResponse.Content, AResponse.StatusText));
 end;
 
 constructor TAnthropic.Create(const APIKey: string);
@@ -587,6 +595,22 @@ begin
   Result := inherited DocumentProblem(AAttachment);
   if Result = '' then
     Result := PDFOnlyProblem(AAttachment, 'Claude');
+end;
+
+// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
+function TAnthropic.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  case ASetting of
+    csTemperature, csTopP, csTopK:
+      // Later models answer any value but their default with a 400
+      if not (AModel.Contains('-4-5') or AModel.Contains('-4-6')) then
+        Result := 'Claude 4.7 and later choose it themselves';
+    csSeed, csN, csPresencePenalty, csFrequencyPenalty, csStore:
+      Result := 'Claude has no such setting';
+    csJsonMode:
+      Result := 'Claude needs a class to describe the JSON: use structured output';
+  end;
 end;
 
 class function TAnthropic.SupportsStructuredOutput: Boolean;

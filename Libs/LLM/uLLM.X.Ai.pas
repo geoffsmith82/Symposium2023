@@ -19,10 +19,14 @@ type
     function UseStrictFunctionSchema: Boolean; override;
   public
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
     class function DocumentProblem(AAttachment: TChatAttachment): string; override;
   end;
 
 implementation
+
+uses
+  System.SysUtils;
 
 { TXGrokAI }
 
@@ -56,6 +60,24 @@ begin
   Result := inherited DocumentProblem(AAttachment);
   if Result <> '' then
     Result := 'Grok only accepts plain text documents here. The XAIResponses provider accepts PDF files';
+end;
+
+function TXGrokAI.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  // The penalties and n are what the models answered on 2026-12-28. The
+  // documentation is less strict.
+  case ASetting of
+    csPresencePenalty, csFrequencyPenalty:
+      Result := 'Grok does not support it';
+    csStop:
+      // Every current Grok model reasons, unless its name says otherwise
+      if not AModel.Contains('non-reasoning') then
+        Result := 'Grok''s reasoning models do not support it';
+    csN:
+      if AModel.IsEmpty or AModel.StartsWith('grok-4.6') or AModel.StartsWith('grok-4.7') then
+        Result := 'Grok 4.6 and 4.7 only return one answer';
+  end;
 end;
 
 class function TXGrokAI.SupportsStructuredOutput: Boolean;

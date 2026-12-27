@@ -35,6 +35,7 @@ type
     destructor Destroy; override;
     // Files are uploaded first, and xAI deletes them after a day
     class function DocumentProblem(AAttachment: TChatAttachment): string; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
   end;
 
 implementation
@@ -66,6 +67,14 @@ end;
 function TXAIResponses.UseStrictFunctionSchema: Boolean;
 begin
   Result := False; // not documented
+end;
+
+function TXAIResponses.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  if ASetting = csTopK then
+    Result := '' // only xAI has it here
+  else
+    Result := inherited SettingProblem(ASetting, AModel);
 end;
 
 class function TXAIResponses.DocumentProblem(AAttachment: TChatAttachment): string;

@@ -23,6 +23,7 @@ type
     // Structured output cannot be streamed, so it arrives as a single chunk
     function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
     class function SupportsStructuredOutput: Boolean; override;
+    function SettingProblem(ASetting: TChatSetting; const AModel: string): string; override;
   end;
 
 implementation
@@ -65,6 +66,15 @@ begin
   Result := ChatCompletion(ChatConfig, AMessages);
   if Assigned(AOnChunk) then
     AOnChunk(Result.Content, True);
+end;
+
+function TGroqLLM.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
+begin
+  Result := inherited SettingProblem(ASetting, AModel);
+  case ASetting of
+    csN: Result := 'Groq only returns one answer';
+    csPresencePenalty, csFrequencyPenalty: Result := 'none of Groq''s models support it yet';
+  end;
 end;
 
 class function TGroqLLM.SupportsStructuredOutput: Boolean;
