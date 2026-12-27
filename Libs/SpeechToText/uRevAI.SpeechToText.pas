@@ -12,6 +12,7 @@ uses
   System.SyncObjs,
   System.Net.URLClient,
   OverbyteIcsWebSocketCli,
+  uSecureWebSocket,
   uBaseSpeechRecognition
   ;
 
@@ -19,7 +20,7 @@ type
   TRevAiSendThread = class(TBaseSendThread)
   strict private
     FRevAi_Key : string;
-    FWebSocket : TSslWebSocketCli;
+    FWebSocket : TSecureWebSocket;
     FReady : Boolean; // the service has said it is connected
     procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
     procedure WSOnConnected(Sender: TObject);
@@ -32,6 +33,7 @@ type
     function EndMessage: string; override;
     function MinChunk: Integer; override;
   public
+    URL : string;
     function CreateFinalResult(jsonA : TJSONArray):string;
     procedure WriteData(data: string); override;
     procedure WriteDataStream(m: TStream); override;
@@ -87,6 +89,7 @@ end;
 
 constructor TRevAiSendThread.Create(CreateSuspended: Boolean; const revai_key: string);
 begin
+  URL := 'https://api.rev.ai/speechtotext/v1/stream';
   inherited Create(CreateSuspended);
   FRevAi_Key := revai_key;
 end;
@@ -96,12 +99,12 @@ var
   wsURL : TURI;
   params : TStringList;
   param : string;
-  url : string;
+  LContentType : string;
   LConnectURL : string;
   LWaited : Integer;
 begin
   FreeAndNil(FWebSocket);
-  FWebSocket := TSslWebSocketCli.Create(nil);
+  FWebSocket := TSecureWebSocket.Create(nil);
 
   params := TStringList.Create;
   try
@@ -113,17 +116,17 @@ begin
 
   for param in params do
   begin
-    url := url + param + ';';
+    LContentType := LContentType + param + ';';
   end;
 
-  wsURL := TURI.Create('https://api.rev.ai/speechtotext/v1/stream');
+  wsURL := TURI.Create(URL);
   wsURL.AddParameter('access_token', FRevAi_Key);
   wsURL.AddParameter('content_type', '<REPLACEME>');
   finally
     FreeAndNil(params);
   end;
 
-  LConnectURL := wsURL.ToString.TrimRight([';']).Replace('%3CREPLACEME%3E', url).TrimRight([';']);
+  LConnectURL := wsURL.ToString.TrimRight([';']).Replace('%3CREPLACEME%3E', LContentType).TrimRight([';']);
 
   FWebSocket.ExtraHeaders.Add('Origin: http://api.rev.ai');
 
@@ -134,7 +137,7 @@ begin
   // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
   FReady := False;
   if not FWebSocket.WSConnect(LConnectURL) then
-    RaiseRefused('Rev AI', FWebSocket.StatusCode, FWebSocket.ReasonPhrase);
+    FWebSocket.RaiseRefused('Rev AI');
   // No audio may be sent before the "connected" message
   LWaited := 0;
   while not FReady and Connected and not Terminated and (LWaited < 5000) do

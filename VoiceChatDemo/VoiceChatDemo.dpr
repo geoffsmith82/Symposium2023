@@ -3,6 +3,7 @@ program VoiceChatDemo;
 uses
   Vcl.Forms,
   ufrmVoiceChat in 'ufrmVoiceChat.pas' {frmVoiceChat},
+  uSecureWebSocket in '..\Libs\WebSocket\uSecureWebSocket.pas',
   uVoiceChat in '..\Libs\VoiceChat\uVoiceChat.pas',
   uVoiceChat.Realtime in '..\Libs\VoiceChat\uVoiceChat.Realtime.pas',
   uVoiceChat.OpenAI in '..\Libs\VoiceChat\uVoiceChat.OpenAI.pas',

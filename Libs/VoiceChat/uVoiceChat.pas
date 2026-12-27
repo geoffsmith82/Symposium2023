@@ -167,7 +167,8 @@ uses
   System.Math,
   System.Diagnostics,
   OverbyteIcsTypes,
-  OverbyteIcsWebSocketCli;
+  OverbyteIcsWebSocketCli,
+  uSecureWebSocket;
 
 const
   BYTES_PER_SAMPLE = 2;
@@ -181,7 +182,7 @@ type
     FProvider: string;
     FURL: string;
     FHeaders: TStringList;
-    FSocket: TSslWebSocketCli;
+    FSocket: TSecureWebSocket;
     FRequestDone: Boolean;
     FProblem: string;
     procedure RequestDone(Sender: TObject; RqType: THttpRequest; ErrCode: Word);
@@ -257,15 +258,9 @@ function TVoiceLink.RefusalText: string;
 var
   LBody: TJSONValue;
 begin
-  // ICS makes up a status (404) when there was no answer at all
-  if FSocket.RcvdHeader.Count = 0 then
-  begin
-    Result := FSocket.ReasonPhrase;
-    // What follows is about the encryption, which was not the trouble
-    if Result.StartsWith('SSL handshake failed') then
-      Result := 'no secure connection could be made, or its certificate is not trusted';
+  Result := FSocket.NoAnswerText;
+  if Result <> '' then
     Exit(Format('%s could not be reached: %s', [FProvider, Result]));
-  end;
 
   // The reason is in the body: {"error":"..."} or {"error":{"message":"..."}}
   Result := '';
@@ -286,10 +281,7 @@ procedure TVoiceLink.Open;
 var
   LWatch: TStopwatch;
 begin
-  FSocket := TSslWebSocketCli.Create(nil);
-  // ICS checks no certificates unless told to, and the API key goes out in the
-  // first request
-  FSocket.CertVerMethod := CertVerWinStore;
+  FSocket := TSecureWebSocket.Create(nil);
   FSocket.ExtraHeaders.AddStrings(FHeaders);
   FSocket.Connection := 'Upgrade';
   FSocket.OnWSFrameRcvd := FrameReceived;

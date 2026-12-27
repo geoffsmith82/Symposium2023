@@ -62,6 +62,7 @@
             <Form>frmVoiceChat</Form>
             <FormType>dfm</FormType>
         </DCCReference>
+        <DCCReference Include="..\Libs\WebSocket\uSecureWebSocket.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.Realtime.pas"/>
         <DCCReference Include="..\Libs\VoiceChat\uVoiceChat.OpenAI.pas"/>

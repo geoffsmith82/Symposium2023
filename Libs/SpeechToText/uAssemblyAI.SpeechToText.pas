@@ -10,6 +10,7 @@ uses
   System.JSON,
   System.SyncObjs,
   OverbyteIcsWebSocketCli,
+  uSecureWebSocket,
   uBaseSpeechRecognition
   ;
 
@@ -17,7 +18,7 @@ type
   TAssemblyAiSendThread = class(TBaseSendThread)
   strict private
     FAssemblyai_key : string;
-    FWebSocket : TSslWebSocketCli;
+    FWebSocket : TSecureWebSocket;
     procedure NoteError(const APacket: string);
     procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
     procedure WSOnConnected(Sender: TObject);
@@ -31,6 +32,7 @@ type
     function EndMessage: string; override;
     function SmallestChunk: Integer; override;
   public
+    URL : string;
     procedure WriteData(data: string); override;
     procedure WriteDataStream(m: TStream); override;
     procedure HandlePacket(const APacket: string); override;
@@ -89,16 +91,15 @@ end;
 
 constructor TAssemblyAiSendThread.Create(CreateSuspended: Boolean; const assemblyai_key: string);
 begin
+  URL := 'wss://streaming.assemblyai.com/v3/ws?sample_rate=16000';
   inherited Create(CreateSuspended);
   FAssemblyai_key := assemblyai_key;
 end;
 
 procedure TAssemblyAiSendThread.Connect;
-const
-  ASSEMBLYAI_WS_URL = 'wss://streaming.assemblyai.com/v3/ws?sample_rate=16000';
 begin
   FreeAndNil(FWebSocket);
-  FWebSocket := TSslWebSocketCli.Create(nil);
+  FWebSocket := TSecureWebSocket.Create(nil);
 
   FWebSocket.ExtraHeaders.Add('Authorization: ' + FAssemblyai_key);
   FWebSocket.ExtraHeaders.Add('Origin: streaming.assemblyai.com');
@@ -108,8 +109,8 @@ begin
   FWebSocket.OnWSConnected := WSOnConnected;
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
   // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
-  if not FWebSocket.WSConnect(ASSEMBLYAI_WS_URL) then
-    RaiseRefused('AssemblyAI', FWebSocket.StatusCode, FWebSocket.ReasonPhrase);
+  if not FWebSocket.WSConnect(URL) then
+    FWebSocket.RaiseRefused('AssemblyAI');
 end;
 
 procedure TAssemblyAiSendThread.WSOnSent(Sender: TSslWebSocketCli; var AFrame: TWebSocketOutgoingFrame);

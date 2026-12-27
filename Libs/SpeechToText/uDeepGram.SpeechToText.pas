@@ -11,6 +11,7 @@ uses
   System.JSON,
   System.SyncObjs,
   OverbyteIcsWebSocketCli,
+  uSecureWebSocket,
   uBaseSpeechRecognition
   ;
 
@@ -18,7 +19,7 @@ type
   TDeepGramSendThread = class(TBaseSendThread)
   strict private
     FDeepGram_Key : string;
-    FWebSocket : TSslWebSocketCli;
+    FWebSocket : TSecureWebSocket;
     FUtterance : string; // the final parts of what is being said
     procedure CompleteUtterance;
     procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
@@ -146,7 +147,7 @@ end;
 procedure TDeepGramSendThread.Connect;
 begin
   FreeAndNil(FWebSocket);
-  FWebSocket := TSslWebSocketCli.Create(nil);
+  FWebSocket := TSecureWebSocket.Create(nil);
   FWebSocket.ExtraHeaders.Add('Authorization: Token ' + FDeepGram_Key);
   FWebSocket.ExtraHeaders.Add('Origin: api.deepgram.com');
   FWebSocket.Connection := 'Upgrade';
@@ -155,7 +156,7 @@ begin
   FWebSocket.OnWSDisconnected := WSOnDisconnected;
   // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
   if not FWebSocket.WSConnect(URL) then
-    RaiseRefused('Deepgram', FWebSocket.StatusCode, FWebSocket.ReasonPhrase);
+    FWebSocket.RaiseRefused('Deepgram');
 end;
 
 procedure TDeepGramSendThread.WriteData(data: string);

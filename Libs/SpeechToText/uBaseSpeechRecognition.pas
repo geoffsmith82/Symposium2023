@@ -34,7 +34,6 @@ type
     function Connected: Boolean; virtual; abstract;
     // Raises when the service does not accept the connection
     procedure Connect; virtual; abstract;
-    procedure RaiseRefused(const AService: string; AStatusCode: Integer; const AReason: string);
     // Reads the code and reason in a WebSocket close frame
     procedure NoteClose(AData: TStream);
     procedure Disconnect; virtual; abstract;
@@ -195,15 +194,6 @@ begin
   ProcessMessages;
   if FProblem <> '' then
     raise Exception.Create(FProblem);
-end;
-
-procedure TBaseSendThread.RaiseRefused(const AService: string; AStatusCode: Integer; const AReason: string);
-begin
-  if AStatusCode = 0 then
-    raise Exception.CreateFmt('%s could not be reached', [AService]);
-  if AStatusCode = 401 then
-    raise Exception.CreateFmt('%s did not accept the API key (%s)', [AService, AReason]);
-  raise Exception.CreateFmt('%s refused the connection (%s)', [AService, AReason]);
 end;
 
 procedure TBaseSendThread.NoteClose(AData: TStream);
