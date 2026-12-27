@@ -43,6 +43,7 @@ type
     [Test] procedure Image_Url_Is_Sent_As_File_Data;
     [Test] procedure Usage_And_Model_Are_Reported;
     [Test] procedure Function_Limit_Is_An_Error;
+    [Test] procedure Failed_Function_Is_An_Error;
     [Test] procedure Blocked_Prompt_Is_Explained;
     [Test] procedure All_Pages_Of_Models_Are_Listed;
     [Test] procedure Streaming_Http_Error_Carries_The_Api_Message;
@@ -622,6 +623,43 @@ begin
   Check(False, [CALL, CALL, CALL], True);
   Check(True, [Sse('x', CALL), Sse('x', CALL), Sse('x', GEMINI_DONE)], False);
   Check(True, [Sse('x', CALL), Sse('x', CALL), Sse('x', CALL)], True);
+end;
+
+procedure TGeminiDocTests.Failed_Function_Is_An_Error;
+const
+  CALL = '{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"ping","args":{}}}]},"finishReason":"STOP"}]}';
+
+  procedure Check(AStream: Boolean; const AReply: string);
+  begin
+    WithGemini(InTurn([AReply]),
+      procedure(AServer: TLocalServer; ALLM: TOpenGemini; AMessages: TObjectList<TChatMessage>; ACalls: TStringList)
+      var
+        LSettings: TChatSettings;
+        LResult: string;
+      begin
+        ALLM.Functions.RegisterFunction('ping', 'x',
+          TJSONObject.ParseJSONValue('{"type":"object","properties":{}}') as TJSONObject,
+          function(const AArgs: TJSONObject): string
+          begin
+            raise EFileNotFoundException.Create('no such file');
+          end);
+        try
+          if AStream then
+            LResult := ALLM.ChatCompletionStream(LSettings, AMessages, nil).Content
+          else
+            LResult := ALLM.ChatCompletion(LSettings, AMessages).Content;
+        except
+          on E: EFileNotFoundException do
+            LResult := 'raised ' + E.Message;
+        end;
+        Assert.AreEqual('raised no such file', LResult);
+      end);
+  end;
+
+begin
+  // Without streaming it used to be the answer: 'Error invoking function: ...'
+  Check(False, CALL);
+  Check(True, Sse('x', CALL));
 end;
 
 procedure TGeminiDocTests.Usage_And_Model_Are_Reported;

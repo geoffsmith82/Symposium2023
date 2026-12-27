@@ -951,17 +951,7 @@ begin
             ReportUsage(Result.Usage);
             LTokens := LTokens + Result.Usage;
             Result.Usage := LTokens;
-            try
-              LContinue := RunTools(LParts, LCurrentMessages, LOwnedMessages);
-            except
-              on E: Exception do
-              begin
-                Log('Error invoking function: ' + E.Message);
-                Result.Finish_Reason := 'FUNCTION_INVOCATION_ERROR';
-                Result.Content := 'Error invoking function: ' + E.Message;
-                Exit;
-              end;
-            end;
+            LContinue := RunTools(LParts, LCurrentMessages, LOwnedMessages);
             if LContinue then
             begin
               EnterToolCall; // raises at the limit
