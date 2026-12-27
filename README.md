@@ -229,27 +229,40 @@ A blank means the feature is not implemented in this project. The provider itsel
 
 
 ### Artificial Intelligence Related links
-- [TensorFlow.Delphi](https://github.com/Pigrecos/TensorFlow.Delphi)
-- [whisper.cpp](https://github.com/ggerganov/whisper.cpp) Voice Recognition
-- [llama.cpp](https://github.com/ggerganov/llama.cpp)
-- [llama-pas](https://github.com/Kagamma/llama-pas)
+
+#### Delphi and Lazarus
+- [DelphiOpenAI](https://github.com/HemulGM/DelphiOpenAI) - a Delphi library for OpenAI and compatible services such as DeepSeek, Azure OpenAI and Ollama
+- [DelphiGenAI](https://github.com/MaxiDonkey/DelphiGenAI) - a Delphi wrapper for the OpenAI API
+- [DelphiAnthropic](https://github.com/MaxiDonkey/DelphiAnthropic) - a Delphi wrapper for Anthropic's Claude API
+- [ChatGPT](https://github.com/HemulGM/ChatGPT) - a FireMonkey ChatGPT application for Windows, Mac, Linux, Android and iOS
+- [FusionAI](https://github.com/AliDehbansiahkarbon/ChatGPTWizard) - a ChatGPT, Gemini, Claude and Ollama plug-in for the Delphi IDE
+- [ChatGPTPluginForLazarus](https://github.com/AliDehbansiahkarbon/ChatGPTPluginForLazarus) - a ChatGPT plug-in for the Lazarus IDE
+- [RDOpenAI](https://github.com/baumwollschaf/RDOpenAI) - an event based ChatGPT component for Delphi
+
+#### Running AI yourself
+- [llama.cpp](https://github.com/ggml-org/llama.cpp) - run LLMs on your own computer
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) - run OpenAI's Whisper voice recognition on your own computer
+- [pgvector](https://github.com/pgvector/pgvector) - store and search vectors/embeddings in a PostgreSQL database
+
+#### Models, data and standards
+- [Hugging Face](https://huggingface.co/) - models and datasets
+- [Common Voice](https://commonvoice.mozilla.org/en/datasets) - public dataset of recordings for voice recognition
+- [Model Context Protocol](https://modelcontextprotocol.io) - the standard for connecting AI applications to tools and data
+
+#### AI websites
+- [ChatGPT](https://chatgpt.com)
+- [Claude](https://claude.ai)
+- [Gemini](https://gemini.google.com)
 - [Bing Image Creator](https://www.bing.com/images/create/)
-- [Bing](https://www.bing.com/)
-- [RDOpenAI](https://github.com/baumwollschaf/RDOpenAI) Delphi implementation of ChatGPT - an event based component 
-- [ChatGPT](https://chat.openai.com/chat) OpenAI ChatGPT
-- [DelphiOpenAI](https://github.com/HemulGM/DelphiOpenAI) a Delphi Library for OpenAI 
-- [ChatGPTPluginForLazarus](https://github.com/AliDehbansiahkarbon/ChatGPTPluginForLazarus)  An OpenAI (ChatGPT) plug-in for Lazarus IDE. 
-- [ChatGPT](https://github.com/HemulGM/ChatGPT) a Firemonkey ChatGPT interface written in Delphi.
-- [AI-Playground-DesktopClient](https://github.com/FMXExpress/AI-Playground-DesktopClient) A Firemonkey Language model playground to access languages models like StableLM, ChatGPT, and more.
-- [AI-Code-Translator](https://github.com/FMXExpress/AI-Code-Translator) Use GPT to translate between programming languages		
-- [TOpenALPR](https://github.com/r1me/TOpenALPR) Open Source Number Plate recognition
-- [PgVector](https://github.com/pgvector/pgvector) PgVector allows storing and querying of Vectors/Embeddings in an SQL database
 
-
-
-- [CommonVoice](https://commonvoice.mozilla.org/en/languages) Public dataset of recordings for Voice Recognition
-- [Huggingface](https://huggingface.co/)
-- [Open-Assistant](https://open-assistant.io/)
+#### Older projects
+These have had no updates since 2024 or earlier, but may still be useful.
+- [TensorFlow.Delphi](https://github.com/Pigrecos/TensorFlow.Delphi) - TensorFlow for Delphi
+- [llama-pas](https://github.com/Kagamma/llama-pas) - Free Pascal bindings for llama.cpp
+- [AI-Playground-DesktopClient](https://github.com/FMXExpress/AI-Playground-DesktopClient) - a FireMonkey playground for language models such as StableLM and ChatGPT
+- [AI-Code-Translator](https://github.com/FMXExpress/AI-Code-Translator) - use GPT to translate other programming languages to Delphi
+- [TOpenALPR](https://github.com/r1me/TOpenALPR) - number plate recognition for Delphi
+- [Open-Assistant](https://github.com/LAION-AI/Open-Assistant) - an open source chat assistant
 
 ### External Libraries required to build projects
 
