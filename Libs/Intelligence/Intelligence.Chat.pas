@@ -24,6 +24,8 @@ type
     MimeType: string;
     Data: string; // base64
     Url: string;
+    Kind: TChatAttachmentKind;
+    FileName: string; // documents only
   end;
 
   // Provider-neutral history entry (NOT a provider TChatMessage - those are
@@ -109,6 +111,8 @@ type
     procedure FreeParsedDeep(AObject: TObject);
     function BuildChatSettings(ALLM: TBaseLLM; ASchemaClass: TClass; const ASchemaName: string): TChatSettings;
     function MaterializeMessages(ALLM: TBaseLLM; ANewestOnly: Boolean = False): TObjectList<TChatMessage>;
+    procedure AddPendingDocuments(AMessage: TChatVisionMessage);
+    procedure CheckPendingDocuments(ALLM: TBaseLLM);
     procedure AppendHistory(const ARole, AContent: string; const AAttachments: TArray<TIntelligenceAttachment>);
     procedure DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
     function ParseStructured(ASchemaClass: TClass; const AContent: string): TObject;
@@ -131,6 +135,13 @@ type
     procedure SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue); overload;
     // Attaches an image (local file or URL) to the NEXT message sent.
     procedure AddUserImage(const AFileNameOrURL: string; const AMimeType: string = '');
+    // Attaches a document to the NEXT message sent. Every provider takes plain
+    // text files; those with icDocuments in Connection.Capabilities also take
+    // PDFs, and some take Office files or a web address. Sending raises
+    // ELLMException when the provider cannot take it, and the document is
+    // then dropped. The type is worked out when AMimeType is empty.
+    procedure AddUserDocument(const AFileNameOrURL: string; const AMimeType: string = ''); overload;
+    procedure AddUserDocument(AStream: TStream; const AFileName: string; const AMimeType: string = ''); overload;
     procedure ClearHistory;
     // Seeds a prior turn into the history without sending anything - use it
     // to restore a conversation persisted by the application.
@@ -378,12 +389,22 @@ begin
     ALLM.MaxToolCallDepth := FMaxToolCallDepth;
 end;
 
+procedure CopyAttachment(const ASource: TIntelligenceAttachment; ADest: TChatAttachment);
+begin
+  ADest.Kind := ASource.Kind;
+  ADest.FileName := ASource.FileName;
+  ADest.mimeType := ASource.MimeType;
+  ADest.data := ASource.Data;
+  ADest.url := ASource.Url;
+end;
+
 function TIntelligenceChat.MaterializeMessages(ALLM: TBaseLLM; ANewestOnly: Boolean): TObjectList<TChatMessage>;
 var
   LEntry: TIntelligenceChatMessage;
   LMsg: TChatMessage;
   LVision: TChatVisionMessage;
   LAttachment: TIntelligenceAttachment;
+  LDocument: TChatAttachment;
   LBytes: TBytes;
   LStream: TBytesStream;
   LFirstIndex, LIndex: Integer;
@@ -410,11 +431,18 @@ begin
       if Length(LEntry.Attachments) > 0 then
       begin
         LVision := ALLM.CreateChatVisionMessage;
+        Result.Add(LVision);
         LVision.Role := LEntry.Role;
         LVision.Content := LEntry.Content;
         for LAttachment in LEntry.Attachments do
         begin
-          if not LAttachment.Url.IsEmpty then
+          if LAttachment.Kind = cakDocument then
+          begin
+            LDocument := TChatAttachment.Create;
+            LVision.Attachments.Add(LDocument);
+            CopyAttachment(LAttachment, LDocument);
+          end
+          else if not LAttachment.Url.IsEmpty then
             LVision.AddImageURL(LAttachment.Url)
           else
           begin
@@ -427,7 +455,6 @@ begin
             end;
           end;
         end;
-        Result.Add(LVision);
       end
       else
       begin
@@ -474,6 +501,76 @@ begin
   if not AMimeType.IsEmpty then
     LAttachment.MimeType := AMimeType;
   FPendingAttachments := FPendingAttachments + [LAttachment];
+end;
+
+procedure TIntelligenceChat.AddPendingDocuments(AMessage: TChatVisionMessage);
+var
+  LSource: TChatAttachment;
+  LAttachment: TIntelligenceAttachment;
+begin
+  for LSource in AMessage.Attachments do
+  begin
+    LAttachment.Kind := LSource.Kind;
+    LAttachment.FileName := LSource.FileName;
+    LAttachment.MimeType := LSource.mimeType;
+    LAttachment.Data := LSource.data;
+    LAttachment.Url := LSource.url;
+    FPendingAttachments := FPendingAttachments + [LAttachment];
+  end;
+end;
+
+procedure TIntelligenceChat.AddUserDocument(const AFileNameOrURL: string; const AMimeType: string);
+var
+  LMessage: TChatVisionMessage;
+begin
+  LMessage := TChatVisionMessage.Create;
+  try
+    if AFileNameOrURL.StartsWith('http://', True) or AFileNameOrURL.StartsWith('https://', True) then
+      LMessage.AddDocumentURL(AFileNameOrURL, AMimeType)
+    else
+      LMessage.AddDocumentFile(AFileNameOrURL, AMimeType);
+    AddPendingDocuments(LMessage);
+  finally
+    LMessage.Free;
+  end;
+end;
+
+procedure TIntelligenceChat.AddUserDocument(AStream: TStream; const AFileName, AMimeType: string);
+var
+  LMessage: TChatVisionMessage;
+begin
+  LMessage := TChatVisionMessage.Create;
+  try
+    LMessage.AddDocumentStream(AStream, AFileName, AMimeType);
+    AddPendingDocuments(LMessage);
+  finally
+    LMessage.Free;
+  end;
+end;
+
+// A refused document must not reach the history, or every later message in
+// the conversation would be refused with it.
+procedure TIntelligenceChat.CheckPendingDocuments(ALLM: TBaseLLM);
+var
+  LAttachment: TIntelligenceAttachment;
+  LDocument: TChatAttachment;
+begin
+  LDocument := TChatAttachment.Create;
+  try
+    try
+      for LAttachment in FPendingAttachments do
+        if LAttachment.Kind = cakDocument then
+        begin
+          CopyAttachment(LAttachment, LDocument);
+          ALLM.CheckDocument(LDocument);
+        end;
+    except
+      FPendingAttachments := nil;
+      raise;
+    end;
+  finally
+    LDocument.Free;
+  end;
 end;
 
 function TIntelligenceChat.ParseStructured(ASchemaClass: TClass; const AContent: string): TObject;
@@ -665,6 +762,7 @@ begin
   // (the busy gate above then also protects the conversation handle).
   LServerSide := FServerSideHistory and FKeepHistory and LLLM.SupportsServerSideHistory;
 
+  CheckPendingDocuments(LLLM);
   if not FKeepHistory then
     FHistory.Clear;
   AppendHistory('user', AText, FPendingAttachments);

@@ -38,11 +38,27 @@ type
     function AsJSON: TJSONObject; virtual;
   end;
 
+  TChatAttachmentKind = (cakImage, cakDocument);
+
+  // Holds either data (base64) or a url
   TChatAttachment = class
     mimeType : string;
     data: string;
     url: string;
+    Kind: TChatAttachmentKind;
+    FileName: string; // documents only, without a path
+    function DisplayName: string;
+    function DataURL: string;
+    // A document held here that is plain text (.txt, .md, .csv, source code).
+    // Every provider can read these, because they are sent as ordinary text.
+    function IsTextDocument: Boolean;
+    function AsText: string;
+    // The text with its file name, ready to put in a message
+    function AsTextBlock: string;
   end;
+
+  // Turns a document into the provider's own content part
+  TDocumentPartFunc = reference to function(AAttachment: TChatAttachment): TJSONObject;
 
 {$M+}
   TFunctionMessage = class(TChatMessage)
@@ -76,6 +92,15 @@ type
     procedure AddImageURL(const Url: string);
     procedure AddImageFile(const Filename: string; const mimeType: string);
     procedure AddImageStream(stream: TStream; const mimeType: string);
+    // PDFs, Office files and plain text. The type is worked out from the name
+    // and content when mimeType is empty. TBaseLLM.DocumentProblem says
+    // whether a provider accepts one.
+    procedure AddDocumentFile(const Filename: string; const mimeType: string = '');
+    procedure AddDocumentStream(stream: TStream; const Filename: string; const mimeType: string = '');
+    // The provider downloads the document, so it has to be publicly available
+    procedure AddDocumentURL(const Url: string; const mimeType: string = '');
+    // AsJSON with documents written by ADocumentPart
+    function BuildJSON(const ADocumentPart: TDocumentPartFunc): TJSONObject;
     constructor Create;
     destructor Destroy; override;
     function AsJSON: TJSONObject; override;
@@ -242,6 +267,13 @@ type
     class function CreateChatMessage: TChatMessage; virtual;
     class function CreateChatVisionMessage: TChatVisionMessage; virtual;
     class function SupportsStructuredOutput: Boolean; virtual;
+    // True when the provider reads PDFs and similar files. Plain text files
+    // can be sent to any provider.
+    class function SupportsDocuments: Boolean; virtual;
+    // Why this provider cannot be sent the document, or '' when it can
+    class function DocumentProblem(AAttachment: TChatAttachment): string; virtual;
+    // Raises ELLMException when there is a problem
+    class procedure CheckDocument(AAttachment: TChatAttachment);
     // True when the provider honors TChatSettings.PreviousResponseID /
     // store (server-side conversation state, e.g. the OpenAI Responses
     // API) and returns the stored response id in TChatResponse.Log_Id.
@@ -269,12 +301,142 @@ procedure NotifyRESTClientCreated(AClient: TObject; ARequest: TObject);
 // wrapped in an array. AFallback when there is none.
 function ApiErrorMessage(const ABody, AFallback: string): string;
 
+const
+  MIME_PDF = 'application/pdf';
+  MIME_UNKNOWN = 'application/octet-stream';
+
+// The MIME type of a document, from its file name or web address and, when
+// AData is given, its content. '' for a web address that does not tell.
+function DocumentMimeType(const AFileName: string; const AData: TBytes = nil): string;
+
 implementation
 
 uses
   NetEncoding,
   PasDantic.SchemaGenerator
   ;
+
+function DocumentMimeType(const AFileName: string; const AData: TBytes): string;
+const
+  OFFICE = 'application/vnd.openxmlformats-officedocument.';
+  ODF = 'application/vnd.oasis.opendocument.';
+  TYPES: array[0..25, 0..1] of string = (
+    ('.pdf', MIME_PDF),
+    ('.doc', 'application/msword'),
+    ('.docx', OFFICE + 'wordprocessingml.document'),
+    ('.odt', ODF + 'text'),
+    ('.rtf', 'text/rtf'),
+    ('.ppt', 'application/vnd.ms-powerpoint'),
+    ('.pptx', OFFICE + 'presentationml.presentation'),
+    ('.odp', ODF + 'presentation'),
+    ('.xls', 'application/vnd.ms-excel'),
+    ('.xlsx', OFFICE + 'spreadsheetml.sheet'),
+    ('.ods', ODF + 'spreadsheet'),
+    ('.epub', 'application/epub+zip'),
+    ('.mobi', 'application/x-mobipocket-ebook'),
+    ('.eml', 'message/rfc822'),
+    ('.txt', 'text/plain'),
+    ('.log', 'text/plain'),
+    ('.md', 'text/markdown'),
+    ('.csv', 'text/csv'),
+    ('.tsv', 'text/tab-separated-values'),
+    ('.htm', 'text/html'),
+    ('.html', 'text/html'),
+    ('.css', 'text/css'),
+    ('.xml', 'text/xml'),
+    ('.json', 'application/json'),
+    ('.yaml', 'text/yaml'),
+    ('.yml', 'text/yaml'));
+
+  // UTF-16 text has zero bytes too, but starts with a byte order mark
+  function LooksLikeText: Boolean;
+  var
+    LEncoding: TEncoding;
+    LByte: Byte;
+  begin
+    LEncoding := nil;
+    if TEncoding.GetBufferEncoding(AData, LEncoding, TEncoding.ANSI) > 0 then
+      Exit(True);
+    for LByte in AData do
+      if LByte = 0 then
+        Exit(False);
+    Result := True;
+  end;
+
+var
+  LName: string;
+  I: Integer;
+begin
+  if (Length(AData) > 4) and (AData[0] = Ord('%')) and (AData[1] = Ord('P')) and
+     (AData[2] = Ord('D')) and (AData[3] = Ord('F')) then
+    Exit(MIME_PDF);
+
+  LName := AFileName.ToLower;
+  if LName.Contains('://') then
+  begin
+    I := LName.IndexOfAny(['?', '#']);
+    if I >= 0 then
+      LName := LName.Substring(0, I);
+  end;
+  for I := Low(TYPES) to High(TYPES) do
+    if LName.EndsWith(TYPES[I, 0]) then
+      Exit(TYPES[I, 1]);
+
+  if AData = nil then
+    Result := ''
+  else if LooksLikeText then
+    Result := 'text/plain'
+  else
+    Result := MIME_UNKNOWN;
+end;
+
+{ TChatAttachment }
+
+function TChatAttachment.DisplayName: string;
+begin
+  Result := FileName;
+  if Result.IsEmpty then
+    Result := url;
+  if Result.IsEmpty then
+    Result := 'the document';
+end;
+
+function TChatAttachment.DataURL: string;
+begin
+  Result := 'data:' + mimeType + ';base64,' + data;
+end;
+
+function TChatAttachment.IsTextDocument: Boolean;
+begin
+  Result := (Kind = cakDocument) and not data.IsEmpty and
+    ((mimeType.StartsWith('text/', True) and not SameText(mimeType, 'text/rtf')) or
+     SameText(mimeType, 'application/json') or SameText(mimeType, 'application/xml'));
+end;
+
+function TChatAttachment.AsText: string;
+var
+  LBytes: TBytes;
+  LEncoding: TEncoding;
+  LStart: Integer;
+begin
+  LBytes := TNetEncoding.Base64String.DecodeStringToBytes(data);
+  LEncoding := nil;
+  LStart := TEncoding.GetBufferEncoding(LBytes, LEncoding, TEncoding.UTF8);
+  if LStart >= Length(LBytes) then
+    Exit(''); // nothing but a byte order mark
+  try
+    Result := LEncoding.GetString(LBytes, LStart, Length(LBytes) - LStart);
+  except
+    on EEncodingError do // not UTF-8 after all
+      Result := TEncoding.ANSI.GetString(LBytes);
+  end;
+end;
+
+function TChatAttachment.AsTextBlock: string;
+begin
+  Result := '<document name="' + DisplayName.Replace('"', '') + '">' + sLineBreak +
+    AsText + sLineBreak + '</document>';
+end;
 
 procedure NotifyRESTClientCreated(AClient: TObject; ARequest: TObject);
 begin
@@ -551,6 +713,31 @@ begin
   inherited;
 end;
 
+class function TBaseLLM.SupportsDocuments: Boolean;
+begin
+  Result := False;
+end;
+
+class function TBaseLLM.DocumentProblem(AAttachment: TChatAttachment): string;
+begin
+  Result := '';
+  if AAttachment.IsTextDocument then
+    Exit;
+  if not SupportsDocuments then
+    Result := 'this provider only accepts plain text documents'
+  else if SameText(AAttachment.mimeType, MIME_UNKNOWN) then
+    Result := 'its file type is not known';
+end;
+
+class procedure TBaseLLM.CheckDocument(AAttachment: TChatAttachment);
+var
+  LProblem: string;
+begin
+  LProblem := DocumentProblem(AAttachment);
+  if LProblem <> '' then
+    raise ELLMException.Create(Format('Cannot send %s: %s', [AAttachment.DisplayName, LProblem]));
+end;
+
 class function TBaseLLM.SupportsStructuredOutput: Boolean;
 begin
   Result := False;
@@ -747,7 +934,57 @@ begin
   FImageURLs.Add(attachment);
 end;
 
+procedure TChatVisionMessage.AddDocumentFile(const Filename: string; const mimeType: string);
+var
+  LStream: TFileStream;
+begin
+  LStream := TFileStream.Create(Filename, fmOpenRead or fmShareDenyWrite);
+  try
+    AddDocumentStream(LStream, Filename, mimeType);
+  finally
+    LStream.Free;
+  end;
+end;
+
+procedure TChatVisionMessage.AddDocumentStream(stream: TStream; const Filename: string; const mimeType: string);
+var
+  LBytes: TBytes;
+  LAttachment: TChatAttachment;
+begin
+  SetLength(LBytes, stream.Size - stream.Position);
+  if Length(LBytes) = 0 then
+    raise ELLMException.Create(Format('%s is empty', [ExtractFileName(Filename)]));
+  stream.ReadBuffer(LBytes, Length(LBytes));
+
+  LAttachment := TChatAttachment.Create;
+  FImageURLs.Add(LAttachment);
+  LAttachment.Kind := cakDocument;
+  LAttachment.FileName := ExtractFileName(Filename);
+  LAttachment.mimeType := mimeType;
+  if mimeType.IsEmpty then
+    LAttachment.mimeType := DocumentMimeType(Filename, LBytes);
+  LAttachment.data := TNetEncoding.Base64String.EncodeBytesToString(LBytes);
+end;
+
+procedure TChatVisionMessage.AddDocumentURL(const Url: string; const mimeType: string);
+var
+  LAttachment: TChatAttachment;
+begin
+  LAttachment := TChatAttachment.Create;
+  FImageURLs.Add(LAttachment);
+  LAttachment.Kind := cakDocument;
+  LAttachment.url := Url;
+  LAttachment.mimeType := mimeType;
+  if mimeType.IsEmpty then
+    LAttachment.mimeType := DocumentMimeType(Url);
+end;
+
 function TChatVisionMessage.AsJSON: TJSONObject;
+begin
+  Result := BuildJSON(nil);
+end;
+
+function TChatVisionMessage.BuildJSON(const ADocumentPart: TDocumentPartFunc): TJSONObject;
 var
   LJSONMsg : TJSONObject;
   LJSONSubMsgArray : TJSONArray;
@@ -757,39 +994,60 @@ var
   i: Integer;
   urlData : string;
 begin
-  LJSONMsg := TJSONObject.Create;
-  LJSONMsg.AddPair('role', Role.ToLower);
-  if FImageURLs.Count = 0 then
-  begin
-    LJSONMsg.AddPair('content', Content);
-  end
-  else
-  begin
-    LJSONSubMsgArray := TJSONArray.Create;
-    // Add text part of msg
-    LJSONSubTextMsg := TJSONObject.Create;
-    LJSONSubTextMsg.AddPair('type', 'text');
-    LJSONSubTextMsg.AddPair('text', Content);
-    LJSONSubMsgArray.Add(LJSONSubTextMsg);
-    // Add images part of msg
+  // Before anything is created, as this can fail
+  if not Assigned(ADocumentPart) then
     for i := 0 to FImageURLs.Count - 1 do
+      if FImageURLs[i].Kind = cakDocument then
+        TBaseLLM.CheckDocument(FImageURLs[i]);
+
+  LJSONMsg := TJSONObject.Create;
+  try
+    LJSONMsg.AddPair('role', Role.ToLower);
+    if FImageURLs.Count = 0 then
     begin
-      LJSONSubImageMsg := TJSONObject.Create;
-      LJSONSubImageMsg.AddPair('type', 'image_url');
-      LJSONImageURLData := TJSONObject.Create;
-      if not FImageURLs[i].url.IsEmpty then
-        LJSONImageURLData.AddPair('url', FImageURLs[i].url)
-      else
+      LJSONMsg.AddPair('content', Content);
+    end
+    else
+    begin
+      LJSONSubMsgArray := TJSONArray.Create;
+      LJSONMsg.AddPair('content', LJSONSubMsgArray);
+      // Add text part of msg
+      LJSONSubTextMsg := TJSONObject.Create;
+      LJSONSubTextMsg.AddPair('type', 'text');
+      LJSONSubTextMsg.AddPair('text', Content);
+      LJSONSubMsgArray.Add(LJSONSubTextMsg);
+      // Add images and documents part of msg
+      for i := 0 to FImageURLs.Count - 1 do
       begin
-        urlData := 'data:' + FImageURLs[i].mimeType + ';base64,' + FImageURLs[i].data;
-        LJSONImageURLData.AddPair('url', urlData);
+        if FImageURLs[i].IsTextDocument then
+        begin
+          LJSONSubMsgArray.Add(TJSONObject.Create.AddPair('type', 'text')
+            .AddPair('text', FImageURLs[i].AsTextBlock));
+          Continue;
+        end;
+        if FImageURLs[i].Kind = cakDocument then
+        begin
+          LJSONSubMsgArray.Add(ADocumentPart(FImageURLs[i]));
+          Continue;
+        end;
+        LJSONSubImageMsg := TJSONObject.Create;
+        LJSONSubImageMsg.AddPair('type', 'image_url');
+        LJSONImageURLData := TJSONObject.Create;
+        if not FImageURLs[i].url.IsEmpty then
+          LJSONImageURLData.AddPair('url', FImageURLs[i].url)
+        else
+        begin
+          urlData := 'data:' + FImageURLs[i].mimeType + ';base64,' + FImageURLs[i].data;
+          LJSONImageURLData.AddPair('url', urlData);
+        end;
+
+        LJSONSubImageMsg.AddPair('image_url', LJSONImageURLData);
+        LJSONSubMsgArray.Add(LJSONSubImageMsg);
       end;
-
-      LJSONSubImageMsg.AddPair('image_url', LJSONImageURLData);
-      LJSONSubMsgArray.Add(LJSONSubImageMsg);
     end;
-
-    LJSONMsg.AddPair('content', LJSONSubMsgArray);
+  except
+    LJSONMsg.Free;
+    raise;
   end;
 
   Result := LJSONMsg;

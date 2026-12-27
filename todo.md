@@ -170,7 +170,9 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 
 - [ ] Anthropic vision: base64 only; `AddImageURL` produces malformed request (`source.type="url"` not implemented)
 - [ ] Gemini vision: URL attachments silently dropped; no Files API for large media
-- [ ] No PDF/document attachment kind (`TChatAttachment` is mime+data+url only)
+- [x] **PDF and other documents** (2026-12-27) — `TChatVisionMessage.AddDocumentFile/Stream/URL` and `TIntelligenceChat.AddUserDocument`; each provider says what it takes through `TBaseLLM.DocumentProblem`. Plain text files go to every provider as text. Covered by `Tests/Test.Documents.pas`
+- [ ] **Documents: testing needed** — written from the providers' documentation and not tried with the live services
+- [ ] xAI documents — xAI only takes them through its Responses API, and `TXGrokAI` uses chat completions. Azure is similar: Microsoft documents PDF input for Responses only
 - [ ] Audio in/out at the LLM layer entirely absent (README matrix column is honest); no bridge from TTS/STT hierarchies to `TBaseLLM`
 
 ### MCP

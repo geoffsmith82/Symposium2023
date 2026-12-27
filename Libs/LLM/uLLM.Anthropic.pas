@@ -68,6 +68,10 @@ type
 
     class function CreateChatVisionMessage: TChatVisionMessage; override;
     class function SupportsStructuredOutput: Boolean; override;
+    // PDF files, as data or by address. Office files are not accepted.
+    // https://platform.claude.com/docs/en/build-with-claude/pdf-support
+    class function SupportsDocuments: Boolean; override;
+    class function DocumentProblem(AAttachment: TChatAttachment): string; override;
     property BaseURL: string read FBaseURL write FBaseURL;
   end;
 
@@ -573,6 +577,22 @@ begin
   Result := TClaudeVisionMessage.Create;
 end;
 
+class function TAnthropic.SupportsDocuments: Boolean;
+begin
+  Result := True;
+end;
+
+class function TAnthropic.DocumentProblem(AAttachment: TChatAttachment): string;
+begin
+  Result := inherited DocumentProblem(AAttachment);
+  if (Result <> '') or AAttachment.IsTextDocument then
+    Exit;
+  // The address of a PDF does not always say that it is one
+  if not SameText(AAttachment.mimeType, MIME_PDF) and
+     not (AAttachment.data.IsEmpty and AAttachment.mimeType.IsEmpty) then
+    Result := 'Claude accepts PDF and plain text files. Convert it to PDF first';
+end;
+
 class function TAnthropic.SupportsStructuredOutput: Boolean;
 begin
   Result := True;
@@ -674,6 +694,10 @@ var
   contentArr: TJSONArray;
   I: Integer;
 begin
+  for I := 0 to FImageURLs.Count - 1 do
+    if FImageURLs[I].Kind = cakDocument then
+      TAnthropic.CheckDocument(FImageURLs[I]);
+
   msg := TJSONObject.Create;
   if FImageURLs.Count = 0 then
   begin
@@ -686,7 +710,21 @@ begin
     for I := 0 to FImageURLs.Count -1 do
     begin
       contentObj:= TJSONObject.Create;
-      contentObj.AddPair('type', 'image');
+      if FImageURLs[I].IsTextDocument then
+      begin
+        contentObj.AddPair('type', 'text');
+        contentObj.AddPair('text', FImageURLs[I].AsTextBlock);
+        contentArr.AddElement(contentObj);
+        Continue;
+      end;
+      if FImageURLs[I].Kind = cakDocument then
+      begin
+        contentObj.AddPair('type', 'document');
+        if FImageURLs[I].FileName <> '' then
+          contentObj.AddPair('title', FImageURLs[I].FileName);
+      end
+      else
+        contentObj.AddPair('type', 'image');
       source := TJSONObject.Create;
       if (FImageURLs[i].url <> '') and (FImageURLs[i].data = '') then
       begin

@@ -32,6 +32,7 @@ uses
   Test.ApiDocs.AnthropicGemini in 'Test.ApiDocs.AnthropicGemini.pas',
   Test.ApiDocs.Providers in 'Test.ApiDocs.Providers.pas',
   Test.ApiDocs.MCP in 'Test.ApiDocs.MCP.pas',
+  Test.Documents in 'Test.Documents.pas',
   Test.ApiDocs.Speech in 'Test.ApiDocs.Speech.pas',
   Test.Speech.Playback in 'Test.Speech.Playback.pas',
   Test.SecureWebSocket in 'Test.SecureWebSocket.pas',

@@ -66,6 +66,9 @@ type
     function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
     class function SupportsStructuredOutput: Boolean; override;
+    // PDF, Office and other files, as data or by address
+    // https://developers.openai.com/api/docs/guides/file-inputs
+    class function SupportsDocuments: Boolean; override;
     // Server-side conversation state: ChatCompletion honors
     // TChatSettings.PreviousResponseID (chains onto that stored response,
     // forcing store=true) and returns the new response id in Log_Id.
@@ -135,6 +138,11 @@ begin
 end;
 
 class function TOpenAIResponses.SupportsServerSideHistory: Boolean;
+begin
+  Result := True;
+end;
+
+class function TOpenAIResponses.SupportsDocuments: Boolean;
 begin
   Result := True;
 end;
@@ -670,6 +678,7 @@ begin
       end;
 
       LItem := TResponseInputItem.Create;
+      LParams.Input.Add(LItem);
       LItem.Role := LMsg.Role.ToLower;
       if LMsg is TChatVisionMessage then
       begin
@@ -678,7 +687,17 @@ begin
         for var j := 0 to LVision.Attachments.Count - 1 do
         begin
           var LAtt := LVision.Attachments[j];
-          if LAtt.url <> '' then
+          if LAtt.Kind = cakDocument then
+          begin
+            CheckDocument(LAtt);
+            if LAtt.IsTextDocument then
+              LItem.AddText(LAtt.AsTextBlock)
+            else if LAtt.data <> '' then
+              LItem.AddFileData(LAtt.FileName, LAtt.DataURL)
+            else
+              LItem.AddFileURL(LAtt.url);
+          end
+          else if LAtt.url <> '' then
             LItem.AddImageURL(LAtt.url)
           else if LAtt.data <> '' then
             LItem.AddImageURL('data:' + LAtt.mimeType + ';base64,' + LAtt.data);
@@ -688,7 +707,6 @@ begin
       begin
         LItem.AddText(LMsg.Content);
       end;
-      LParams.Input.Add(LItem);
     end;
 
     if Assigned(ChatConfig.ResponseSchema) then

@@ -44,6 +44,11 @@ type
     procedure BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>); virtual;
     procedure ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; out FunctionReturnValue: string; AMessages: TObjectList<TChatMessage>); virtual;
     procedure HandleErrorResponse(AResponse: TRESTResponse); virtual;
+    // The content part for a document that is not plain text. A provider that
+    // returns True from SupportsDocuments overrides this.
+    function DocumentPart(AAttachment: TChatAttachment): TJSONObject; virtual;
+    // OpenAI's form of it, for a document held in memory
+    function FileDataPart(AAttachment: TChatAttachment): TJSONObject;
     function GetModelInfo: TObjectList<TBaseModelInfo>; override;
   public
     constructor Create(const APIKey: string);
@@ -186,6 +191,21 @@ begin
   NotifyRESTClientCreated(AClient, ARequest);
 end;
 
+function TOpenAICompatibleLLM.DocumentPart(AAttachment: TChatAttachment): TJSONObject;
+begin
+  CheckDocument(AAttachment);
+  raise ErrorClass.Create(ClassName + ' does not implement documents');
+end;
+
+function TOpenAICompatibleLLM.FileDataPart(AAttachment: TChatAttachment): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'file');
+  Result.AddPair('file', TJSONObject.Create
+    .AddPair('filename', AAttachment.FileName)
+    .AddPair('file_data', AAttachment.DataURL));
+end;
+
 function TOpenAICompatibleLLM.BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
 var
   LJSONMessages: TJSONArray;
@@ -195,8 +215,16 @@ begin
   Result := TJSONObject.Create;
   try
     LJSONMessages := TJSONArray.Create;
-    for LMessage in AMessages do
-      LJSONMessages.AddElement(LMessage.AsJSON);
+    try
+      for LMessage in AMessages do
+        if LMessage is TChatVisionMessage then
+          LJSONMessages.AddElement(TChatVisionMessage(LMessage).BuildJSON(DocumentPart))
+        else
+          LJSONMessages.AddElement(LMessage.AsJSON);
+    except
+      LJSONMessages.Free;
+      raise;
+    end;
 
     if ChatConfig.model.IsEmpty then
       ChatConfig.model := DefaultModel;

@@ -24,8 +24,13 @@ type
     // Mistral error bodies carry message/type at the top level rather than
     // inside an "error" object, or a "detail" text or list
     procedure HandleErrorResponse(AResponse: TRESTResponse); override;
+    function DocumentPart(AAttachment: TChatAttachment): TJSONObject; override;
   public
     class function SupportsStructuredOutput: Boolean; override;
+    // Mistral OCR extracts the text of PDF, Office and similar files. If that
+    // fails the model answers without the document, and there is no error.
+    // https://docs.mistral.ai/capabilities/document_ai/document_qna
+    class function SupportsDocuments: Boolean; override;
   end;
 
 implementation
@@ -81,6 +86,22 @@ begin
     FreeAndNil(LJSONResponse);
   end;
   raise EMistralError.CreateFmt(LType, AResponse.StatusCode, LMessage);
+end;
+
+class function TMistral.SupportsDocuments: Boolean;
+begin
+  Result := True;
+end;
+
+function TMistral.DocumentPart(AAttachment: TChatAttachment): TJSONObject;
+begin
+  CheckDocument(AAttachment);
+  Result := TJSONObject.Create;
+  Result.AddPair('type', 'document_url');
+  if AAttachment.data.IsEmpty then
+    Result.AddPair('document_url', AAttachment.url)
+  else
+    Result.AddPair('document_url', AAttachment.DataURL);
 end;
 
 class function TMistral.SupportsStructuredOutput: Boolean;

@@ -26,7 +26,8 @@ type
     icEmbeddings,
     icImageGeneration,
     icTextToSpeech,
-    icSpeechToText
+    icSpeechToText,
+    icDocuments // PDF files; every chat provider takes plain text files
   );
   TIntelligenceCapabilities = set of TIntelligenceCapability;
 

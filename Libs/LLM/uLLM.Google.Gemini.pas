@@ -101,6 +101,9 @@ type
     function ChatCompletionStream(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>; AOnChunk: TOnChatChunk): TChatResponse; override;
     function Completion(const AQuestion, AModel: string): string; override;
     class function SupportsStructuredOutput: Boolean; override;
+    // PDF files, as data or by address. Google also lists Office files, but
+    // does not say which models read them through generateContent.
+    class function SupportsDocuments: Boolean; override;
   published
     property BaseURL: string read FBaseURL write FBaseURL;
     property APIVersion: string read FAPIVersion write FAPIVersion;
@@ -404,6 +407,11 @@ begin
     if LMessage is TChatVisionMessage then
       for LAttachment in TChatVisionMessage(LMessage).Attachments do
       begin
+        if LAttachment.IsTextDocument then
+        begin
+          LParts.AddElement(TJSONObject.Create.AddPair('text', LAttachment.AsTextBlock));
+          Continue;
+        end;
         LPartRec := TGeminiPart.FromAttachment(LAttachment);
         if LPartRec.Data.IsEmpty and LPartRec.FileUri.IsEmpty then
         begin
@@ -442,7 +450,15 @@ var
   LToolsArray: TJSONArray;
   LSystemParts: TJSONArray;
   LMessage: TChatMessage;
+  LAttachment: TChatAttachment;
 begin
+  // Before anything is created, as this can fail
+  for LMessage in AMessages do
+    if LMessage is TChatVisionMessage then
+      for LAttachment in TChatVisionMessage(LMessage).Attachments do
+        if LAttachment.Kind = cakDocument then
+          CheckDocument(LAttachment);
+
   Result := TJSONObject.Create;
 
   // 1. Convert Messages to Gemini 'contents' format
@@ -637,6 +653,11 @@ begin
   finally
     FreeAndNil(LMessages);
   end;
+end;
+
+class function TGemini.SupportsDocuments: Boolean;
+begin
+  Result := True;
 end;
 
 class function TGemini.SupportsStructuredOutput: Boolean;

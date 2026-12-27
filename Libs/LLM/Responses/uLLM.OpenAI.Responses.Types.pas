@@ -50,7 +50,12 @@ type
     Text: string;
     ImageURL: string;
     ImageDetail: string;
-    FileID: string;     // input_file (uploaded via the Files API)
+    // input_file: one of FileID (uploaded via the Files API), FileURL, or
+    // FileData (a data: URL) with FileName
+    FileID: string;
+    FileURL: string;
+    FileData: string;
+    FileName: string;
     Refusal: string;
     constructor Create;
     destructor Destroy; override;
@@ -76,6 +81,8 @@ type
     procedure AddText(const AText: string);
     procedure AddImageURL(const AURL: string; const ADetail: string = 'auto');
     procedure AddFile(const AFileID: string);
+    procedure AddFileURL(const AURL: string);
+    procedure AddFileData(const AFileName, ADataURL: string);
     function AsJSON: TJSONObject;
     property Content: TObjectList<TResponseContentPart> read FContent;
   end;
@@ -413,7 +420,15 @@ begin
           Result.AddPair('detail', ImageDetail);
       end;
     rcpInputFile:
-      Result.AddPair('file_id', FileID);
+      if FileData <> '' then
+      begin
+        Result.AddPair('filename', FileName);
+        Result.AddPair('file_data', FileData);
+      end
+      else if FileURL <> '' then
+        Result.AddPair('file_url', FileURL)
+      else
+        Result.AddPair('file_id', FileID);
     rcpRefusal:
       Result.AddPair('refusal', Refusal);
   end;
@@ -508,6 +523,27 @@ begin
   LPart := TResponseContentPart.Create;
   LPart.Kind := rcpInputFile;
   LPart.FileID := AFileID;
+  FContent.Add(LPart);
+end;
+
+procedure TResponseInputItem.AddFileURL(const AURL: string);
+var
+  LPart: TResponseContentPart;
+begin
+  LPart := TResponseContentPart.Create;
+  LPart.Kind := rcpInputFile;
+  LPart.FileURL := AURL;
+  FContent.Add(LPart);
+end;
+
+procedure TResponseInputItem.AddFileData(const AFileName, ADataURL: string);
+var
+  LPart: TResponseContentPart;
+begin
+  LPart := TResponseContentPart.Create;
+  LPart.Kind := rcpInputFile;
+  LPart.FileName := AFileName;
+  LPart.FileData := ADataURL;
   FContent.Add(LPart);
 end;
 

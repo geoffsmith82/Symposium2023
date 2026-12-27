@@ -84,7 +84,7 @@ begin
   LInfo.DefaultImageModel := 'gpt-image-2.6-flare';
   LInfo.DefaultVoice := 'marin';
   LInfo.DefaultTranscribeModel := 'gpt-transcribe';
-  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icEmbeddings,
+  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icDocuments, icEmbeddings,
     icImageGeneration, icTextToSpeech, icSpeechToText];
   LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
@@ -152,7 +152,7 @@ begin
   // messages are transmitted per turn). SSE streaming (single-chunk
   // fallback while functions are registered) ---
   RegisterKeyOnlyProvider('OpenAIResponses', 'chatgpt_apikey', DEFAULT_MODEL_OPENAI,
-    [icChat, icStreaming, icFunctions, icStructuredOutput, icVision],
+    [icChat, icStreaming, icFunctions, icStructuredOutput, icVision, icDocuments],
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
       Result := TOpenAIResponses.Create(AApiKey);
@@ -160,7 +160,7 @@ begin
 
   // --- Anthropic ---
   RegisterKeyOnlyProvider('Anthropic', 'Claude_APIKey', DEFAULT_MODEL_ANTHROPIC,
-    CHAT_CAPS + [icStructuredOutput, icVision],
+    CHAT_CAPS + [icStructuredOutput, icVision, icDocuments],
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
       Result := TAnthropic.Create(AApiKey);
@@ -168,7 +168,7 @@ begin
 
   // --- Gemini ---
   RegisterKeyOnlyProvider('Gemini', 'google_AI_APIKey', DEFAULT_MODEL_GEMINI,
-    CHAT_CAPS + [icStructuredOutput, icVision],
+    CHAT_CAPS + [icStructuredOutput, icVision, icDocuments],
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
       Result := TGemini.Create(AApiKey);
@@ -263,7 +263,7 @@ begin
 
   // --- OpenRouter ---
   RegisterKeyOnlyProvider('OpenRouter', 'OpenRouter_APIKey', DEFAULT_MODEL_OPENROUTER,
-    CHAT_CAPS + [icStructuredOutput, icVision],
+    CHAT_CAPS + [icStructuredOutput, icVision, icDocuments],
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
       Result := TOpenRouter.Create(AApiKey);
@@ -271,7 +271,7 @@ begin
 
   // --- DeepSeek ---
   RegisterKeyOnlyProvider('DeepSeek', 'Deepseek_Key', DEFAULT_MODEL_DEEPSEEK,
-    CHAT_CAPS,
+    CHAT_CAPS + [icDocuments],
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
       Result := TDeepSeek.Create(AApiKey);
@@ -287,7 +287,7 @@ begin
 
   // --- Mistral ---
   RegisterKeyOnlyProvider('Mistral', 'Mistral_APIKey', DEFAULT_MODEL_MISTRAL,
-    CHAT_CAPS + [icStructuredOutput, icVision],
+    CHAT_CAPS + [icStructuredOutput, icVision, icDocuments],
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
       Result := TMistral.Create(AApiKey);

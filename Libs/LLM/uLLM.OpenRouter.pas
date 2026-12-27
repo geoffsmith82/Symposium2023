@@ -3,6 +3,7 @@ unit uLLM.OpenRouter;
 interface
 
 uses
+  System.JSON,
   uLLM,
   uLLM.OpenAICompatible
   ;
@@ -18,11 +19,20 @@ type
     function MaxTokensParamName: string; override;
     function ChatCompletionsResource: string; override;
     function ModelsResource: string; override;
+    function DocumentPart(AAttachment: TChatAttachment): TJSONObject; override;
   public
     class function SupportsStructuredOutput: Boolean; override;
+    // Works with every model. When the model cannot read a PDF itself,
+    // OpenRouter converts it with mistral-ocr and charges for each page.
+    // https://openrouter.ai/docs/guides/overview/multimodal/pdfs
+    class function SupportsDocuments: Boolean; override;
+    class function DocumentProblem(AAttachment: TChatAttachment): string; override;
   end;
 
 implementation
+
+uses
+  System.SysUtils;
 
 { TOpenRouter }
 
@@ -54,6 +64,28 @@ end;
 function TOpenRouter.MaxTokensParamName: string;
 begin
   Result := 'max_completion_tokens';
+end;
+
+class function TOpenRouter.SupportsDocuments: Boolean;
+begin
+  Result := True;
+end;
+
+class function TOpenRouter.DocumentProblem(AAttachment: TChatAttachment): string;
+begin
+  Result := inherited DocumentProblem(AAttachment);
+  if (Result <> '') or AAttachment.IsTextDocument then
+    Exit;
+  if AAttachment.data.IsEmpty then
+    Result := 'OpenRouter needs the file itself, not a web address'
+  else if not SameText(AAttachment.mimeType, MIME_PDF) then
+    Result := 'OpenRouter accepts PDF and plain text files';
+end;
+
+function TOpenRouter.DocumentPart(AAttachment: TChatAttachment): TJSONObject;
+begin
+  CheckDocument(AAttachment);
+  Result := FileDataPart(AAttachment);
 end;
 
 class function TOpenRouter.SupportsStructuredOutput: Boolean;

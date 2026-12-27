@@ -34,6 +34,7 @@ type
     LastSettings: TChatSettings;
     LastRoles: TArray<string>;
     LastContents: TArray<string>;
+    LastDocuments: string; // 'name|type|text', one per line
     FunctionsCountAtCall: Integer;
     CallThreadID: TThreadID;
     CallCount: Integer;
@@ -132,16 +133,24 @@ function TMockLLM.ChatCompletion(ChatConfig: TChatSettings; AMessages: TObjectLi
 var
   LMsg: TChatMessage;
   LRoles, LContents: TArray<string>;
+  LAttachment: TChatAttachment;
+  LDocuments: string;
   LCall: Integer;
 begin
   // Build capture data in locals first - concurrent requests may run this
   // on several worker threads at once; shared-field writes go under a lock
   LRoles := nil;
   LContents := nil;
+  LDocuments := '';
   for LMsg in AMessages do
   begin
     LRoles := LRoles + [LMsg.Role];
     LContents := LContents + [LMsg.Content];
+    if LMsg is TChatVisionMessage then
+      for LAttachment in TChatVisionMessage(LMsg).Attachments do
+        if LAttachment.Kind = cakDocument then
+          LDocuments := LDocuments + LAttachment.FileName + '|' + LAttachment.mimeType + '|' +
+            LAttachment.AsText + sLineBreak;
   end;
   TMonitor.Enter(Self);
   try
@@ -152,6 +161,7 @@ begin
     LastSettings := ChatConfig;
     LastRoles := LRoles;
     LastContents := LContents;
+    LastDocuments := LDocuments.TrimRight;
   finally
     TMonitor.Exit(Self);
   end;

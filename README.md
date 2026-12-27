@@ -100,7 +100,7 @@ The [Intelligence components](./Libs/Intelligence) let you add AI features to an
 | Component | What it does | Main methods | Main events |
 |-----------|--------------|--------------|-------------|
 | **TIntelligenceConnection** | Selects the provider and its settings. The other components link to it. | `Open`, `GetModels` | `OnBeforeConnect`, `OnAfterConnect` |
-| **TIntelligenceChat** | Chat with history, streaming, function calling, images and structured output. | `Send`, `Ask`, `SendStructured` | `OnResponse`, `OnChunk`, `OnStructuredResponse` |
+| **TIntelligenceChat** | Chat with history, streaming, function calling, images, documents and structured output. | `Send`, `Ask`, `SendStructured`, `AddUserDocument` | `OnResponse`, `OnChunk`, `OnStructuredResponse` |
 | **TIntelligenceEmbeddings** | Turns text into embeddings. | `Embed`, `EmbedSync` | `OnEmbeddings` |
 | **TIntelligenceImageGen** | Generates images from a prompt. | `Generate`, `GenerateSync` | `OnImages` |
 | **TIntelligenceTextToSpeech** | Speaks text or saves the speech to a file. | `Speak`, `SpeakSync`, `GetVoices` | `OnSpeech`, `OnFinishedPlaying` |
@@ -143,6 +143,25 @@ begin
 end.
 ```
 
+To ask about a document, attach it before sending the message:
+
+```delphi
+Chat.AddUserDocument('C:\Invoices\invoice.pdf'); // a file, or a web address
+Writeln(Chat.Ask('What is the total, and when is it due?'));
+```
+
+Plain text files, such as `.txt`, `.csv` and source code, work with every provider. The others depend on the provider, and sending one it cannot read raises an error:
+
+| Provider | PDF | Office files | Web address |
+|----------|:---:|:------------:|:-----------:|
+| `OpenAIResponses`, `Mistral` | ✔ | ✔ | ✔ |
+| `Gemini` | ✔ | Depends on the model | ✔ |
+| `Anthropic` | ✔ | | PDF only |
+| `DeepSeek` | ✔ | ✔ | |
+| `OpenAI`, `OpenRouter` | ✔ | | |
+
+DeepSeek charges for each page it reads, and so does OpenRouter when the model cannot read PDF files itself.
+
 API keys are read from the encrypted key store, and are never saved in the form. Enter them with the TestAPIs project, as described in [Getting the projects working](#getting-the-projects-working).
 
 To use the components in the form designer, open the packages in [Libs/Intelligence/Packages](./Libs/Intelligence/Packages), build `IntelligenceComponents`, then install `dclIntelligenceComponents`. They appear on the **Intelligence** page of the palette. The packages support Delphi 11, 12 and 13. They need the [PasDantic](https://github.com/geoffsmith82/PasDantic) library on the search path.
@@ -163,23 +182,25 @@ TIntelligenceVoiceChat is built on these classes, which can also be used without
 
 ### Project Supports LLM Features
 
-| Provider | Streaming | Vision Support | Function Calling | Structured Outputs | Image Generation | Audio Output |
-|----------|:---------:|:--------------:|:----------------:|:------------------:|:----------------:|:------------:|
-| **OpenAI**               | ✔ | ✔   | ✔   | ✔   | ✔ % | ✔ % |
-| **Azure OpenAI Service** | ✔ | ✔   | ✔   | ✔   |     |     |
-| **Anthropic's Claude**   | ✔ | ✔   | ✔   | ✔   |     |     |
-| **Google's Gemini**      | ✔ | ✔   | ✔   | ✔   | ✔ % |     |
-| **xAI's Grok**           | ✔ | ✔   | ✔   | ✔   | ✔ % |     |
-| **Mistral**              | ✔ | ✔   | ✔   | ✔   |     |     |
-| **Groq**                 | ✔ | ✔ # | ✔   | ✔ + |     |     |
-| **DeepSeek**             | ✔ | ✔ # | ✔   | *   |     |     |
-| **OpenRouter**           | ✔ | ✔ # | ✔ # | ✔ # |     |     |
-| **Hugging Face**         | ✔ | ✔ # | ✔ # |     |     |     |
-| **Ollama** (local)       | ✔ | ✔ # | ✔ # |     |     |     |
+| Provider | Streaming | Vision Support | PDF Documents | Function Calling | Structured Outputs | Image Generation | Audio Output |
+|----------|:---------:|:--------------:|:-------------:|:----------------:|:------------------:|:----------------:|:------------:|
+| **OpenAI**               | ✔ | ✔   | ✔ ^ | ✔   | ✔   | ✔ % | ✔ % |
+| **Azure OpenAI Service** | ✔ | ✔   |     | ✔   | ✔   |     |     |
+| **Anthropic's Claude**   | ✔ | ✔   | ✔   | ✔   | ✔   |     |     |
+| **Google's Gemini**      | ✔ | ✔   | ✔   | ✔   | ✔   | ✔ % |     |
+| **xAI's Grok**           | ✔ | ✔   |     | ✔   | ✔   | ✔ % |     |
+| **Mistral**              | ✔ | ✔   | ✔   | ✔   | ✔   |     |     |
+| **Groq**                 | ✔ | ✔ # |     | ✔   | ✔ + |     |     |
+| **DeepSeek**             | ✔ | ✔ # | ✔   | ✔   | *   |     |     |
+| **OpenRouter**           | ✔ | ✔ # | ✔   | ✔ # | ✔ # |     |     |
+| **Hugging Face**         | ✔ | ✔ # |     | ✔ # |     |     |     |
+| **Ollama** (local)       | ✔ | ✔ # |     | ✔ # |     |     |     |
 
 A blank means the feature is not implemented in this project. The provider itself may still offer it.
 
  \# Depends on the model you choose. For example, Groq's default model in this project does not accept images, and only DeepSeek's `deepseek-flash` does.
+
+ ^ The `OpenAIResponses` provider also accepts Office files and web addresses. The `OpenAI` provider accepts PDF files only.
 
  % Supported via a separate class: [image generation](./Libs/ImageGeneration) or [text to speech](./Libs/TextToSpeech).
 
@@ -246,7 +267,6 @@ A blank means the feature is not implemented in this project. The provider itsel
     - Run MCP servers over HTTP, so they can be used from another computer
     - Have agents work together, by letting the [Agent](./Agent) example hand tasks to other agents
   - Language models
-    - Send PDF files and other documents to any provider that accepts them
     - Keep track of tokens used and what they cost
     - Add more providers, such as AWS Bedrock, Cohere and Together AI
   - Python
