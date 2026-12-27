@@ -278,6 +278,10 @@ Some projects look for a library in a folder on my computer, such as `C:\Program
  - [Picovoice Porcupine](https://github.com/Picovoice/porcupine) for VoiceDetection. Copy its DLL, `porcupine_params.pv` and a keyword file (`.ppn`) next to the program.
 
 ### Tools used to create example projects
- - https://github.com/PKGeorgiev/Delphi-JsonToDelphiClass
- - [Fiddler](https://www.fiddler.com)
- - XML Data Binder in Delphi
+ - [Delphi](https://www.embarcadero.com/products/delphi), including these built-in tools:
+   - XML Data Binding Wizard, for the Bureau of Meteorology weather forecast in the Weather project
+   - Type Library importer, for the Windows speech engine
+   - [DUnitX](https://github.com/VSoftTechnologies/DUnitX), for the [tests](./Tests)
+ - [JsonToDelphiClass](https://github.com/PKGeorgiev/Delphi-JsonToDelphiClass) - creates Delphi classes from sample JSON
+ - [Fiddler](https://www.telerik.com/fiddler) - shows the requests sent to each API and the replies
+ - [Claude Code](https://claude.com/product/claude-code) - AI coding assistant, used for some of the code, tests and documentation
