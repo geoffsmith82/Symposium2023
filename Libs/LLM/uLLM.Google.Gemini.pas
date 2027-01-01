@@ -258,7 +258,10 @@ begin
         FunctionDeclObject.AddPair('name', FuncDesc.Name);
         FunctionDeclObject.AddPair('description', FuncDesc.Description);
         // Gemini expects parameters directly in the 'parameters' field using OpenAPI schema
-        FunctionDeclObject.AddPair('parameters', FuncDesc.Parameters.Clone as TJSONObject);
+        if FuncDesc.FreeSchema then
+          FunctionDeclObject.AddPair('parametersJsonSchema', FuncDesc.Parameters.Clone as TJSONObject)
+        else
+          FunctionDeclObject.AddPair('parameters', FuncDesc.Parameters.Clone as TJSONObject);
 
         FuncDeclarationsArray.AddElement(FunctionDeclObject);
       except

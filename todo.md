@@ -79,6 +79,10 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so
 - [x] **MCP revisions 2025-11-25 and 2026-07-28** (2027-01-02) — in `MCP.BaseService.pas`, for local (stdio) servers; older clients get the same answers as before. A service sets how long its lists may be kept in `GetCaching`. Not built: change notifications (`subscriptions/listen`), tasks, questions to the user during a tool
 - [x] **MCP tool arguments are checked** (2027-01-02) — a missing or wrong argument gives an error that the AI can correct; the tool used to run with an empty value or 0
+- [x] **MCP client** (2027-01-02) — `TIntelligenceMCPServer` gives a chat the tools of an MCP server, old or new revision, with any provider; `MCP.Client.pas` is the class below it. Tested with the weather server and a made-up key, and with servers written for the tests
+- [x] **MCP client live** (2027-01-02) — works in IntelligenceDemo with OpenAI and the weather server. One 403 from the weather service did not come back
+- [ ] **Try the MCP client with a server that somebody else wrote** (needs Node.js or uv)
+- [ ] **MCP client: what is left** — resources and prompts, macOS and Linux, servers over HTTP
 - [ ] **Try the MCP server with an AI application** that uses revision 2026-07-28 — so far only requests written for the tests
 - [x] **Live speech to text component** (2027-01-01) — `TIntelligenceLiveSpeechToText` with Deepgram, AssemblyAI and Rev AI, in the voice chat package, and `LiveSpeechDemo`. The recognition classes share one socket class (`uWebSocketSpeechRecognition.pas`) and report partial text. Their queue has no limit any more: a slow connection could block the microphone and hang the program when it closed
 - [x] **Live speech to text with the real services** (2027-01-01) — the user talked to Deepgram, AssemblyAI and Rev AI in `LiveSpeechDemo`, and all three worked

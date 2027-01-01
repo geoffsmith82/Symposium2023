@@ -97,6 +97,9 @@
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Providers.Builtin.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Connection.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Chat.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.MCP.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.Process.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Embeddings.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.pas"/>
         <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>

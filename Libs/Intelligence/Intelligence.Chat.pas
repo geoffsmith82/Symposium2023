@@ -143,6 +143,8 @@ type
     procedure AppendHistory(const ARole, AContent: string; const AAttachments: TArray<TIntelligenceAttachment>);
     procedure DoExecute(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
     function ParseStructured(ASchemaClass: TClass; const AContent: string): TObject;
+  protected
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -195,7 +197,8 @@ type
     // Function-calling: these belong to this component. Others that share the
     // connection neither see them nor clash with their names, and changing
     // provider keeps them. A component without any uses those registered on
-    // Connection.LLM.Functions.
+    // Connection.LLM.Functions. Pass a TIntelligenceMCPServer to offer the
+    // tools of an MCP server.
     procedure RegisterFunctions(const AInstance: TObject);
     procedure RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
     property History: TObjectList<TIntelligenceChatMessage> read FHistory;
@@ -440,6 +443,19 @@ begin
   LRec := Default(TRecordedFunction);
   LRec.Instance := AInstance;
   FRecordedFunctions.Add(LRec);
+  if AInstance is TComponent then
+    TComponent(AInstance).FreeNotification(Self);
+end;
+
+procedure TIntelligenceChat.Notification(AComponent: TComponent; Operation: TOperation);
+var
+  I: Integer;
+begin
+  inherited;
+  if (Operation = opRemove) and Assigned(FRecordedFunctions) then
+    for I := FRecordedFunctions.Count - 1 downto 0 do
+      if FRecordedFunctions[I].Instance = AComponent then
+        FRecordedFunctions.Delete(I);
 end;
 
 procedure TIntelligenceChat.RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
@@ -460,14 +476,19 @@ function TIntelligenceChat.BuildFunctions(ALLM: TBaseLLM): TFunctionRegistry;
 var
   LRec: TRecordedFunction;
   LSchema: TJSONObject;
+  LSources: Boolean;
 begin
   if FRecordedFunctions.Count = 0 then
     Exit(nil);
 
   Result := ALLM.NewFunctionRegistry;
   try
+    // Those of servers last, so that they cannot take a name of the program's
+    for LSources := False to True do
     for LRec in FRecordedFunctions do
     begin
+      if IsFunctionSource(LRec.Instance) <> LSources then
+        Continue;
       if Assigned(LRec.Handler) then
       begin
         // TFunctionRegistry takes ownership of the schema

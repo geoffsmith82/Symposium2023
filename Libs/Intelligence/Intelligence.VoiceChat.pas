@@ -87,6 +87,8 @@ type
     procedure SessionUserSpeaking(Sender: TObject; ASpeaking: Boolean);
     procedure SessionAudio(Sender: TObject; const AData: TBytes);
     procedure SessionFunctionCall(Sender: TObject; const AName, AArguments, AResult: string);
+  protected
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -103,7 +105,8 @@ type
     // OnStopped.
     procedure SendAudio(const AData: TBytes);
 
-    // Functions that the assistant may call; used from the next Start
+    // Functions that the assistant may call; used from the next Start. Pass a
+    // TIntelligenceMCPServer to offer the tools of an MCP server.
     procedure RegisterFunctions(const AInstance: TObject);
     procedure RegisterFunction(const AName, ADescription, ASchemaJSON: string; const AHandler: TFunctionHandler);
 
@@ -208,7 +211,7 @@ begin
   FVolume.Free;
   FSession.Free; // no events while being freed
   FEarlierSession.Free;
-  FFunctions.Free;
+  FreeAndNil(FFunctions); // Notification still looks at it
   FInstructions.Free;
   inherited;
 end;
@@ -324,6 +327,19 @@ begin
   LFunction := Default(TRecordedFunction);
   LFunction.Instance := AInstance;
   FFunctions.Add(LFunction);
+  if AInstance is TComponent then
+    TComponent(AInstance).FreeNotification(Self);
+end;
+
+procedure TIntelligenceVoiceChat.Notification(AComponent: TComponent; Operation: TOperation);
+var
+  I: Integer;
+begin
+  inherited;
+  if (Operation = opRemove) and Assigned(FFunctions) then
+    for I := FFunctions.Count - 1 downto 0 do
+      if FFunctions[I].Instance = AComponent then
+        FFunctions.Delete(I);
 end;
 
 procedure TIntelligenceVoiceChat.RegisterFunction(const AName, ADescription, ASchemaJSON: string;
@@ -343,9 +359,14 @@ procedure TIntelligenceVoiceChat.AddFunctions(ARegistry: TFunctionRegistry);
 var
   LFunction: TRecordedFunction;
   LSchema: TJSONValue;
+  LSources: Boolean;
 begin
+  // Those of servers last, so that they cannot take a name of the program's
+  for LSources := False to True do
   for LFunction in FFunctions do
   begin
+    if IsFunctionSource(LFunction.Instance) <> LSources then
+      Continue;
     if not Assigned(LFunction.Handler) then
     begin
       ARegistry.RegisterFunctions(LFunction.Instance);

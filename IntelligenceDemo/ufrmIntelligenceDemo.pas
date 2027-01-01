@@ -18,9 +18,12 @@ uses
   Vcl.StdCtrls,
   Vcl.ExtCtrls,
   Vcl.ComCtrls,
+  Vcl.Dialogs,
   uLLM,
+  MCP.Client,
   Intelligence.Connection,
-  Intelligence.Chat;
+  Intelligence.Chat,
+  Intelligence.MCP;
 
 type
   TfrmIntelligenceDemo = class(TForm)
@@ -29,6 +32,7 @@ type
     cboProvider: TComboBox;
     chkStreaming: TCheckBox;
     btnKeys: TButton;
+    btnMCP: TButton;
     btnClear: TButton;
     mmoChat: TMemo;
     pnlBottom: TPanel;
@@ -37,6 +41,8 @@ type
     statBar: TStatusBar;
     IntelligenceConnection1: TIntelligenceConnection;
     IntelligenceChat1: TIntelligenceChat;
+    IntelligenceMCPServer1: TIntelligenceMCPServer;
+    dlgMCPServer: TOpenDialog;
     procedure FormCreate(Sender: TObject);
     procedure cboProviderChange(Sender: TObject);
     procedure chkStreamingClick(Sender: TObject);
@@ -47,6 +53,11 @@ type
     procedure IntelligenceChat1Response(Sender: TObject; const AResponse: TChatResponse);
     procedure IntelligenceChat1Error(Sender: TObject; AException: Exception);
     procedure IntelligenceChat1BusyChanged(Sender: TObject);
+    procedure btnMCPClick(Sender: TObject);
+    procedure IntelligenceMCPServer1Opened(Sender: TObject);
+    procedure IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);
+    procedure IntelligenceMCPServer1ApproveCall(Sender: TObject; const ATool: TMCPTool;
+      const AArguments: string; var AAllow: Boolean);
   private
     procedure AppendText(const AText: string);
   end;
@@ -66,6 +77,63 @@ begin
   TIntelligenceConnection.GetProviderNames(cboProvider.Items);
   cboProvider.ItemIndex := cboProvider.Items.IndexOf(IntelligenceConnection1.Provider);
   chkStreaming.Checked := IntelligenceChat1.Streaming;
+  // The chat has its tools whenever the server is open
+  IntelligenceChat1.RegisterFunctions(IntelligenceMCPServer1);
+end;
+
+// The tools of any MCP server that is a program on this computer, such as
+// WeatherMCPService in the MCP folder
+procedure TfrmIntelligenceDemo.btnMCPClick(Sender: TObject);
+begin
+  if IntelligenceMCPServer1.Active then
+  begin
+    IntelligenceMCPServer1.Close;
+    btnMCP.Caption := 'MCP server...';
+    statBar.SimpleText := 'The MCP server is closed';
+    Exit;
+  end;
+  if not dlgMCPServer.Execute then
+    Exit;
+  IntelligenceMCPServer1.Command := dlgMCPServer.FileName;
+  statBar.SimpleText := 'Starting the MCP server...';
+  btnMCP.Enabled := False;
+  try
+    IntelligenceMCPServer1.OpenInBackground;
+  except
+    btnMCP.Enabled := True;
+    raise;
+  end;
+end;
+
+procedure TfrmIntelligenceDemo.IntelligenceMCPServer1Opened(Sender: TObject);
+var
+  LTool: TMCPTool;
+begin
+  btnMCP.Enabled := True;
+  btnMCP.Caption := 'Close server';
+  AppendText(Format('[%s is open, revision %s. Its tools:]' + sLineBreak,
+    [IntelligenceMCPServer1.ServerName, IntelligenceMCPServer1.ProtocolVersion]));
+  for LTool in IntelligenceMCPServer1.Tools do
+    AppendText('  ' + LTool.Name + ' - ' + LTool.Description + sLineBreak);
+  AppendText(sLineBreak);
+  statBar.SimpleText := 'The assistant can use the tools of ' + IntelligenceMCPServer1.ServerName;
+end;
+
+procedure TfrmIntelligenceDemo.IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);
+begin
+  btnMCP.Enabled := True;
+  AppendText('[error] ' + AException.Message + sLineBreak + sLineBreak);
+  statBar.SimpleText := 'The MCP server was not opened';
+end;
+
+procedure TfrmIntelligenceDemo.IntelligenceMCPServer1ApproveCall(Sender: TObject;
+  const ATool: TMCPTool; const AArguments: string; var AAllow: Boolean);
+begin
+  AAllow := MessageDlg(Format('The assistant wants to use a tool of %s:' + sLineBreak + sLineBreak +
+    '%s' + sLineBreak + '%s' + sLineBreak + sLineBreak + 'Allow it?',
+    [IntelligenceMCPServer1.ServerName, ATool.Name, AArguments]), mtConfirmation, [mbYes, mbNo], 0, mbNo) = mrYes;
+  if AAllow then
+    AppendText('[used ' + ATool.Name + '] ');
 end;
 
 procedure TfrmIntelligenceDemo.cboProviderChange(Sender: TObject);

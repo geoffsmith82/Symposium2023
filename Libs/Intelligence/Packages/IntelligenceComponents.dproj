@@ -91,6 +91,9 @@
         <DCCReference Include="..\Intelligence.Embeddings.pas"/>
         <DCCReference Include="..\Intelligence.Images.pas"/>
         <DCCReference Include="..\Intelligence.Speech.pas"/>
+        <DCCReference Include="..\Intelligence.MCP.pas"/>
+        <DCCReference Include="..\..\MCP\MCP.Client.pas"/>
+        <DCCReference Include="..\..\MCP\MCP.Client.Process.pas"/>
         <DCCReference Include="..\..\Audio\uAudioPlayer.pas"/>
         <DCCReference Include="..\..\TextToSpeech\uTTS.pas"/>
         <DCCReference Include="..\..\TextToSpeech\uTTS.OpenAI.pas"/>

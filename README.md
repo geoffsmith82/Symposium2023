@@ -30,7 +30,7 @@ The example programs below is an attempt to demonstrate the capabilities availab
 
 #### Chat and language models
   - [IntelligenceDemo](./IntelligenceDemo)
-    - Chat with any of the supported LLM providers using the [Delphi components](#delphi-components). You can change provider in the middle of a conversation. There are VCL and [FMX](./IntelligenceDemo/FMX) versions.
+    - Chat with any of the supported LLM providers using the [Delphi components](#delphi-components). You can change provider in the middle of a conversation, and the VCL version can use the tools of an MCP server. There are VCL and [FMX](./IntelligenceDemo/FMX) versions.
   - [DelphiChatGPT](./DelphiChatGPT)
     - Write questions to ChatGPT and have it speak the answer.
     ![image](./DelphiChatGPT/delphichatgpt.png)
@@ -111,6 +111,7 @@ The [Intelligence components](./Libs/Intelligence) let you add AI features to an
 | **TIntelligenceSpeechToText** | Transcribes an audio file. | `Transcribe`, `TranscribeSync`, `Cancel` | `OnTranscription`, `OnCancelled` |
 | **TIntelligenceLiveSpeechToText** | Writes down what is said into the microphone, while it is being said. | `Start`, `Stop`, `SendAudio` | `OnPartialText`, `OnText`, `OnStopped` |
 | **TIntelligenceVoiceChat** | Holds a spoken conversation, using the microphone and speakers. Can call Delphi functions. | `Start`, `Stop`, `SendText`, `Interrupt` | `OnStarted`, `OnStopped`, `OnTranscript` |
+| **TIntelligenceMCPServer** | Lets a chat use the tools of an MCP server. Windows only so far. | `Open`, `OpenInBackground`, `Close`, `CallTool` | `OnApproveCall`, `OnOpened`, `OnError` |
 
 The components are non-visual and work in VCL, FMX and console applications. TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText work on Windows, macOS and iOS, but not yet on Android or Linux. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
 
@@ -228,6 +229,27 @@ end;
 A model that thinks before it answers may also stop at the `Stop` text in its thoughts, and then answer nothing. Groq's `gpt-oss` models do this.
 
 A `Temperature` of -1, the default, leaves the choice to the provider. 0 asks for the most predictable answer. With `TBaseLLM`, call `SettingProblem` to find out beforehand whether a setting will be sent.
+
+#### Tools of MCP servers
+
+TIntelligenceMCPServer gives a chat the tools of any [MCP](https://modelcontextprotocol.io) server that runs as a program on this computer. It works with every chat provider that supports functions, and with TIntelligenceVoiceChat.
+
+```delphi
+MCPServer.Command := 'C:\Servers\WeatherMCPService.exe';
+MCPServer.OnApproveCall := AskTheUser;
+MCPServer.Open;
+Chat.RegisterFunctions(MCPServer);
+```
+
+For a server that npm or uv installs, set `Command` to `npx` or `uvx` and put the rest in `Arguments`, one on each line. `OpenInBackground` does not hold up the program while such a server is downloaded.
+
+The model decides which tools to call, and text that it reads may mislead it. Each call therefore needs the approval of `OnApproveCall`, which gets the tool and its arguments. `Approval` can leave out tools that only read, but it is the server that says which those are. `AllowedTools` limits the tools that the chat gets.
+
+The server does not get all environment variables of your program, as there may be secrets among them. Add what it needs to `Environment`. For keys, use `StoredKeys`: `WEATHER_API_KEY=name` passes on the key with that name in the ApiKeyStore.
+
+In a voice chat a tool runs in the main thread, so the program does not respond until it is done. Set `TimeLimit` to keep that short.
+
+Only tools are supported, not the resources and prompts of a server. To use a server without a chat, see [TMCPClient](./Libs/MCP/MCP.Client.pas).
 
 #### When a provider is busy
 A request of any component except TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every provider of the components, and for chat streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `MaxRetries` of `TBaseLLM`, `TBaseImageGeneration`, `TBaseTextToSpeech`, `TBaseSpeechToText` or `TEmbeddingService`) to change the number, or to 0 to turn it off.
@@ -383,7 +405,7 @@ For a file that has to work on more than one computer, set `TLinuxApiKeyStore.Sh
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
   - Agents and tools
-    - Use MCP servers from a Delphi application, as well as creating them
+    - Use MCP servers on macOS and Linux, and those on other computers
     - Run MCP servers over HTTP, so they can be used from another computer
     - Have agents work together, by letting the [Agent](./Agent) example hand tasks to other agents
   - Language models

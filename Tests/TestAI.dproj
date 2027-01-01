@@ -195,6 +195,10 @@
         <DCCReference Include="Test.ChatFunctions.pas"/>
         <DCCReference Include="Test.TokenUsage.pas"/>
         <DCCReference Include="Test.Cancel.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.Process.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.MCP.pas"/>
+        <DCCReference Include="Test.MCP.Client.pas"/>
         <DCCReference Include="Test.ImageRequests.pas"/>
         <DCCReference Include="Test.SpeechRequests.pas"/>
         <DCCReference Include="Test.EmbeddingRequests.pas"/>

@@ -135,6 +135,22 @@ $g.FillRectangle($inkBrush, 11, 17, 2, 4)
 $g.FillRectangle($inkBrush, 8, 21, 8, 2)
 $g.Dispose(); Save-Bmp $bmp 'speechtotext.bmp'; $bmp.Dispose()
 
+# --- TIntelligenceMCPServer: server with a spanner's worth of tools plugged in ---
+$bmp, $g = New-Canvas
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$ambBrush = New-Object System.Drawing.SolidBrush $accent2
+$inkBrush = New-Object System.Drawing.SolidBrush $ink
+# two units of the server, each with a light
+$g.FillRectangle($accentBrush, 2, 2, 20, 6)
+$g.FillRectangle($accentBrush, 2, 10, 20, 6)
+$g.FillRectangle($ambBrush, 17, 4, 2, 2)
+$g.FillRectangle($ambBrush, 17, 12, 2, 2)
+# the line to three tools
+$g.FillRectangle($inkBrush, 11, 16, 2, 3)
+$g.FillRectangle($inkBrush, 4, 18, 16, 2)
+foreach ($x in 3, 10, 17) { $g.FillRectangle($inkBrush, $x, 19, 4, 4) }
+$g.Dispose(); Save-Bmp $bmp 'mcpserver.bmp'; $bmp.Dispose()
+
 # --- TIntelligenceVoiceChat: speech bubble with a sound wave ---
 # In a package of its own: voicechat.rc, IntelligenceVoiceChat.dcr
 $bmp, $g = New-Canvas

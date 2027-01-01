@@ -48,6 +48,15 @@ object frmIntelligenceDemo: TfrmIntelligenceDemo
       TabOrder = 1
       OnClick = chkStreamingClick
     end
+    object btnMCP: TButton
+      Left = 424
+      Top = 7
+      Width = 108
+      Height = 25
+      Caption = 'MCP server...'
+      TabOrder = 4
+      OnClick = btnMCPClick
+    end
     object btnClear: TButton
       Left = 540
       Top = 7
@@ -114,6 +123,20 @@ object frmIntelligenceDemo: TfrmIntelligenceDemo
   object IntelligenceConnection1: TIntelligenceConnection
     Provider = 'OpenAI'
     Left = 48
+    Top = 96
+  end
+  object IntelligenceMCPServer1: TIntelligenceMCPServer
+    OnApproveCall = IntelligenceMCPServer1ApproveCall
+    OnOpened = IntelligenceMCPServer1Opened
+    OnError = IntelligenceMCPServer1Error
+    Left = 240
+    Top = 96
+  end
+  object dlgMCPServer: TOpenDialog
+    Filter = 'Programs|*.exe;*.cmd;*.bat'
+    Options = [ofHideReadOnly, ofFileMustExist, ofEnableSizing]
+    Title = 'Which MCP server?'
+    Left = 336
     Top = 96
   end
   object IntelligenceChat1: TIntelligenceChat

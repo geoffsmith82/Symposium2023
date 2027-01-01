@@ -24,11 +24,23 @@ type
     Handler: TFunctionHandler; // set instead of Method for anonymous tools
     Description: string;
     Parameters: TJSONObject;
+    // The schema comes from elsewhere, and may use any part of JSON Schema.
+    // Providers accept less than that in strict mode, or in their own dialect.
+    FreeSchema: Boolean;
     constructor Create(const AName, ADescription: string; const AParameters: TJSONObject);
     destructor Destroy; override;
   end;
 
   TFunctionLogProc = reference to procedure(const AMessage: string);
+
+  TFunctionRegistry = class;
+
+  // An object that has functions of its own to add, such as those of an MCP
+  // server. Pass it to RegisterFunctions.
+  IFunctionSource = interface
+    ['{5B0C4D0E-7C5D-4B0B-9C56-5B3C8E0A3F21}']
+    procedure AddFunctionsTo(ARegistry: TFunctionRegistry);
+  end;
 
   TFunctionRegistry = class
   protected
@@ -54,16 +66,18 @@ type
     destructor Destroy; override;
     // Registers every method of AInstance that carries [FunctionDescription].
     // The wire name is the method name, or [FunctionName('...')] if present.
+    // When AInstance is an IFunctionSource, it registers its own.
     procedure RegisterFunctions(const AInstance: TObject); virtual;
     // Registers a single method by code pointer. Raises if the pointer does
     // not match a method with RTTI on AInstance's class.
     procedure RegisterFunction(const Func: Pointer; const Instance: TObject); overload; virtual;
     // Registers an anonymous handler with an explicit JSON-schema parameters
     // object (ownership of AParametersSchema transfers to the registry).
-    procedure RegisterFunction(const AName, ADescription: string; AParametersSchema: TJSONObject; const AHandler: TFunctionHandler); overload;
+    procedure RegisterFunction(const AName, ADescription: string; AParametersSchema: TJSONObject; const AHandler: TFunctionHandler; AFreeSchema: Boolean = False); overload;
     procedure InvokeFunction(const JSONObject: TJSONObject; out ReturnValue: string); virtual;
     function GetAvailableFunctionsJSON(UseStrict: Boolean = True): TJSONArray; virtual;
     function Count: Integer;
+    function Contains(const AName: string): Boolean;
     property OnLog: TFunctionLogProc read FOnLog write FOnLog;
     // Runs before each function that the model calls. Raise an exception in it
     // to prevent the call.
@@ -72,11 +86,19 @@ type
 
   TFunctionRegistryClass = class of TFunctionRegistry;
 
+// AObject may be nil
+function IsFunctionSource(AObject: TObject): Boolean;
+
 implementation
 
 uses
   PasDantic.SchemaGenerator,
   uLLM;
+
+function IsFunctionSource(AObject: TObject): Boolean;
+begin
+  Result := Assigned(AObject) and Assigned(AObject.GetInterfaceEntry(IFunctionSource));
+end;
 
 { TFunctionDescription }
 
@@ -94,6 +116,11 @@ begin
 end;
 
 { TFunctionRegistry }
+
+function TFunctionRegistry.Contains(const AName: string): Boolean;
+begin
+  Result := FMethods.ContainsKey(AName);
+end;
 
 function TFunctionRegistry.Count: Integer;
 begin
@@ -158,7 +185,13 @@ var
   MethodRtti: TRttiMethod;
   Attr: TCustomAttribute;
   LFound: Boolean;
+  LSource: IFunctionSource;
 begin
+  if AInstance.GetInterface(IFunctionSource, LSource) then
+  begin
+    LSource.AddFunctionsTo(Self);
+    Exit;
+  end;
   Context := TRttiContext.Create;
   try
     Typ := Context.GetType(AInstance.ClassType);
@@ -205,7 +238,7 @@ begin
     [Instance.ClassName]);
 end;
 
-procedure TFunctionRegistry.RegisterFunction(const AName, ADescription: string; AParametersSchema: TJSONObject; const AHandler: TFunctionHandler);
+procedure TFunctionRegistry.RegisterFunction(const AName, ADescription: string; AParametersSchema: TJSONObject; const AHandler: TFunctionHandler; AFreeSchema: Boolean);
 var
   LInfo: TFunctionDescription;
 begin
@@ -216,6 +249,7 @@ begin
   end;
   LInfo := TFunctionDescription.Create(AName, ADescription, AParametersSchema);
   LInfo.Handler := AHandler;
+  LInfo.FreeSchema := AFreeSchema;
   AddDescription(LInfo);
 end;
 
@@ -628,7 +662,8 @@ begin
         // objects, so it can only be claimed for one that has neither. False
         // is sent explicitly: the Responses API assumes strict otherwise.
         if UseStrict then
-          ToolObject.AddPair('strict', TJSONBool.Create(MeetsStrictRules(FuncDesc.Parameters)));
+          ToolObject.AddPair('strict', TJSONBool.Create(
+            not FuncDesc.FreeSchema and MeetsStrictRules(FuncDesc.Parameters)));
         ToolObject.AddPair('parameters', FuncDesc.Parameters.Clone as TJSONObject);
 
         FunctionJSON := TJSONObject.Create;
