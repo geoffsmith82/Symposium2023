@@ -102,7 +102,7 @@ The [Intelligence components](./Libs/Intelligence) let you add AI features to an
 | **TIntelligenceConnection** | Selects the provider and its settings. The other components link to it. | `Open`, `GetModels` | `OnBeforeConnect`, `OnAfterConnect` |
 | **TIntelligenceChat** | Chat with history, streaming, function calling, images, documents and structured output. | `Send`, `Ask`, `SendStructured`, `AddUserDocument` | `OnResponse`, `OnChunk`, `OnStructuredResponse` |
 | **TIntelligenceEmbeddings** | Turns text into embeddings. | `Embed`, `EmbedSync` | `OnEmbeddings` |
-| **TIntelligenceImageGen** | Generates images from a prompt. | `Generate`, `GenerateSync` | `OnImages` |
+| **TIntelligenceImageGen** | Generates images from a prompt. | `Generate`, `GenerateSync`, `Cancel` | `OnImages`, `OnCancelled` |
 | **TIntelligenceTextToSpeech** | Speaks text or saves the speech to a file. | `Speak`, `SpeakSync`, `GetVoices` | `OnSpeech`, `OnFinishedPlaying` |
 | **TIntelligenceSpeechToText** | Transcribes an audio file. | `Transcribe`, `TranscribeSync` | `OnTranscription` |
 | **TIntelligenceVoiceChat** | Holds a spoken conversation, using the microphone and speakers. Can call Delphi functions. | `Start`, `Stop`, `SendText`, `Interrupt` | `OnStarted`, `OnStopped`, `OnTranscript` |
@@ -204,7 +204,7 @@ A model that thinks before it answers may also stop at the `Stop` text in its th
 A `Temperature` of -1, the default, leaves the choice to the provider. 0 asks for the most predictable answer. With `TBaseLLM`, call `SettingProblem` to find out beforehand whether a setting will be sent.
 
 #### When a provider is busy
-A chat request that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every chat provider, streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `TBaseLLM.MaxRetries`) to change the number, or to 0 to turn it off.
+A chat or image request that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every chat and image provider, and for chat streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `MaxRetries` of `TBaseLLM` or `TBaseImageGeneration`) to change the number, or to 0 to turn it off.
 
 These fail straight away:
 
@@ -216,7 +216,9 @@ These fail straight away:
 #### Cancelling and time limits
 `TIntelligenceChat.Cancel` stops the request in flight with every provider, streamed or not. Retries stop, and no more functions are called. `OnCancelled` fires when it has stopped, usually within a fraction of a second, and no `OnChunk` or `OnResponse` comes after `Cancel`. The question is taken out of the history. Synchronous calls such as `Ask` raise `EIntelligenceCancelled`.
 
-`TIntelligenceConnection.TimeLimit` is the longest a reply may take, in seconds. It covers the whole reply, with its retries and function calls. When the time is up, `OnError` gets an `ELLMTimeLimit`. At 0, the default, only a server that stays silent for a long time makes a request fail.
+`TIntelligenceImageGen.Cancel` does the same for images: it stops every request started with `Generate`, `OnCancelled` fires for each, and no `OnImages` follows. With Replicate, which charges for as long as a model runs, the model is told to stop as well.
+
+`TIntelligenceConnection.TimeLimit` is the longest a reply or an image may take, in seconds. It covers the whole reply, with its retries and function calls. When the time is up, `OnError` gets an `ELLMTimeLimit`. At 0, the default, only a server that stays silent for a long time makes a request fail.
 
 - A function of your program that is already running is not broken off.
 - The provider may still charge for a request it had started on. Its cost is not known, so `TryGetTotalCost` returns False until `ResetUsage`.

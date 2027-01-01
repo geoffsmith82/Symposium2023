@@ -93,6 +93,7 @@
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
         <DCCReference Include="..\..\uLLM.pas"/>
+        <DCCReference Include="..\..\uAIRequest.pas"/>
         <DCCReference Include="..\..\uLLM.Functions.pas"/>
         <DCCReference Include="..\..\uAttributes.pas"/>
         <DCCReference Include="..\uLLM.OpenAI.Responses.Types.pas"/>

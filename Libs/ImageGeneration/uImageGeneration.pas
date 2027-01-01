@@ -5,6 +5,7 @@ interface
 uses
   System.Classes,
   System.Generics.Collections,
+  uAIRequest,
   uDALLe2.DTO
   ;
 
@@ -59,11 +60,20 @@ type
   TBaseImageGeneration = class abstract
   protected
     FAPIKey : string;
+    // Send requests with this, so that they can be cancelled and are tried
+    // again when the provider is busy
+    FRequests: TRequestRunner;
     FModelInfo : TObjectList<TImageModelInfo>;
     FAspect: TImageAspect;
     FSeed: Integer;
     FStyle: string;
     FNegativePrompt: string;
+    function GetMaxRetries: Integer;
+    procedure SetMaxRetries(AValue: Integer);
+    function GetTimeLimit: Integer;
+    procedure SetTimeLimit(AValue: Integer);
+    function GetOnLog: TOnLog;
+    procedure SetOnLog(const AValue: TOnLog);
     function GetModelInfo: TObjectList<TImageModelInfo>; virtual; abstract;
     // Adds one model to FModelInfo and returns it, so providers building a
     // static list do not each repeat the boilerplate.
@@ -91,6 +101,14 @@ type
     property Style: string read FStyle write FStyle;
     // Elements to avoid. Empty omits it.
     property NegativePrompt: string read FNegativePrompt write FNegativePrompt;
+
+    // How often to try again when the provider is busy. 0 turns it off.
+    property MaxRetries: Integer read GetMaxRetries write SetMaxRetries;
+    // The longest Generate may take, in seconds, before it raises
+    // ELLMTimeLimit. 0: no limit but that of each provider's class.
+    property TimeLimit: Integer read GetTimeLimit write SetTimeLimit;
+    // Tells of each retry. Fires in the thread that Generate runs in.
+    property OnLog: TOnLog read GetOnLog write SetOnLog;
   end;
 
 // '1:1', '3:2', ... for the APIs that take a ratio string. iaDefault gives ''.
@@ -235,6 +253,7 @@ end;
 constructor TBaseImageGeneration.Create(const APIKey: string);
 begin
   FAPIKey := APIKey;
+  FRequests := TRequestRunner.Create;
   FModelInfo := TObjectList<TImageModelInfo>.Create;
   FAspect := iaDefault;
   FSeed := -1;
@@ -243,7 +262,38 @@ end;
 destructor TBaseImageGeneration.Destroy;
 begin
   FreeAndNil(FModelInfo);
+  FreeAndNil(FRequests);
   inherited;
+end;
+
+function TBaseImageGeneration.GetMaxRetries: Integer;
+begin
+  Result := FRequests.MaxRetries;
+end;
+
+procedure TBaseImageGeneration.SetMaxRetries(AValue: Integer);
+begin
+  FRequests.MaxRetries := AValue;
+end;
+
+function TBaseImageGeneration.GetTimeLimit: Integer;
+begin
+  Result := FRequests.TimeLimit;
+end;
+
+procedure TBaseImageGeneration.SetTimeLimit(AValue: Integer);
+begin
+  FRequests.TimeLimit := AValue;
+end;
+
+function TBaseImageGeneration.GetOnLog: TOnLog;
+begin
+  Result := FRequests.OnLog;
+end;
+
+procedure TBaseImageGeneration.SetOnLog(const AValue: TOnLog);
+begin
+  FRequests.OnLog := AValue;
 end;
 
 function TBaseImageGeneration.AddModelInfo(const AName, AVersion: string;

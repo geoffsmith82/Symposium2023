@@ -11,6 +11,7 @@ uses
   ApiKeyStore.Windows in '..\..\..\ApiKeyStore\ApiKeyStore.Windows.pas',
   uAttributes in '..\..\uAttributes.pas',
   uLLM in '..\..\uLLM.pas',
+  uAIRequest in '..\..\uAIRequest.pas',
   uLLM.Functions in '..\..\uLLM.Functions.pas',
   uLLM.OpenAI.Responses.Types in '..\uLLM.OpenAI.Responses.Types.pas',
   uLLM.OpenAI.Responses in '..\uLLM.OpenAI.Responses.pas',

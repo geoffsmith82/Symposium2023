@@ -20,6 +20,7 @@ uses
   uEngineManager in '..\Libs\uEngineManager.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
+  uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
   uLLM.Replicate in '..\Libs\LLM\uLLM.Replicate.pas',
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',

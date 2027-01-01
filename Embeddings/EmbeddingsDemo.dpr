@@ -7,6 +7,7 @@ uses
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
+  uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   udmEmbeddings in 'udmEmbeddings.pas' {dmEmbeddings: TDataModule},
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',

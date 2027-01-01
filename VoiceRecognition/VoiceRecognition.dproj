@@ -159,6 +159,7 @@
         </DCCReference>
         <DCCReference Include="..\Libs\LLM\uLLM.Azure.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.pas"/>
+        <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="..\Libs\uEngineManager.pas"/>
         <DCCReference Include="..\Libs\Bubble\BubbleText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uAudioRecorder.pas"/>

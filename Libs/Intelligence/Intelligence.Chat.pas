@@ -131,7 +131,6 @@ type
     FOnStructuredResponse: TIntelligenceStructuredEvent;
     FOnFunctionCall: TIntelligenceFunctionCallEvent;
     FOnLog: TIntelligenceLogEvent;
-    FOnCancelled: TNotifyEvent;
     procedure SetSystemPrompt(AValue: TStrings);
     procedure SetSettings(AValue: TIntelligenceChatSettings);
     function BuildFunctions(ALLM: TBaseLLM): TFunctionRegistry;
@@ -237,7 +236,7 @@ type
     property OnStructuredResponse: TIntelligenceStructuredEvent read FOnStructuredResponse write FOnStructuredResponse;
     property OnFunctionCall: TIntelligenceFunctionCallEvent read FOnFunctionCall write FOnFunctionCall;
     property OnLog: TIntelligenceLogEvent read FOnLog write FOnLog;
-    property OnCancelled: TNotifyEvent read FOnCancelled write FOnCancelled;
+    property OnCancelled;
     property OnError;
     property OnBusyChanged;
   end;
@@ -992,10 +991,7 @@ begin
         begin
           if LKeepHistory and (FHistory.IndexOf(LQuestion) >= 0) then
             FHistory.Remove(LQuestion);
-          if Assigned(FOnCancelled) then
-            FOnCancelled(Self);
-          if not LAsync then
-            raise EIntelligenceCancelled.Create(AError.Message);
+          HandleCancelled(AError, LAsync);
           Exit;
         end;
         HandleError(AError);

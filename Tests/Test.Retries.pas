@@ -43,6 +43,7 @@ uses
   Intelligence.Connection,
   Intelligence.Chat,
   uLLM,
+  uAIRequest,
   uLLM.OpenAI,
   uLLM.Azure,
   uLLM.Mistral,

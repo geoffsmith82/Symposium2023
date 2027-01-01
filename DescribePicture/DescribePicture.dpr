@@ -21,6 +21,7 @@ uses
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM.OpenRouter in '..\Libs\LLM\uLLM.OpenRouter.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
+  uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   uLLM.Replicate in '..\Libs\LLM\uLLM.Replicate.pas',
   uLLM.X.Ai in '..\Libs\LLM\uLLM.X.Ai.pas',
   uEngineManager in '..\Libs\uEngineManager.pas';

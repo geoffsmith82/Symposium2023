@@ -55,6 +55,7 @@ contains
   uSTT.OpenAI.Whisper.Online in '..\..\SpeechToText\uSTT.OpenAI.Whisper.Online.pas',
   uSTT.Microsoft in '..\..\SpeechToText\uSTT.Microsoft.pas',
   uLLM in '..\..\LLM\uLLM.pas',
+  uAIRequest in '..\..\LLM\uAIRequest.pas',
   uLLM.Functions in '..\..\LLM\uLLM.Functions.pas',
   uAttributes in '..\..\LLM\uAttributes.pas',
   uLLM.OpenAICompatible in '..\..\LLM\uLLM.OpenAICompatible.pas',

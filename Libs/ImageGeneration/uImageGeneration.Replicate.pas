@@ -95,6 +95,9 @@ type
   private
     FEndpoint : string;
     FPollTimeoutMs: Integer;
+    procedure StopPrediction(const AId: string);
+    function WaitForPrediction(APrediction: TPredictionInfo): string;
+    function DoGenerate(const APrompt, AModel: string): TGeneratedImagesClass;
     function DeserializePredictionInfo(const AJsonStr: string): TPredictionInfo;
     function GetPredictionDetails(const Prediction: TPredictionInfo; out IsCompleted: Boolean): string;
   protected
@@ -105,7 +108,8 @@ type
     constructor Create(const APIKey: string; const endpoint: string = 'https://api.replicate.com');
     // Replicate runs the model on demand, so a cold start can take longer than
     // the generation itself. Generate blocks for up to this long waiting for
-    // the prediction to finish, then raises. Default 120 seconds.
+    // the prediction to finish, then raises. Default 120 seconds. A TimeLimit
+    // that is longer takes its place.
     property PollTimeoutMs: Integer read FPollTimeoutMs write FPollTimeoutMs;
   end;
 
@@ -113,7 +117,9 @@ implementation
 
 uses
   System.DateUtils,
-  System.Diagnostics
+  System.Diagnostics,
+  System.Math,
+  uAIRequest
   ;
 
 constructor TJsonRepresentation.Create;
@@ -222,7 +228,7 @@ begin
       LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
 
       // Execute the request
-      LRestRequest.Execute;
+      FRequests.Execute(LRestRequest);
 
       if LRestResponse.StatusCode = 200 then
       begin
@@ -326,7 +332,85 @@ begin
   end;
 end;
 
+// Replicate charges for as long as the model runs, so stop it when nobody
+// waits for the result any more
+procedure TImageGenerationReplicate.StopPrediction(const AId: string);
+const
+  PATIENCE = 3000;
+var
+  LClient: TRESTClient;
+  LRequest: TRESTRequest;
+begin
+  try
+    LClient := TRESTClient.Create(FEndpoint);
+    try
+      LRequest := TRESTRequest.Create(LClient);
+      LRequest.Client := LClient;
+      LRequest.Timeout := PATIENCE;
+      LRequest.Method := rmPOST;
+      LRequest.Resource := '/v1/predictions/{predictionId}/cancel';
+      LRequest.AddParameter('predictionId', AId, pkURLSEGMENT);
+      LRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, pkHTTPHEADER, [poDoNotEncode]);
+      // Not through FRequests, which sends nothing more after a cancel
+      LRequest.Execute;
+    finally
+      LClient.Free; // and the request
+    end;
+  except
+    // The caller is told why it stopped; that matters more than this
+  end;
+end;
+
+// Returns the details of the finished prediction
+function TImageGenerationReplicate.WaitForPrediction(APrediction: TPredictionInfo): string;
+const
+  INTERVAL = 500;
+var
+  LStopwatch: TStopwatch;
+  LCompleted: Boolean;
+  LPatience: Integer;
+begin
+  LPatience := Max(PollTimeoutMs, FRequests.SilenceLimitMs);
+  LStopwatch := TStopwatch.StartNew;
+  try
+    repeat
+      Result := GetPredictionDetails(APrediction, LCompleted);
+      if LCompleted then
+        Exit;
+      FRequests.Wait(INTERVAL);
+    until LStopwatch.ElapsedMilliseconds > LPatience;
+  except
+    on ELLMStopped do
+    begin
+      StopPrediction(APrediction.Id);
+      raise;
+    end;
+  end;
+  StopPrediction(APrediction.Id);
+  // Running out of patience used to fall through and be treated as
+  // success, which then indexed an empty output array. Say so instead.
+  raise Exception.CreateFmt('Replicate: prediction did not finish within %d seconds',
+    [LPatience div 1000]);
+end;
+
 function TImageGenerationReplicate.Generate(const prompt: string; n: Integer; size: TDALLESize; const modelVersion: string): TGeneratedImagesClass;
+var
+  LPrompt, LModel: string;
+  LResult: TGeneratedImagesClass;
+begin
+  LPrompt := prompt;
+  LModel := modelVersion;
+  LResult := nil;
+  // It takes several requests, which share the time limit
+  FRequests.RunLimited(
+    procedure
+    begin
+      LResult := DoGenerate(LPrompt, LModel);
+    end);
+  Result := LResult;
+end;
+
+function TImageGenerationReplicate.DoGenerate(const APrompt, AModel: string): TGeneratedImagesClass;
 var
   LRestClient: TRESTClient;
   LRestRequest: TRESTRequest;
@@ -335,8 +419,6 @@ var
   LInputJSON: TJSONObject;
   LResponseString: String;
   LPrediction: TPredictionInfo;
-  LStopwatch: TStopwatch;
-  LOperationCompleted: Boolean;
   LVersion : string;
   i : Integer;
   LData: TArray<TDataClass>;
@@ -346,7 +428,7 @@ begin
   Result := nil;
   for i := 0 to ModelInfo.Count - 1 do
   begin
-    if ModelInfo[i].modelName = modelVersion then
+    if ModelInfo[i].modelName = AModel then
     begin
       LVersion := ModelInfo[i].version;
       Break;
@@ -354,7 +436,7 @@ begin
   end;
 
   if LVersion.IsEmpty then
-    raise Exception.Create('Could not find model ' + modelVersion);
+    raise Exception.Create('Could not find model ' + AModel);
 
   LRestClient := TRESTClient.Create(FEndPoint);
   try
@@ -376,7 +458,7 @@ begin
       try
         LJSONBody.AddPair('version', LVersion);
         LInputJSON := TJSONObject.Create;
-        LInputJSON.AddPair('prompt', prompt);
+        LInputJSON.AddPair('prompt', APrompt);
         // If you have other parameters like 'n' or 'size' to send with the request, add them to the InputJSON here.
         LJSONBody.AddPair('input', LInputJSON);
         LRestRequest.AddBody(LJSONBody.ToString, ctAPPLICATION_JSON);
@@ -384,7 +466,7 @@ begin
         LJSONBody.Free;
       end;
 
-      LRestRequest.Execute;
+      FRequests.Execute(LRestRequest);
 
       // Handle response
       if (LRestResponse.StatusCode = 200) or (LRestResponse.StatusCode = 201) then
@@ -392,24 +474,10 @@ begin
         //ResponseString := RestResponse.Content;  // Return the response content. Modify as necessary.
         LPrediction := DeserializePredictionInfo(LRestResponse.Content);
         try
-          LStopwatch := TStopwatch.StartNew;
-          LOperationCompleted := False;
-          repeat
-            LResponseString := GetPredictionDetails(LPrediction, LOperationCompleted);
-            if LOperationCompleted then
-              Break;
-            Sleep(500);
-          until LStopwatch.ElapsedMilliseconds > PollTimeoutMs;
+          LResponseString := WaitForPrediction(LPrediction);
         finally
           FreeAndNil(LPrediction);
         end;
-
-        // Running out of patience used to fall through and be treated as
-        // success, which then indexed an empty output array. Say so instead.
-        if not LOperationCompleted then
-          raise Exception.CreateFmt(
-            'Replicate: prediction did not finish within %d seconds',
-            [PollTimeoutMs div 1000]);
 
         LRepresentation := TJsonRepresentation.Create;
         try
@@ -472,7 +540,7 @@ begin
 
       LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
 
-      LRestRequest.Execute;
+      FRequests.Execute(LRestRequest);
 
       if LRestResponse.StatusCode = 200 then
       begin
@@ -530,7 +598,7 @@ begin
 
       LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
 
-      LRestRequest.Execute;
+      FRequests.Execute(LRestRequest);
 
       if LRestResponse.StatusCode = 200 then
       begin

@@ -15,6 +15,7 @@ uses
   Intelligence.Chat in '..\..\Libs\Intelligence\Intelligence.Chat.pas',
   Intelligence.Embeddings in '..\..\Libs\Intelligence\Intelligence.Embeddings.pas',
   uLLM in '..\..\Libs\LLM\uLLM.pas',
+  uAIRequest in '..\..\Libs\LLM\uAIRequest.pas',
   uLLM.Functions in '..\..\Libs\LLM\uLLM.Functions.pas',
   uAttributes in '..\..\Libs\LLM\uAttributes.pas',
   uLLM.OpenAICompatible in '..\..\Libs\LLM\uLLM.OpenAICompatible.pas',

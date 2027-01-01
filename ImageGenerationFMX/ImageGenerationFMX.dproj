@@ -136,6 +136,7 @@
         </DCCReference>
         <DCCReference Include="..\Libs\ImageGeneration\uDALLe2.DTO.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.pas"/>
+        <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.OpenAI.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Replicate.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.XAI.pas"/>

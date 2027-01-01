@@ -197,7 +197,7 @@ begin
       LRestRequest.AddParameter('accept', 'application/json', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
       LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
 
-      LRestRequest.Execute;
+      FRequests.Execute(LRestRequest);
 
       if LRestResponse.StatusCode = 200 then
         Result := DeserializeModels(LRestResponse.Content)
@@ -232,6 +232,7 @@ begin
   LRestClient := TRESTClient.Create(FEndpoint);
   try
     LRestRequest := TRESTRequest.Create(nil);
+    LRestRequest.ReadTimeout := 120000; // the default of 30 seconds can be too short
     LRestResponse := TRESTResponse.Create(nil);
     try
       LRestRequest.Client := LRestClient;
@@ -257,7 +258,7 @@ begin
         LJSONBody.Free;
       end;
 
-      LRestRequest.Execute;
+      FRequests.Execute(LRestRequest);
 
       if LRestResponse.StatusCode = 200 then
       begin

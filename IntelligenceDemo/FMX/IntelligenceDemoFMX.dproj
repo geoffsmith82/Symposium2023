@@ -98,6 +98,7 @@
         <DCCReference Include="..\..\Libs\Intelligence\Intelligence.Chat.pas"/>
         <DCCReference Include="..\..\Libs\Intelligence\Intelligence.Embeddings.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uLLM.pas"/>
+        <DCCReference Include="..\..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uLLM.Functions.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\..\Libs\LLM\uLLM.OpenAICompatible.pas"/>

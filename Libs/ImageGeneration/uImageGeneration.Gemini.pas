@@ -161,7 +161,7 @@ begin
     LRequest.AddParameter('x-goog-api-key', FAPIKey, pkHTTPHEADER, [poDoNotEncode]);
     LRequest.AddParameter('Api-Revision', API_REVISION, pkHTTPHEADER, [poDoNotEncode]);
     LRequest.AddBody(BuildRequest(prompt, modelVersion), ctAPPLICATION_JSON);
-    LRequest.Execute;
+    FRequests.Execute(LRequest);
     if (LResponse.StatusCode < 200) or (LResponse.StatusCode > 299) then
       raise Exception.CreateFmt('Gemini image generation: %d %s', [LResponse.StatusCode, LResponse.Content]);
     Result := ParseResponse(LResponse.Content);

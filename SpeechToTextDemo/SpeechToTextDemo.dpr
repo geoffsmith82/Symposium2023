@@ -26,6 +26,7 @@ uses
   Intelligence.Images in '..\Libs\Intelligence\Intelligence.Images.pas',
   Intelligence.Speech in '..\Libs\Intelligence\Intelligence.Speech.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
+  uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',
   uAttributes in '..\Libs\LLM\uAttributes.pas',
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',

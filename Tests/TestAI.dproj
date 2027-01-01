@@ -195,6 +195,7 @@
         <DCCReference Include="Test.ChatFunctions.pas"/>
         <DCCReference Include="Test.TokenUsage.pas"/>
         <DCCReference Include="Test.Cancel.pas"/>
+        <DCCReference Include="Test.ImageRequests.pas"/>
         <DCCReference Include="Test.ApiDocs.Speech.pas"/>
         <DCCReference Include="Test.Speech.Playback.pas"/>
         <DCCReference Include="Test.SecureWebSocket.pas"/>
@@ -252,6 +253,7 @@
         <DCCReference Include="..\Libs\LLM\uLLM.OpenAI.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.OpenRouter.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.pas"/>
+        <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Replicate.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.X.Ai.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uDALLe2.DTO.pas"/>

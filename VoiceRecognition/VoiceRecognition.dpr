@@ -25,6 +25,7 @@ uses
   ufrmChatSession in 'ufrmChatSession.pas' {frmNewChatSession},
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
+  uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   uEngineManager in '..\Libs\uEngineManager.pas',
   BubbleText in '..\Libs\Bubble\BubbleText.pas',
   uAudioRecorder in '..\Libs\SpeechToText\uAudioRecorder.pas',

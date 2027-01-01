@@ -117,6 +117,7 @@
         <DCCReference Include="..\Libs\Audio\uAutoVolume.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uAudioRecorder.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.pas"/>
+        <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Functions.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.pas"/>

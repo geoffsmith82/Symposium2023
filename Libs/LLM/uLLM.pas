@@ -9,7 +9,8 @@ uses
   System.Generics.Collections,
   System.Net.HttpClient,
   REST.Client,
-  uLLM.Functions
+  uLLM.Functions,
+  uAIRequest
   ;
 
 const
@@ -31,7 +32,7 @@ const
   TEMPERATURE_NOT_SET = -1;
 
 type
-  TOnLog = reference to procedure(inLog:string);
+  TOnLog = uAIRequest.TOnLog;
   TRESTClientCreatedProc = reference to procedure(AClient: TObject; ARequest: TObject);
   // Streaming callback: AChunk is the newly received piece of the answer;
   // ADone is True on the final call (AChunk may be empty then).
@@ -231,19 +232,11 @@ type
     property Parameters[const Key: string]: string read GetParameter write SetParameter;
   end;
 
-  ELLMException = class(Exception)
-  private
-    FStatusCode: Integer;
-    FErrorType: string;
-  public
-    constructor Create(const AMessage: string); overload;
-    constructor Create(const AErrorType, AMessage: string); overload;
-    constructor CreateFmt(const AErrorType: string; AStatusCode: Integer; const AMessage: string); overload;
-    property StatusCode: Integer read FStatusCode;
-    property ErrorType: string read FErrorType;
-  end;
-
-  ELLMExceptionClass = class of ELLMException;
+  ELLMException = uAIRequest.ELLMException;
+  ELLMExceptionClass = uAIRequest.ELLMExceptionClass;
+  ELLMStopped = uAIRequest.ELLMStopped;
+  ELLMCancelled = uAIRequest.ELLMCancelled;
+  ELLMTimeLimit = uAIRequest.ELLMTimeLimit;
 
 {$M+}
   TBaseLLM = class;
@@ -272,18 +265,6 @@ type
 
   ELLMFunctionError = class(ELLMException);
   ELLMJSONError = class(ELLMException);
-
-  // The program stopped the request, or its time limit did
-  ELLMStopped = class(ELLMException)
-  private
-    FWasSent: Boolean;
-  public
-    // True when the provider was at work on it, and so may charge for it. How
-    // much is not known.
-    property WasSent: Boolean read FWasSent;
-  end;
-  ELLMCancelled = class(ELLMStopped);
-  ELLMTimeLimit = class(ELLMStopped);
 
 
   TSSEFrameProc = reference to procedure(const AEventName, AData: string);
@@ -329,13 +310,16 @@ type
     FMaxToolCallDepth: Integer;
     // By thread: requests that run side by side count their own rounds
     FToolCallDepth: TDictionary<TThreadID, Integer>;
-    FMaxRetries: Integer;
-    FMaxRetryWait: Integer;
-    FTimeLimit: Integer;
+    FRequests: TRequestRunner;
     function GetToolCallDepth: Integer;
     procedure SetToolCallDepth(AValue: Integer);
     function GetMaxToolCallDepth: Integer;
-    function SilenceLimitMs: Integer;
+    function GetMaxRetries: Integer;
+    procedure SetMaxRetries(AValue: Integer);
+    function GetMaxRetryWait: Integer;
+    procedure SetMaxRetryWait(AValue: Integer);
+    function GetTimeLimit: Integer;
+    procedure SetTimeLimit(AValue: Integer);
   protected
     FAPIKey : string;
     FFunctions : TFunctionRegistry;
@@ -425,15 +409,15 @@ type
     property OnLog: TOnLog read FOnLog write FOnLog;
     property MaxToolCallDepth: Integer read GetMaxToolCallDepth write FMaxToolCallDepth;
     // How often to try again when the provider is busy. 0 turns it off.
-    property MaxRetries: Integer read FMaxRetries write FMaxRetries;
+    property MaxRetries: Integer read GetMaxRetries write SetMaxRetries;
     // When the provider asks for a longer wait than this, in seconds, the
     // request fails straight away
-    property MaxRetryWait: Integer read FMaxRetryWait write FMaxRetryWait;
+    property MaxRetryWait: Integer read GetMaxRetryWait write SetMaxRetryWait;
     // The longest a reply may take, in seconds. Inside RunWithFunctions that
     // covers everything: retries, and the functions the model calls (one that
     // is running is not broken off). Otherwise it is for each request. 0: only
     // the limits each provider's class has for a server that is silent.
-    property TimeLimit: Integer read FTimeLimit write FTimeLimit;
+    property TimeLimit: Integer read GetTimeLimit write SetTimeLimit;
   published
     property ModelInfo: TObjectList<TBaseModelInfo> read GetModelInfo;
     // Those of the running request, inside RunWithFunctions
@@ -455,19 +439,6 @@ function JSONReply(AResponse: TRESTResponse; AErrorClass: ELLMExceptionClass): T
 // {"message"}, {"detail":"text"} and {"detail":[{"msg"}]}, each optionally
 // wrapped in an array. AFallback when there is none.
 function ApiErrorMessage(const ABody, AFallback: string): string;
-
-const
-  DEFAULT_MAX_RETRIES = 3;
-
-// How long to wait before trying a failed request again, in milliseconds, or
-// -1 when that would not help. ARetry is 0 for the first retry.
-function RetryDelay(AStatusCode: Integer; const AHeader: TFunc<string, string>;
-  const ABody: string; ARetry: Integer): Int64;
-
-// Lets the requests of the current thread be cancelled: they stop when ACheck
-// returns True. It is called from other threads too. Returns the check that was
-// there before, to put back when done.
-function SetRequestCancelled(const ACheck: TFunc<Boolean>): TFunc<Boolean>;
 
 // Why an OpenAI model does not take a setting, or ''. Not all of this is in
 // OpenAI's documentation: it is what the models answered on 2026-12-28, with
@@ -804,29 +775,6 @@ begin
   FFrameCount := 0;
 end;
 
-{ ELLMException }
-
-constructor ELLMException.Create(const AMessage: string);
-begin
-  inherited Create(AMessage);
-  FStatusCode := 0;
-  FErrorType := '';
-end;
-
-constructor ELLMException.Create(const AErrorType, AMessage: string);
-begin
-  inherited Create(AMessage);
-  FStatusCode := 0;
-  FErrorType := AErrorType;
-end;
-
-constructor ELLMException.CreateFmt(const AErrorType: string; AStatusCode: Integer; const AMessage: string);
-begin
-  inherited Create(AMessage);
-  FStatusCode := AStatusCode;
-  FErrorType := AErrorType;
-end;
-
 function OpenAIModelProblem(ASetting: TChatSetting; const AModel: string): string;
 
   function Among(const APrefixes: array of string): Boolean;
@@ -856,54 +804,10 @@ type
     Functions: TFunctionRegistry;
     MaxToolCallDepth: Integer;
     Usage: PTokenUsage;
-    Deadline: UInt64; // in ticks; 0 for none
-    TimeLimit: Integer; // that it comes from
-  end;
-
-  TStopReason = (srNone, srCancelled, srTimeLimit);
-
-  // Watches over one request, and breaks it off when it has to stop
-  TRequestWatcher = class(TThread)
-  private
-    FCancelled: TFunc<Boolean>;
-    FDeadline: UInt64;
-    FStop: TProc;
-    FDone: TEvent;
-    FReason: TStopReason;
-  protected
-    procedure Execute; override;
-  public
-    constructor Create(const ACancelled: TFunc<Boolean>; ADeadline: UInt64; const AStop: TProc);
-    destructor Destroy; override;
-    // Ends the watch. FStop is not called any more after this.
-    function Finish: TStopReason;
   end;
 
 threadvar
-  RequestCancelled: TFunc<Boolean>;
   FunctionScope: TFunctionScope;
-
-function StopReason(const ACancelled: TFunc<Boolean>; ADeadline: UInt64): TStopReason;
-begin
-  if Assigned(ACancelled) and ACancelled() then
-    Result := srCancelled
-  else if (ADeadline > 0) and (TThread.GetTickCount64 >= ADeadline) then
-    Result := srTimeLimit
-  else
-    Result := srNone;
-end;
-
-procedure RaiseStopped(AReason: TStopReason; ATimeLimit: Integer; AWasSent: Boolean);
-var
-  LError: ELLMStopped;
-begin
-  if AReason = srCancelled then
-    LError := ELLMCancelled.Create('The request was cancelled')
-  else
-    LError := ELLMTimeLimit.Create(Format('There was no complete reply within the time limit of %d seconds', [ATimeLimit]));
-  LError.FWasSent := AWasSent;
-  raise LError;
-end;
 
 function JSONReply(AResponse: TRESTResponse; AErrorClass: ELLMExceptionClass): TJSONObject;
 begin
@@ -912,108 +816,7 @@ begin
   Result := TJSONObject(AResponse.JSONValue);
 end;
 
-{ TRequestWatcher }
-
-constructor TRequestWatcher.Create(const ACancelled: TFunc<Boolean>; ADeadline: UInt64; const AStop: TProc);
-begin
-  FCancelled := ACancelled;
-  FDeadline := ADeadline;
-  FStop := AStop;
-  FDone := TEvent.Create(nil, True, False, '');
-  inherited Create(False);
-end;
-
-destructor TRequestWatcher.Destroy;
-begin
-  Finish;
-  inherited;
-  FDone.Free;
-end;
-
-procedure TRequestWatcher.Execute;
-const
-  STEP = 50;
-begin
-  while FDone.WaitFor(STEP) = wrTimeout do
-  begin
-    if FReason = srNone then
-      FReason := StopReason(FCancelled, FDeadline);
-    // Again each time: Delphi forgets a cancel that comes before the start
-    if FReason <> srNone then
-    try
-      FStop();
-    except
-      // the request has ended by itself
-    end;
-  end;
-end;
-
-function TRequestWatcher.Finish: TStopReason;
-begin
-  FDone.SetEvent;
-  // Not WaitFor: in the main thread that also runs what other threads queued
-  while not Finished do
-    TThread.Sleep(0);
-  Result := FReason;
-end;
-
 { TBaseLLM }
-
-procedure TBaseLLM.CheckStopped;
-var
-  LReason: TStopReason;
-begin
-  LReason := StopReason(RequestCancelled, FunctionScope.Deadline);
-  if LReason <> srNone then
-    RaiseStopped(LReason, FunctionScope.TimeLimit, False);
-end;
-
-procedure TBaseLLM.RunStoppable(const AStop, AWork: TProc);
-var
-  LWatcher: TRequestWatcher;
-  LDeadline: UInt64;
-  LTimeLimit: Integer;
-  LReason: TStopReason;
-begin
-  CheckStopped;
-  LDeadline := FunctionScope.Deadline;
-  LTimeLimit := FunctionScope.TimeLimit;
-  if (LDeadline = 0) and (FTimeLimit > 0) then
-  begin
-    LTimeLimit := FTimeLimit;
-    LDeadline := TThread.GetTickCount64 + UInt64(FTimeLimit) * 1000;
-  end;
-  if (LDeadline = 0) and not Assigned(RequestCancelled) then
-  begin
-    AWork();
-    Exit;
-  end;
-
-  LWatcher := TRequestWatcher.Create(RequestCancelled, LDeadline, AStop);
-  try
-    try
-      AWork();
-    except
-      // Breaking it off gives all kinds of errors
-      if LWatcher.Finish = srNone then
-        raise;
-    end;
-    LReason := LWatcher.Finish;
-  finally
-    LWatcher.Free;
-  end;
-  if LReason <> srNone then
-    RaiseStopped(LReason, LTimeLimit, True);
-end;
-
-// With a time limit, the wait for a silent server must not end before it. 0
-// when there is no limit.
-function TBaseLLM.SilenceLimitMs: Integer;
-begin
-  Result := Max(FTimeLimit, FunctionScope.TimeLimit);
-  if Result > 0 then
-    Result := Min(Int64(Result) + 10, MaxInt div 1000) * 1000;
-end;
 
 procedure TBaseLLM.ReportUsage(const AUsage: TTokenUsage);
 begin
@@ -1086,7 +889,6 @@ procedure TBaseLLM.RunWithFunctions(AFunctions: TFunctionRegistry; AMaxToolCallD
 var
   LOuter: TFunctionScope;
   LDepth: Integer;
-  LDeadline: UInt64;
 begin
   // A function that the model calls may itself start a request
   LOuter := FunctionScope;
@@ -1096,193 +898,63 @@ begin
   FunctionScope.Functions := AFunctions;
   FunctionScope.MaxToolCallDepth := AMaxToolCallDepth;
   FunctionScope.Usage := AUsage;
-  if FTimeLimit > 0 then
-  begin
-    LDeadline := TThread.GetTickCount64 + UInt64(FTimeLimit) * 1000;
-    // The time of a request that is waiting for this one goes on
-    if (LOuter.Deadline = 0) or (LDeadline < LOuter.Deadline) then
-    begin
-      FunctionScope.Deadline := LDeadline;
-      FunctionScope.TimeLimit := FTimeLimit;
-    end;
-  end;
   try
-    AWork();
+    FRequests.RunLimited(AWork);
   finally
     FunctionScope := LOuter;
     SetToolCallDepth(LDepth);
   end;
 end;
 
-function SetRequestCancelled(const ACheck: TFunc<Boolean>): TFunc<Boolean>;
+function TBaseLLM.GetMaxRetries: Integer;
 begin
-  Result := RequestCancelled;
-  RequestCancelled := ACheck;
+  Result := FRequests.MaxRetries;
 end;
 
-// Seconds, or a date such as 'Wed, 21 Oct 2026 07:28:00 GMT'. -1 when neither.
-function RetryAfterMs(const AValue: string): Int64;
-const
-  MONTHS = 'JanFebMarAprMayJunJulAugSepOctNovDec';
-var
-  LSeconds: Double;
-  LParts: TArray<string>;
-  LTime: TDateTime;
-  LMonth: Integer;
-  LDate: TDateTime;
+procedure TBaseLLM.SetMaxRetries(AValue: Integer);
 begin
-  Result := -1;
-  if TryStrToFloat(AValue, LSeconds, TFormatSettings.Invariant) then
-  begin
-    if LSeconds >= 0 then
-      Result := Round(Min(LSeconds, 1E9) * 1000);
-    Exit;
-  end;
-  LParts := AValue.Split([' ']);
-  if Length(LParts) <> 6 then
-    Exit;
-  LMonth := MONTHS.IndexOf(LParts[2]);
-  if (LMonth >= 0) and (LMonth mod 3 = 0) and
-     TryEncodeDate(StrToIntDef(LParts[3], 0), LMonth div 3 + 1, StrToIntDef(LParts[1], 0), LDate) and
-     TryStrToTime(LParts[4], LTime, TFormatSettings.Invariant) then
-    Result := Max(0, MilliSecondsBetween(LDate + LTime, TTimeZone.Local.ToUniversalTime(Now)) *
-      CompareDateTime(LDate + LTime, TTimeZone.Local.ToUniversalTime(Now)));
+  FRequests.MaxRetries := AValue;
 end;
 
-function RetryDelay(AStatusCode: Integer; const AHeader: TFunc<string, string>;
-  const ABody: string; ARetry: Integer): Int64;
-const
-  // A 429 also reports limits that last until someone pays or a day or month
-  // is over
-  LASTING: array[0..9] of string = (
-    'insufficient_quota', 'credit_balance', 'available credits', 'billing_not_active', // OpenAI, xAI
-    'spend_limit', 'usage_limit_exceeded', // OpenAI, Anthropic
-    'quota_exceeded', 'PerDay', // Gemini
-    'monthly',
-    'Request too large'); // Groq, OpenAI: more than a whole minute's allowance
-
-  // A little extra, so that many clients do not all come back at once
-  function Jitter(AMax: Cardinal): Cardinal;
-  begin
-    Result := TGUID.NewGuid.D1 mod AMax;
-  end;
-
-var
-  LText, LShould: string;
-  LValue: string;
-  LAt: Int64;
-  LPos: Integer;
+function TBaseLLM.GetMaxRetryWait: Integer;
 begin
-  Result := -1;
-  LShould := AHeader('x-should-retry');
-  if SameText(LShould, 'false') then
-    Exit;
-  if not SameText(LShould, 'true') then
-  begin
-    case AStatusCode of
-      408, 429, 498, 500, 502, 503, 504, 529: ; // 498 Groq, 529 Anthropic
-    else
-      Exit;
-    end;
-    if AStatusCode = 429 then
-    begin
-      for LText in LASTING do
-        if ABody.Contains(LText) then
-          Exit;
-      // Mistral without a subscription
-      if AHeader('x-ratelimit-limit-req-minute') = '0' then
-        Exit;
-    end;
-  end;
+  Result := FRequests.MaxRetryWait;
+end;
 
-  if TryStrToInt64(AHeader('retry-after-ms'), Result) and (Result >= 0) then
-    Exit(Result + Jitter(250));
-  Result := RetryAfterMs(AHeader('retry-after').Trim);
-  if Result >= 0 then
-    Exit(Result + Jitter(250));
+procedure TBaseLLM.SetMaxRetryWait(AValue: Integer);
+begin
+  FRequests.MaxRetryWait := AValue;
+end;
 
-  // Gemini puts it in the body: "retryDelay": "34s"
-  LPos := ABody.IndexOf('"retryDelay"');
-  if LPos >= 0 then
-  begin
-    LValue := ABody.Substring(LPos + Length('"retryDelay"')).TrimLeft([':', ' ', '"', #9]);
-    Result := RetryAfterMs(LValue.Substring(0, Max(0, LValue.IndexOf('s'))));
-    if Result >= 0 then
-      Exit(Result + Jitter(250));
-  end;
+function TBaseLLM.GetTimeLimit: Integer;
+begin
+  Result := FRequests.TimeLimit;
+end;
 
-  // OpenRouter's daily limits: the time in milliseconds since 1970. Others
-  // use this name for a number of seconds, which is not meant for retries.
-  if TryStrToInt64(AHeader('x-ratelimit-reset'), LAt) and (LAt > 1000000000000) then
-    Exit(Max(0, LAt - DateTimeToUnix(Now, False) * 1000) + Jitter(250));
+procedure TBaseLLM.SetTimeLimit(AValue: Integer);
+begin
+  FRequests.TimeLimit := AValue;
+end;
 
-  // 1, 2, 4... seconds, and up to half as much again
-  Result := Int64(1000) shl Min(ARetry, 5);
-  Result := Result + Jitter(Result div 2);
+procedure TBaseLLM.CheckStopped;
+begin
+  FRequests.CheckStopped;
+end;
+
+procedure TBaseLLM.RunStoppable(const AStop, AWork: TProc);
+begin
+  FRequests.RunStoppable(AStop, AWork);
 end;
 
 function TBaseLLM.WaitToRetry(AStatusCode: Integer; const AHeader: TFunc<string, string>;
   const ABody: string; var ARetry: Integer): Boolean;
-const
-  STEP = 50;
-var
-  LDelay: Int64;
 begin
-  Result := False;
-  if ARetry >= FMaxRetries then
-    Exit;
-  LDelay := RetryDelay(AStatusCode, AHeader, ABody, ARetry);
-  if LDelay < 0 then
-    Exit;
-  if LDelay > Int64(FMaxRetryWait) * 1000 + 250 then
-  begin
-    Log(Format('The provider is busy (%d) and asks to wait %d seconds, which is too long',
-      [AStatusCode, LDelay div 1000]));
-    Exit;
-  end;
-  if (FunctionScope.Deadline > 0) and
-     (TThread.GetTickCount64 + UInt64(LDelay) >= FunctionScope.Deadline) then
-  begin
-    Log(Format('The provider is busy (%d), and there is no time left to try again', [AStatusCode]));
-    Exit;
-  end;
-  Inc(ARetry);
-  Log(Format('The provider is busy (%d). Trying again in %.1f seconds (%d of %d)',
-    [AStatusCode, LDelay / 1000, ARetry, FMaxRetries]));
-  repeat
-    CheckStopped;
-    TThread.Sleep(Min(LDelay, STEP));
-    Dec(LDelay, STEP);
-  until LDelay <= 0;
-  Result := True;
+  Result := FRequests.WaitToRetry(AStatusCode, AHeader, ABody, ARetry);
 end;
 
 procedure TBaseLLM.ExecuteRequest(ARequest: TRESTRequest);
-var
-  LRetry, LSilence: Integer;
 begin
-  LRetry := 0;
-  LSilence := SilenceLimitMs;
-  if LSilence > 0 then
-    ARequest.ReadTimeout := LSilence;
-  // A 500 is a reply like any other: the caller reads the message in it
-  ARequest.Client.RaiseExceptionOn500 := False;
-  repeat
-    RunStoppable(
-      procedure
-      begin
-        ARequest.Cancel;
-      end,
-      procedure
-      begin
-        ARequest.Execute;
-      end);
-  until (ARequest.Response.StatusCode < 400) or
-    not WaitToRetry(ARequest.Response.StatusCode,
-      function(AName: string): string
-      begin
-        Result := ARequest.Response.Headers.Values[AName];
-      end, ARequest.Response.Content, LRetry);
+  FRequests.Execute(ARequest);
 end;
 
 function TBaseLLM.ExecuteStream(AHttp: THTTPClient; ASink: TSSEParserStream;
@@ -1293,7 +965,7 @@ var
   LResponse: IHTTPResponse;
 begin
   LRetry := 0;
-  LSilence := SilenceLimitMs;
+  LSilence := FRequests.SilenceLimitMs;
   if LSilence > 0 then
     AHttp.ResponseTimeout := LSilence;
   repeat
@@ -1400,8 +1072,12 @@ begin
   FModelInfo := TObjectList<TBaseModelInfo>.Create;
   FMaxToolCallDepth := 10;
   FToolCallDepth := TDictionary<TThreadID, Integer>.Create;
-  FMaxRetries := DEFAULT_MAX_RETRIES;
-  FMaxRetryWait := 60;
+  FRequests := TRequestRunner.Create;
+  FRequests.OnLog :=
+    procedure(inLog: string)
+    begin
+      Log(inLog);
+    end;
 end;
 
 procedure TBaseLLM.EnterToolCall;
@@ -1436,6 +1112,7 @@ end;
 
 destructor TBaseLLM.Destroy;
 begin
+  FreeAndNil(FRequests);
   FreeAndNil(FToolCallDepth);
   FreeAndNil(FModelInfo);
   inherited;

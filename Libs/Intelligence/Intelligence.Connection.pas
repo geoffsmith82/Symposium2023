@@ -24,6 +24,7 @@ uses
   Intelligence.Types,
   Intelligence.Providers,
   uLLM,
+  uAIRequest,
   uEmbeddings,
   uImageGeneration,
   uTTS,
@@ -50,6 +51,7 @@ type
     FPendingCount: Integer;
     FOnError: TIntelligenceErrorEvent;
     FOnBusyChanged: TNotifyEvent;
+    FOnCancelled: TNotifyEvent;
     FActiveContexts: TList<IIntelligenceRequestContext>;
     FTasks: TList<ITask>;
     FUserContext: TValue;
@@ -68,6 +70,9 @@ type
     procedure BeginPending;
     procedure EndPending;
     procedure HandleError(AException: Exception); virtual;
+    // Call when ADone gets an EIntelligenceCancelled. Fires OnCancelled, and
+    // raises it for a synchronous request, which has nothing to return.
+    procedure HandleCancelled(AError: Exception; AWasAsynchronous: Boolean);
     // Stops all requests in flight, as soon as they allow. ADone gets an
     // EIntelligenceCancelled, even when the reply has just come in.
     procedure CancelRequests;
@@ -92,6 +97,7 @@ type
     property Asynchronous: Boolean read FAsynchronous write FAsynchronous default True;
     property OnError: TIntelligenceErrorEvent read FOnError write FOnError;
     property OnBusyChanged: TNotifyEvent read FOnBusyChanged write FOnBusyChanged;
+    property OnCancelled: TNotifyEvent read FOnCancelled write FOnCancelled;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -181,11 +187,12 @@ type
     property Params: TStrings read FParams write SetParams;
     // Overrides which ApiKeyStore entry supplies the key ('' = provider default)
     property ApiKeyName: string read FApiKeyName write SetApiKeyName;
-    // How often a chat request is tried again when the provider is busy.
+    // How often a chat or image request is tried again when the provider is
+    // busy.
     // OnLog reports each one.
     property MaxRetries: Integer read FMaxRetries write SetMaxRetries default DEFAULT_MAX_RETRIES;
-    // The longest a chat reply may take, in seconds, before it fails with
-    // ELLMTimeLimit. It covers everything: retries, and the functions the model
+    // The longest a chat reply or an image may take, in seconds, before it
+    // fails with ELLMTimeLimit. It covers everything: retries, and the functions the model
     // calls (one that is running is not broken off). 0 sets no limit: a
     // request then only fails when the provider is silent for a long time,
     // from one to five minutes depending on the provider.
@@ -394,6 +401,14 @@ begin
     // exception handling (VCL/FMX dialog); in a console it propagates out of
     // CheckSynchronize to the caller.
     raise EIntelligenceError.Create(AException.Message);
+end;
+
+procedure TIntelligenceComponent.HandleCancelled(AError: Exception; AWasAsynchronous: Boolean);
+begin
+  if Assigned(FOnCancelled) then
+    FOnCancelled(Self);
+  if not AWasAsynchronous then
+    raise EIntelligenceCancelled.Create(AError.Message);
 end;
 
 procedure TIntelligenceComponent.CancelRequests;
@@ -885,6 +900,13 @@ begin
   LResolved := BuildResolvedParams(LInfo);
   try
     Result := LInfo.ImageFactory(LKey, LResolved);
+    Result.MaxRetries := FMaxRetries;
+    Result.TimeLimit := FTimeLimit;
+    Result.OnLog :=
+      procedure(inLog: string)
+      begin
+        DoLog(inLog);
+      end;
   finally
     LResolved.Free;
   end;

@@ -135,6 +135,7 @@
         <DCCReference Include="..\Libs\Search\uGoogleCustomSearch.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.OpenAI.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.pas"/>
+        <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="udmEmbeddings.pas">
             <Form>dmEmbeddings</Form>
             <FormType>dfm</FormType>

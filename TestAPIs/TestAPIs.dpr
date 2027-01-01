@@ -19,6 +19,7 @@ uses
   uTranslate.Amazon in '..\Libs\Translate\uTranslate.Amazon.pas',
   uTranslate.LanguageCodes in '..\Libs\Translate\uTranslate.LanguageCodes.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
+  uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',

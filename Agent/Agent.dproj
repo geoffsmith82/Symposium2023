@@ -94,6 +94,7 @@
         </DelphiCompile>
         <DCCReference Include="uAgent.Tools.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.pas"/>
+        <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Functions.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas"/>

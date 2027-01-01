@@ -275,7 +275,7 @@ begin
         LJSONBody.Free;
       end;
 
-      LRestRequest.Execute;
+      FRequests.Execute(LRestRequest);
 
       if LRestResponse.StatusCode = 200 then
         Result := DeserializeResponse(LRestResponse.Content)

@@ -190,7 +190,7 @@ begin
         FreeAndNil(LJson);
       end;
 
-      LRequest.Execute;
+      FRequests.Execute(LRequest);
 
       if LResponse.StatusCode = 200 then
         Result := ParseResponse(LResponse.Content)
