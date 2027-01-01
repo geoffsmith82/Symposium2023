@@ -160,7 +160,7 @@ begin
 
     if LRESTResponse.StatusCode = 200 then
     begin
-      LJSONResponse := LRESTResponse.JSONValue as TJSONObject;
+      LJSONResponse := JSONReply(LRESTResponse, ErrorClass);
       ProcessResponse(LJSONResponse, Result, FunctionReturnValue, AMessages);
       if Result.Finish_Reason = 'tool_calls' then
       begin

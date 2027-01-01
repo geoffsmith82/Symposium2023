@@ -361,6 +361,7 @@ end;
 procedure TCancelTests.A_Slow_Stream_Runs_Out_Of_Time;
 var
   LDrip: TDripServer;
+  LTime: Int64;
 begin
   // The server is never silent for long, so its own limit does not help
   LDrip := TDripServer.Create;
@@ -369,8 +370,8 @@ begin
     Use('Ollama', LDrip.URL);
     FChat.Streaming := True;
     FChat.Send('go');
-    Assert.IsTrue(Finish < 1000 + SOON);
-    Assert.IsTrue(FChunks > 1);
+    LTime := Finish;
+    Assert.IsTrue((LTime < 1000 + SOON) and (FChunks > 1), Format('%d ms, %d chunks', [LTime, FChunks]));
     Assert.AreEqual('ELLMTimeLimit', FErrorClass.ClassName);
     FConnection.Close;
   finally

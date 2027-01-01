@@ -106,7 +106,7 @@ begin
 
     if LRESTResponse.StatusCode = 200 then
     begin
-      LJSONResponse := LRESTResponse.JSONValue as TJSONObject;
+      LJSONResponse := JSONReply(LRESTResponse, EAnthropicError);
       ProcessResponse(LJSONResponse, Result, AMessages, LHadToolCall);
       if LHadToolCall then
       begin

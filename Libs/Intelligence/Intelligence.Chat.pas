@@ -121,6 +121,7 @@ type
     FHistory: TObjectList<TIntelligenceChatMessage>;
     FPendingAttachments: TArray<TIntelligenceAttachment>;
     FLastResponse: TChatResponse;
+    FReplyCount: Integer;
     FTotalUsage: TTokenUsage;
     FCost, FTotalCost: Double;
     FCostKnown, FTotalCostUnknown: Boolean;
@@ -153,7 +154,8 @@ type
     procedure Send(const AText: string); overload;
     procedure Send(const AText: string; const AContext: TValue); overload;
     // Blocking one-shot question; returns the assistant's reply text.
-    // Always synchronous regardless of Asynchronous.
+    // Always synchronous regardless of Asynchronous. When the request fails,
+    // the result is '' if OnError is assigned; otherwise Ask raises an error.
     function Ask(const AText: string): string;
     // Stops the requests in flight: retries, and function calls still to come,
     // included. A function that is running is not broken off. No more OnChunk
@@ -1004,6 +1006,7 @@ begin
           LUsage := LResponse.Usage; // an LLM that does not report as it goes
         CountUsage(LUsage, LResponse.Model, LModel);
         FLastResponse := LResponse;
+        Inc(FReplyCount);
         if LServerSide then
           FServerConversationID := LResponse.Log_Id; // handle for the next turn (or a fork)
         if LKeepHistory then
@@ -1062,7 +1065,9 @@ end;
 function TIntelligenceChat.Ask(const AText: string): string;
 var
   LWasAsync: Boolean;
+  LReplyCount: Integer;
 begin
+  LReplyCount := FReplyCount;
   LWasAsync := Asynchronous;
   Asynchronous := False;
   try
@@ -1070,7 +1075,10 @@ begin
   finally
     Asynchronous := LWasAsync;
   end;
-  Result := FLastResponse.Content;
+  // FLastResponse is still that of an earlier question when this one failed
+  Result := '';
+  if FReplyCount <> LReplyCount then
+    Result := FLastResponse.Content;
 end;
 
 end.

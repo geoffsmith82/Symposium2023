@@ -25,6 +25,8 @@ type
     [Test] procedure Replicate_Recovers;
     [Test] procedure Component_Retries_And_Can_Be_Turned_Off;
     [Test] procedure Freeing_The_Component_Ends_The_Wait;
+    [Test] procedure An_Unreadable_Reply_Is_An_Error;
+    [Test] procedure Ask_Gives_No_Old_Answer;
   end;
 
 implementation
@@ -682,6 +684,109 @@ begin
     LChat.Free;
     LConnection.Free;
     LServer.Free;
+  end;
+end;
+
+procedure TRetryTests.An_Unreadable_Reply_Is_An_Error;
+var
+  LServer: TLocalServer;
+  LLLM: TBaseLLM;
+  LMessages: TObjectList<TChatMessage>;
+  LMessage: TChatMessage;
+  LProvider, LReply, LGot: string;
+  LSettings: TChatSettings;
+begin
+  // Such as the sign-in page of a hotel, which comes with status 200
+  LMessages := TObjectList<TChatMessage>.Create;
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      Result := LReply;
+    end);
+  try
+    LMessage := TChatMessage.Create;
+    LMessage.Role := 'user';
+    LMessage.Content := 'go';
+    LMessages.Add(LMessage);
+    LSettings.model := 'm';
+    for LProvider in PROVIDERS do
+      for LReply in TArray<string>.Create('<html>Please sign in</html>', '[1]') do
+      begin
+        LLLM := CreateLLM(LProvider, LServer.URL);
+        try
+          try
+            LGot := 'answer: ' + LLLM.ChatCompletion(LSettings, LMessages).Content;
+          except
+            on E: ELLMException do
+              LGot := 'error';
+            on E: Exception do
+              LGot := E.ClassName + ' ' + E.Message;
+          end;
+          Assert.AreEqual('error', LGot, LProvider + ' ' + LReply);
+        finally
+          LLLM.Free;
+        end;
+      end;
+  finally
+    LServer.Free;
+    LMessages.Free;
+  end;
+end;
+
+type
+  TErrorCounter = class
+    Count: Integer;
+    procedure Note(Sender: TObject; AException: Exception);
+  end;
+
+procedure TErrorCounter.Note(Sender: TObject; AException: Exception);
+begin
+  Inc(Count);
+end;
+
+procedure TRetryTests.Ask_Gives_No_Old_Answer;
+var
+  LServer: TLocalServer;
+  LConnection: TIntelligenceConnection;
+  LChat: TIntelligenceChat;
+  LErrors: TErrorCounter;
+  LFail: Boolean;
+begin
+  LFail := False;
+  LErrors := TErrorCounter.Create;
+  LConnection := TIntelligenceConnection.Create(nil);
+  LChat := TIntelligenceChat.Create(nil);
+  LServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      Result := CHAT;
+      if LFail then
+      begin
+        AStatus := 400;
+        Result := BUSY;
+      end;
+    end);
+  try
+    LConnection.Provider := 'Ollama';
+    LConnection.Params.Values['Endpoint'] := LServer.URL;
+    LChat.Connection := LConnection;
+    LChat.Model := 'm';
+    LChat.OnError := LErrors.Note;
+    Assert.AreEqual('hello', LChat.Ask('one'));
+    LFail := True;
+    Assert.AreEqual('', LChat.Ask('two'));
+    Assert.AreEqual(1, LErrors.Count);
+    Assert.AreEqual('hello', LChat.LastResponse.Content, 'the last one there was');
+    LFail := False;
+    Assert.AreEqual('hello', LChat.Ask('three'));
+    LFail := True;
+    LChat.OnError := nil;
+    Assert.WillRaise(procedure begin LChat.Ask('four').Trim; end, EIntelligenceError);
+  finally
+    LChat.Free;
+    LConnection.Free;
+    LServer.Free;
+    LErrors.Free;
   end;
 end;
 

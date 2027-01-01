@@ -441,6 +441,10 @@ var
 
 procedure NotifyRESTClientCreated(AClient: TObject; ARequest: TObject);
 
+// The JSON object in a reply. Raises AErrorClass when it is something else,
+// such as the sign-in page of a network. The response owns the result.
+function JSONReply(AResponse: TRESTResponse; AErrorClass: ELLMExceptionClass): TJSONObject;
+
 // The provider's own explanation of a failure, from the JSON error document
 // ABody. Handles the shapes in use: {"error":{"message"}}, {"error":"text"},
 // {"message"}, {"detail":"text"} and {"detail":[{"msg"}]}, each optionally
@@ -870,6 +874,16 @@ begin
     LError := ELLMTimeLimit.Create(Format('There was no complete reply within the time limit of %d seconds', [ATimeLimit]));
   LError.FWasSent := AWasSent;
   raise LError;
+end;
+
+function JSONReply(AResponse: TRESTResponse; AErrorClass: ELLMExceptionClass): TJSONObject;
+const
+  SHOWN = 200;
+begin
+  if not (AResponse.JSONValue is TJSONObject) then
+    raise AErrorClass.CreateFmt('', AResponse.StatusCode,
+      'The reply could not be read: ' + AResponse.Content.Trim.Substring(0, SHOWN));
+  Result := TJSONObject(AResponse.JSONValue);
 end;
 
 { TRequestWatcher }

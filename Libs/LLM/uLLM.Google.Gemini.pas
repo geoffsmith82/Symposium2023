@@ -941,26 +941,16 @@ begin
 
         if LRESTResponse.StatusCode = 200 then
         begin
-          LJSONResponse := LRESTResponse.JSONValue as TJSONObject;
-          if Assigned(LJSONResponse) then
+          LJSONResponse := JSONReply(LRESTResponse, EGeminiError);
+          ParseGeminiResponse(LJSONResponse, Result, LParts);
+          ReportUsage(Result.Usage);
+          LTokens := LTokens + Result.Usage;
+          Result.Usage := LTokens;
+          LContinue := RunTools(LParts, LCurrentMessages, LOwnedMessages);
+          if LContinue then
           begin
-            ParseGeminiResponse(LJSONResponse, Result, LParts);
-            ReportUsage(Result.Usage);
-            LTokens := LTokens + Result.Usage;
-            Result.Usage := LTokens;
-            LContinue := RunTools(LParts, LCurrentMessages, LOwnedMessages);
-            if LContinue then
-            begin
-              EnterToolCall; // raises at the limit
-              Inc(LRounds);
-            end;
-          end
-          else
-          begin
-            Result.Finish_Reason := 'INVALID_JSON_RESPONSE';
-            Result.Content := 'Failed to parse JSON response: ' + LRESTResponse.Content;
-            Log(Result.Content);
-            Break;
+            EnterToolCall; // raises at the limit
+            Inc(LRounds);
           end;
         end
         else
