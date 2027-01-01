@@ -87,7 +87,7 @@ The example programs below is an attempt to demonstrate the capabilities availab
   - [Agent](./Agent)
     - Console coding agent that can read, search and edit files. It edits files without asking, but needs your approval to run a command.
   - [MCP](./MCP)
-    - A Model Context Protocol (MCP) server that gives an AI application the current weather conditions.
+    - A Model Context Protocol (MCP) server that gives an AI application the current weather conditions. It works with every revision of the protocol from 2024-11-05 to 2026-07-28.
   - [ChatGPTAction](./ChatGPTAction)
     - Simple server app that can be added to a ChatGPT GPT action to allow your computer to write Delphi code. See [AI Generated Delphi](https://github.com/geoffsmith82/AIGeneratedDelphi) for some example programs created with ChatGPTAction.
   - [DelphiIdeProxy](./DelphiIdeProxy)

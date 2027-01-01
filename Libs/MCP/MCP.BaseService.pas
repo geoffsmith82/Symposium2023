@@ -13,10 +13,18 @@ uses
   MCP.Attributes;
 
 const
-  // MCP protocol revisions this service understands, newest last
-  MCP_SUPPORTED_PROTOCOL_VERSIONS: array[0..2] of string =
-    ('2024-11-05', '2025-03-26', '2025-06-18');
-  MCP_LATEST_PROTOCOL_VERSION = '2025-06-18';
+  // Revisions in which a client opens with initialize, newest last
+  MCP_HANDSHAKE_PROTOCOL_VERSIONS: array[0..3] of string =
+    ('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25');
+  MCP_LATEST_HANDSHAKE_VERSION = '2025-11-25';
+  // From this revision on there is no handshake: each request says in its _meta
+  // which revision it follows and what the client can do
+  MCP_LATEST_PROTOCOL_VERSION = '2026-07-28';
+
+  MCP_META_PROTOCOL_VERSION = 'io.modelcontextprotocol/protocolVersion';
+  MCP_META_CLIENT_CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
+  MCP_META_CLIENT_INFO = 'io.modelcontextprotocol/clientInfo';
+  MCP_META_SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 
 type
   /// <summary>
@@ -38,10 +46,18 @@ type
   protected
     // MCP Protocol implementation
     function CreateInitializeResponse(const RequestID: string): TJSONObject; virtual;
+    function CreateServerInfo: TJSONObject;
+    function CreateCapabilities: TJSONObject; virtual;
     function CreateJSONRPCResponse(const RequestID: string; inResult: TJSONValue): TJSONObject;
     function CreateJSONRPCErrorResponse(const RequestID: string; ErrorCode: Integer; const ErrorMsg: string; ErrorData: TJSONValue = nil): TJSONObject;
     function HandlePing(const RequestID: string): TJSONObject; virtual;
     function HandleInitialize(Request: TJSONObject): TJSONObject; virtual;
+    function HandleDiscover(const RequestID: string): TJSONObject; virtual;
+    // How long a client may keep the answer to AMethod (the lists, server/discover
+    // and resources/read), and whether it may share it between users. By default
+    // it may not keep it. Override this when the answers change rarely.
+    procedure GetCaching(const AMethod: string; AParams: TJSONObject;
+      var AMilliseconds: Int64; var AShared: Boolean); virtual;
     function HandleToolsList(const RequestID: string): TJSONObject; virtual;
     function HandleToolsCall(const RequestID: string; Params: TJSONObject): TJSONObject; virtual;
     function HandleGetCapabilities(const RequestID: string): TJSONObject; virtual;
@@ -55,6 +71,11 @@ type
     function ReadResourceContent(AResource: TJSONObject; var AMimeType: string): string; virtual;
     procedure ProcessJSONRPCRequest(Request: TJSONObject; out Response: TJSONObject); virtual;
     procedure ProcessRequest(const RequestStr: string; out ResponseStr: string); virtual;
+    // A request that describes itself in AMeta, as from revision 2026-07-28 on
+    function ProcessStatelessRequest(const AMethod, ARequestID: string;
+      AParams, AMeta: TJSONObject): TJSONObject;
+    // The methods that all revisions have; nil when AMethod is not one
+    function ProcessCommonMethod(const AMethod, ARequestID: string; AParams: TJSONObject): TJSONObject;
     // One message of a request or batch; nil when it must not be answered
     function ProcessMessage(AMessage: TJSONValue): TJSONObject;
 
@@ -67,7 +88,7 @@ type
     // Prompts-related methods
     function GetPrompts: TJSONArray; virtual;
 
-    // Property access
+    // Property access. These describe the client of the request being answered
     property ProtocolVersion: string read FProtocolVersion;
     property IsInitialized: Boolean read FIsInitialized;
     property ClientInfo: TJSONObject read FClientInfo;
@@ -99,7 +120,7 @@ begin
   FServiceInstructions := ServiceInstructions;
 
   // Set default protocol version
-  FProtocolVersion := MCP_LATEST_PROTOCOL_VERSION;
+  FProtocolVersion := MCP_LATEST_HANDSHAKE_VERSION;
   FIsInitialized := False;
   
   // Initialize resources and prompts arrays
@@ -124,9 +145,23 @@ begin
   inherited;
 end;
 
-function TMCPBaseService.CreateInitializeResponse(const RequestID: string): TJSONObject;
+function TMCPBaseService.CreateServerInfo: TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('name', FServiceName);
+  Result.AddPair('version', FServiceVersion);
+end;
+
+function TMCPBaseService.CreateCapabilities: TJSONObject;
 var
-  ServerInfo, Capabilities: TJSONObject;
+  LFeature: string;
+begin
+  Result := TJSONObject.Create;
+  for LFeature in ['tools', 'resources', 'prompts'] do
+    Result.AddPair(LFeature, TJSONObject.Create(TJSONPair.Create('listChanged', TJSONBool.Create(False))));
+end;
+
+function TMCPBaseService.CreateInitializeResponse(const RequestID: string): TJSONObject;
 begin
   // Create the base response object
   Result := TJSONObject.Create;
@@ -137,31 +172,13 @@ begin
   var ResponseContent := TJSONObject.Create;
 
   // Add server info
-  ServerInfo := TJSONObject.Create;
-  ServerInfo.AddPair('name', FServiceName);
-  ServerInfo.AddPair('version', FServiceVersion);
-  ResponseContent.AddPair('serverInfo', ServerInfo);
+  ResponseContent.AddPair('serverInfo', CreateServerInfo);
 
   // Add protocol version
   ResponseContent.AddPair('protocolVersion', FProtocolVersion);
 
   // Add capabilities
-  Capabilities := TJSONObject.Create;
-  var ToolsObj := TJSONObject.Create;
-  ToolsObj.AddPair('listChanged', TJSONBool.Create(False));
-  Capabilities.AddPair('tools', ToolsObj);
-  
-  // Add resources capability
-  var ResourcesObj := TJSONObject.Create;
-  ResourcesObj.AddPair('listChanged', TJSONBool.Create(False));
-  Capabilities.AddPair('resources', ResourcesObj);
-  
-  // Add prompts capability
-  var PromptsObj := TJSONObject.Create;
-  PromptsObj.AddPair('listChanged', TJSONBool.Create(False));
-  Capabilities.AddPair('prompts', PromptsObj);
-  
-  ResponseContent.AddPair('capabilities', Capabilities);
+  ResponseContent.AddPair('capabilities', CreateCapabilities);
 
   // Add instructions
   ResponseContent.AddPair('instructions', FServiceInstructions);
@@ -216,9 +233,32 @@ begin
   Result := CreateJSONRPCResponse(RequestID, TJSONObject.Create);
 end;
 
+function TMCPBaseService.HandleDiscover(const RequestID: string): TJSONObject;
+var
+  LResult: TJSONObject;
+  LVersions: TJSONArray;
+  I: Integer;
+begin
+  LVersions := TJSONArray.Create;
+  LVersions.Add(MCP_LATEST_PROTOCOL_VERSION);
+  for I := High(MCP_HANDSHAKE_PROTOCOL_VERSIONS) downto Low(MCP_HANDSHAKE_PROTOCOL_VERSIONS) do
+    LVersions.Add(MCP_HANDSHAKE_PROTOCOL_VERSIONS[I]);
+  LResult := TJSONObject.Create;
+  LResult.AddPair('supportedVersions', LVersions);
+  LResult.AddPair('capabilities', CreateCapabilities);
+  LResult.AddPair('instructions', FServiceInstructions);
+  Result := CreateJSONRPCResponse(RequestID, LResult);
+end;
+
+procedure TMCPBaseService.GetCaching(const AMethod: string; AParams: TJSONObject;
+  var AMilliseconds: Int64; var AShared: Boolean);
+begin
+  // The defaults of the caller stand
+end;
+
 function TMCPBaseService.HandleInitialize(Request: TJSONObject): TJSONObject;
 var
-  Params: TJSONObject;
+  Params, LValue: TJSONObject;
   RequestID: string;
   RequestIDValue: TJSONValue;
 begin
@@ -235,20 +275,22 @@ begin
   if Request.TryGetValue<TJSONObject>('params', Params) then
   begin
     // Store client capabilities
-    if Params.TryGetValue<TJSONObject>('capabilities', FClientCapabilities) then
-      FClientCapabilities := Params.GetValue<TJSONObject>('capabilities').Clone as TJSONObject;
+    FreeAndNil(FClientCapabilities);
+    if Params.TryGetValue<TJSONObject>('capabilities', LValue) then
+      FClientCapabilities := LValue.Clone as TJSONObject;
 
     // Store client info
-    if Params.TryGetValue<TJSONObject>('clientInfo', FClientInfo) then
-      FClientInfo := Params.GetValue<TJSONObject>('clientInfo').Clone as TJSONObject;
+    FreeAndNil(FClientInfo);
+    if Params.TryGetValue<TJSONObject>('clientInfo', LValue) then
+      FClientInfo := LValue.Clone as TJSONObject;
 
     // Negotiate the protocol version: echo the client's requested revision if
-    // we know it, otherwise offer the newest revision we support.
+    // we know it, otherwise offer the newest one that has a handshake.
     var LRequestedVersion := '';
     if Params.TryGetValue<string>('protocolVersion', LRequestedVersion) then
     begin
-      FProtocolVersion := MCP_LATEST_PROTOCOL_VERSION;
-      for var LKnown in MCP_SUPPORTED_PROTOCOL_VERSIONS do
+      FProtocolVersion := MCP_LATEST_HANDSHAKE_VERSION;
+      for var LKnown in MCP_HANDSHAKE_PROTOCOL_VERSIONS do
         if LKnown = LRequestedVersion then
         begin
           FProtocolVersion := LRequestedVersion;
@@ -564,7 +606,7 @@ var
   ResponseObj: TJSONObject;
   ContentArray: TJSONArray;
   MethodProcessor: TMCPMethodProcessor;
-  ResultValue: TJSONValue;
+  ResultValue, LGiven: TJSONValue;
 begin
   // Extract tool name and arguments
   if not Params.TryGetValue<string>('name', ToolName) then
@@ -583,8 +625,12 @@ begin
   end;
 
   // Get tool arguments (if any)
-  if not Params.TryGetValue<TJSONObject>('arguments', Arguments) then
-    Arguments := TJSONObject.Create;
+  Arguments := nil;
+  LGiven := Params.GetValue('arguments');
+  if LGiven is TJSONObject then
+    Arguments := TJSONObject(LGiven)
+  else if Assigned(LGiven) and not (LGiven is TJSONNull) then
+    Exit(CreateJSONRPCErrorResponse(RequestID, -32602, 'Invalid parameter: arguments must be an object'));
 
   // Create the response object
   ResponseObj := TJSONObject.Create;
@@ -601,6 +647,7 @@ begin
       if IsContentArray(ResultValue) then
       begin
         // Use the result directly as content
+        FreeAndNil(ContentArray);
         ResponseObj.AddPair('content', ResultValue);
       end
       else
@@ -609,6 +656,7 @@ begin
         var TextContent := TJSONObject.Create;
         TextContent.AddPair('type', 'text');
         TextContent.AddPair('text', ToolResultText(ResultValue));
+        ResultValue.Free;
         ContentArray.Add(TextContent);
         ResponseObj.AddPair('content', ContentArray);
       end;
@@ -703,10 +751,147 @@ begin
   Result := CreateJSONRPCResponse(RequestID, ResultObj);
 end;
 
+function TMCPBaseService.ProcessCommonMethod(const AMethod, ARequestID: string; AParams: TJSONObject): TJSONObject;
+begin
+  if AMethod = 'tools/call' then
+    Result := HandleToolsCall(ARequestID, AParams)
+  else if AMethod = 'tools/list' then
+    Result := HandleToolsList(ARequestID)
+  else if AMethod = 'resources/list' then
+    Result := HandleResourcesList(ARequestID)
+  else if AMethod = 'resources/read' then
+    Result := HandleResourcesRead(ARequestID, AParams)
+  else if AMethod = 'prompts/list' then
+    Result := HandlePromptsList(ARequestID)
+  else if AMethod = 'prompts/get' then
+    Result := HandlePromptsGet(ARequestID, AParams)
+  else
+    Result := nil;
+end;
+
+// Whether a request describes itself, which those of older revisions do not.
+// One that has only some of the fields is a faulty request, not an old one.
+function IsStateless(const AMethod: string; AMeta: TJSONObject): Boolean;
+begin
+  if AMethod = 'initialize' then
+    Result := False
+  else
+    Result := (AMethod = 'server/discover') or (Assigned(AMeta) and
+      (Assigned(AMeta.GetValue(MCP_META_PROTOCOL_VERSION)) or
+       Assigned(AMeta.GetValue(MCP_META_CLIENT_CAPABILITIES))));
+end;
+
+function TMCPBaseService.ProcessStatelessRequest(const AMethod, ARequestID: string;
+  AParams, AMeta: TJSONObject): TJSONObject;
+var
+  LVersion, LCapabilities, LInfo: TJSONValue;
+  LKnown, LOldVersion: string;
+  LOldInfo, LOldCapabilities, LData, LResult, LResultMeta: TJSONObject;
+  LSupported: TJSONArray;
+  LMilliseconds: Int64;
+  LShared, LHandshake: Boolean;
+begin
+  LVersion := nil;
+  LCapabilities := nil;
+  LInfo := nil;
+  if Assigned(AMeta) then
+  begin
+    LVersion := AMeta.GetValue(MCP_META_PROTOCOL_VERSION);
+    LCapabilities := AMeta.GetValue(MCP_META_CLIENT_CAPABILITIES);
+    LInfo := AMeta.GetValue(MCP_META_CLIENT_INFO);
+  end;
+
+  if not (LVersion is TJSONString) then
+    Exit(CreateJSONRPCErrorResponse(ARequestID, -32602,
+      'Missing required _meta field: ' + MCP_META_PROTOCOL_VERSION));
+  // Before the other fields, as another revision may have different ones
+  if LVersion.Value <> MCP_LATEST_PROTOCOL_VERSION then
+  begin
+    LSupported := TJSONArray.Create;
+    LSupported.Add(MCP_LATEST_PROTOCOL_VERSION);
+    // The older ones are supported too, but not in a request like this. To a
+    // client that asked for one of them this way, the list must not offer it.
+    LHandshake := False;
+    for LKnown in MCP_HANDSHAKE_PROTOCOL_VERSIONS do
+      LHandshake := LHandshake or (LKnown = LVersion.Value);
+    if not LHandshake then
+      LSupported.Add(MCP_LATEST_HANDSHAKE_VERSION);
+    LData := TJSONObject.Create;
+    LData.AddPair('supported', LSupported);
+    LData.AddPair('requested', LVersion.Value);
+    Exit(CreateJSONRPCErrorResponse(ARequestID, -32022, 'Unsupported protocol version', LData));
+  end;
+  if not (LCapabilities is TJSONObject) then
+    Exit(CreateJSONRPCErrorResponse(ARequestID, -32602,
+      'Missing required _meta field: ' + MCP_META_CLIENT_CAPABILITIES));
+
+  // A tool can ask who is calling. That is this request's client, not the one
+  // that sent initialize, so the latter is put back afterwards.
+  LOldVersion := FProtocolVersion;
+  LOldInfo := FClientInfo;
+  LOldCapabilities := FClientCapabilities;
+  FProtocolVersion := LVersion.Value;
+  FClientCapabilities := LCapabilities.Clone as TJSONObject;
+  FClientInfo := nil;
+  if LInfo is TJSONObject then
+    FClientInfo := LInfo.Clone as TJSONObject;
+  try
+    if AMethod = 'server/discover' then
+      Result := HandleDiscover(ARequestID)
+    else
+      Result := ProcessCommonMethod(AMethod, ARequestID, AParams);
+  finally
+    FClientInfo.Free;
+    FClientCapabilities.Free;
+    FProtocolVersion := LOldVersion;
+    FClientInfo := LOldInfo;
+    FClientCapabilities := LOldCapabilities;
+  end;
+  if not Assigned(Result) then
+    Exit(CreateJSONRPCErrorResponse(ARequestID, -32601, 'Method not found: ' + AMethod));
+
+  // The handlers answer as in the older revisions; this adds what is new
+  if Result.TryGetValue<TJSONObject>('error', LData) then
+  begin
+    // Resource not found has lost its own code
+    if LData.GetValue<Integer>('code', 0) = -32002 then
+    begin
+      LData.RemovePair('code').Free;
+      LData.AddPair('code', TJSONNumber.Create(-32602));
+    end;
+  end
+  else if Result.TryGetValue<TJSONObject>('result', LResult) then
+  begin
+    if not Assigned(LResult.GetValue('resultType')) then
+      LResult.AddPair('resultType', 'complete');
+    if (AMethod <> 'tools/call') and (AMethod <> 'prompts/get') then
+    begin
+      LMilliseconds := 0;
+      LShared := False;
+      GetCaching(AMethod, AParams, LMilliseconds, LShared);
+      if LMilliseconds < 0 then
+        LMilliseconds := 0;
+      LResult.AddPair('ttlMs', TJSONNumber.Create(LMilliseconds));
+      if LShared then
+        LResult.AddPair('cacheScope', 'public')
+      else
+        LResult.AddPair('cacheScope', 'private');
+    end;
+    if not (LResult.GetValue('_meta') is TJSONObject) then
+    begin
+      LResult.RemovePair('_meta').Free;
+      LResult.AddPair('_meta', TJSONObject.Create);
+    end;
+    LResultMeta := LResult.GetValue('_meta') as TJSONObject;
+    if not Assigned(LResultMeta.GetValue(MCP_META_SERVER_INFO)) then
+      LResultMeta.AddPair(MCP_META_SERVER_INFO, CreateServerInfo);
+  end;
+end;
+
 procedure TMCPBaseService.ProcessJSONRPCRequest(Request: TJSONObject; out Response: TJSONObject);
 var
   Method: string;
-  Params: TJSONObject;
+  Params, LNoParams, LMeta: TJSONObject;
   RequestID: string;
   RequestIDValue: TJSONValue;
   MethodProcessor: TMCPMethodProcessor;
@@ -732,12 +917,25 @@ begin
     RequestID := '';
 
   // Get the parameters (if any)
+  LNoParams := nil;
   if not Request.TryGetValue<TJSONObject>('params', Params) then
-    Params := TJSONObject.Create;
+  begin
+    LNoParams := TJSONObject.Create;
+    Params := LNoParams;
+  end;
 
-  // Try to find and execute a method with the same name as the RPC method using RTTI
   MethodProcessor := TMCPMethodProcessor.Create(Self);
   try
+    LMeta := nil;
+    if Params.GetValue('_meta') is TJSONObject then
+      LMeta := TJSONObject(Params.GetValue('_meta'));
+    if IsStateless(Method, LMeta) then
+    begin
+      Response := ProcessStatelessRequest(Method, RequestID, Params, LMeta);
+      Exit;
+    end;
+
+    // Try to find and execute a method with the same name as the RPC method using RTTI
     if Assigned(MethodProcessor.GetToolMethodByName(Method)) then
     begin
       // Execute the method
@@ -749,6 +947,7 @@ begin
 
       if IsContentArray(ResultValue) then
       begin
+        ContentArray.Free;
         ResponseContent.AddPair('content', ResultValue);
       end
       else
@@ -757,6 +956,7 @@ begin
         var TextContent := TJSONObject.Create;
         TextContent.AddPair('type', 'text');
         TextContent.AddPair('text', ToolResultText(ResultValue));
+        ResultValue.Free;
         ContentArray.Add(TextContent);
         ResponseContent.AddPair('content', ContentArray);
       end;
@@ -768,31 +968,10 @@ begin
     else
     begin
       // Standard MCP methods
-      if Method = 'tools/call' then
-      begin
-        Response := HandleToolsCall(RequestID, Params);
-      end
-      else if Method = 'tools/list' then
-      begin
-        Response := HandleToolsList(RequestID);
-      end
-      else if Method = 'resources/list' then
-      begin
-        Response := HandleResourcesList(RequestID);
-      end
-      else if Method = 'resources/read' then
-      begin
-        Response := HandleResourcesRead(RequestID, Params);
-      end
-      else if Method = 'prompts/list' then
-      begin
-        Response := HandlePromptsList(RequestID);
-      end
-      else if Method = 'prompts/get' then
-      begin
-        Response := HandlePromptsGet(RequestID, Params);
-      end
-      else if Method = 'getCapabilities' then
+      Response := ProcessCommonMethod(Method, RequestID, Params);
+      if Assigned(Response) then
+        Exit;
+      if Method = 'getCapabilities' then
       begin
         Response := HandleGetCapabilities(RequestID);
       end
@@ -817,6 +996,7 @@ begin
     end;
   finally
     MethodProcessor.Free;
+    LNoParams.Free;
   end;
 end;
 

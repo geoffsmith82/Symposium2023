@@ -77,7 +77,9 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **Azure** — default is now `gpt-5.4`, and chat uses the v1 API with `max_completion_tokens`
 - [ ] **Azure tool calls on GPT-6** — a `gpt-4o` deployment may be upgraded to `gpt-6-luna` by 14 April 2027, which refuses `tools` in chat completions unless `reasoning_effort` is `none`. The `AzureResponses` provider avoids this
 - [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so
-- [ ] **MCP** — revision 2026-07-28 is not supported yet
+- [x] **MCP revisions 2025-11-25 and 2026-07-28** (2027-01-02) — in `MCP.BaseService.pas`, for local (stdio) servers; older clients get the same answers as before. A service sets how long its lists may be kept in `GetCaching`. Not built: change notifications (`subscriptions/listen`), tasks, questions to the user during a tool
+- [x] **MCP tool arguments are checked** (2027-01-02) — a missing or wrong argument gives an error that the AI can correct; the tool used to run with an empty value or 0
+- [ ] **Try the MCP server with an AI application** that uses revision 2026-07-28 — so far only requests written for the tests
 - [x] **Live speech to text component** (2027-01-01) — `TIntelligenceLiveSpeechToText` with Deepgram, AssemblyAI and Rev AI, in the voice chat package, and `LiveSpeechDemo`. The recognition classes share one socket class (`uWebSocketSpeechRecognition.pas`) and report partial text. Their queue has no limit any more: a slow connection could block the microphone and hang the program when it closed
 - [x] **Live speech to text with the real services** (2027-01-01) — the user talked to Deepgram, AssemblyAI and Rev AI in `LiveSpeechDemo`, and all three worked
 - [x] **VoiceRecognition on the reworked classes** (2027-01-01) — the user tried it live, and Deepgram, AssemblyAI and Rev AI all worked

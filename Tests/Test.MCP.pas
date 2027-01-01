@@ -118,8 +118,8 @@ var
 begin
   LResp := Call('initialize', '{"protocolVersion":"2099-01-01","capabilities":{},"clientInfo":{"name":"test","version":"1"}}');
   try
-    Assert.AreEqual(MCP_LATEST_PROTOCOL_VERSION, LResp.GetValue<string>('result.protocolVersion'),
-      'An unknown revision should be answered with the newest we support');
+    Assert.AreEqual(MCP_LATEST_HANDSHAKE_VERSION, LResp.GetValue<string>('result.protocolVersion'),
+      'An unknown revision should be answered with the newest that has a handshake');
   finally
     LResp.Free;
   end;

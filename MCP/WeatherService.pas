@@ -45,6 +45,8 @@ type
     // Override base methods
     function GetResources: TJSONArray; override;
     function GetPrompts: TJSONArray; override;
+    procedure GetCaching(const AMethod: string; AParams: TJSONObject;
+      var AMilliseconds: Int64; var AShared: Boolean); override;
 
   public
     constructor Create(const APIKey: string);
@@ -248,6 +250,15 @@ function TWeatherMCPService.GetPrompts: TJSONArray;
 begin
   // Return prompts using the prompt manager
   Result := FPromptManager.ToJSON;
+end;
+
+// The tools, resources and prompts are the same for everyone, and only a new
+// version of this program changes them
+procedure TWeatherMCPService.GetCaching(const AMethod: string; AParams: TJSONObject;
+  var AMilliseconds: Int64; var AShared: Boolean);
+begin
+  AMilliseconds := 60 * 60 * 1000;
+  AShared := True;
 end;
 
 function TWeatherMCPService.GetCurrentWeather(const Location: string): TWeatherData;

@@ -22,6 +22,7 @@ type
     FTargetObject: TObject;
     
     // Helper methods
+    // Raises an exception that the AI can act on when JsonValue does not fit
     function ConvertJSONToMethodParam(ParamInfo: TRttiParameter; JsonValue: TJSONValue): TValue;
     function ConvertMethodResultToJSON(const Value: TValue): TJSONValue;
     function CreateClassToJSON(AObject: TObject): TJSONObject;
@@ -59,6 +60,39 @@ end;
 function TMCPMethodProcessor.ConvertJSONToMethodParam(ParamInfo: TRttiParameter; JsonValue: TJSONValue): TValue;
 var
   StrValue: string;
+  LInteger: Int64;
+  LFloat: Double;
+  LBoolean: Boolean;
+  LOrdinal: Integer;
+
+  procedure Refuse(const AExpected: string);
+  begin
+    raise Exception.CreateFmt('Argument "%s" must be %s, but it is %s',
+      [ParamInfo.Name.ToLower, AExpected, JsonValue.ToJSON]);
+  end;
+
+  // A number in quotes is accepted, as an AI does write those
+  function IsNumberOrText: Boolean;
+  begin
+    Result := (JsonValue is TJSONNumber) or (JsonValue is TJSONString);
+  end;
+
+  // The names of an enumeration, as the AI cannot guess them
+  function EnumNames: string;
+  var
+    I: Integer;
+    LType: TRttiOrdinalType;
+  begin
+    Result := '';
+    LType := ParamInfo.ParamType.AsOrdinal;
+    for I := LType.MinValue to LType.MaxValue do
+    begin
+      if Result <> '' then
+        Result := Result + ', ';
+      Result := Result + GetEnumName(LType.Handle, I);
+    end;
+  end;
+
 begin
   // Handle nil JSON value
   if not Assigned(JsonValue) or (JsonValue is TJSONNull) then
@@ -71,28 +105,41 @@ begin
   case ParamInfo.ParamType.TypeKind of
     tkInteger, tkInt64:
       begin
-        if JsonValue is TJSONNumber then
-          Result := TValue.From<Integer>(TJSONNumber(JsonValue).AsInt)
-        else
+        if not IsNumberOrText then
+          Refuse('a whole number');
+        if not TryStrToInt64(JsonValue.Value, LInteger) then
         begin
-          StrValue := JsonValue.Value;
-          Result := TValue.From<Integer>(StrToIntDef(StrValue, 0));
+          // 5.0 is a whole number too
+          if not TryStrToFloat(JsonValue.Value, LFloat, TFormatSettings.Invariant) or
+             (Frac(LFloat) <> 0) or (Abs(LFloat) > 1E15) then
+            Refuse('a whole number');
+          LInteger := Round(LFloat);
         end;
+        if ParamInfo.ParamType is TRttiOrdinalType then
+        begin
+          if (ParamInfo.ParamType.AsOrdinal.MaxValue > ParamInfo.ParamType.AsOrdinal.MinValue) and
+             ((LInteger < ParamInfo.ParamType.AsOrdinal.MinValue) or
+              (LInteger > ParamInfo.ParamType.AsOrdinal.MaxValue)) then
+            Refuse(Format('from %d to %d', [ParamInfo.ParamType.AsOrdinal.MinValue,
+              ParamInfo.ParamType.AsOrdinal.MaxValue]));
+          Result := TValue.FromOrdinal(ParamInfo.ParamType.Handle, LInteger);
+        end
+        else
+          Result := TValue.From<Int64>(LInteger);
       end;
     
     tkFloat:
       begin
-        if JsonValue is TJSONNumber then
-          Result := TValue.From<Double>(TJSONNumber(JsonValue).AsDouble)
-        else
-        begin
-          StrValue := JsonValue.Value;
-          Result := TValue.From<Double>(StrToFloatDef(StrValue, 0));
-        end;
+        if not IsNumberOrText or
+           not TryStrToFloat(JsonValue.Value, LFloat, TFormatSettings.Invariant) then
+          Refuse('a number');
+        Result := TValue.From<Double>(LFloat);
       end;
     
     tkString, tkLString, tkWString, tkUString:
       begin
+        if (JsonValue is TJSONObject) or (JsonValue is TJSONArray) then
+          Refuse('text');
         StrValue := JsonValue.Value;
         Result := TValue.From<string>(StrValue);
       end;
@@ -105,15 +152,20 @@ begin
             Result := TValue.From<Boolean>(TJSONBool(JsonValue).AsBoolean)
           else
           begin
-            StrValue := JsonValue.Value;
-            Result := TValue.From<Boolean>(StrToBoolDef(StrValue, False));
+            if not IsNumberOrText or not TryStrToBool(JsonValue.Value, LBoolean) then
+              Refuse('true or false');
+            Result := TValue.From<Boolean>(LBoolean);
           end;
         end
         else
         begin
           // Handle other enumeration types
-          StrValue := JsonValue.Value;
-          Result := TValue.FromOrdinal(ParamInfo.ParamType.Handle, GetEnumValue(ParamInfo.ParamType.Handle, StrValue));
+          LOrdinal := -1;
+          if (JsonValue is TJSONString) and not (JsonValue is TJSONNumber) then
+            LOrdinal := GetEnumValue(ParamInfo.ParamType.Handle, JsonValue.Value);
+          if LOrdinal < 0 then
+            Refuse('one of ' + EnumNames);
+          Result := TValue.FromOrdinal(ParamInfo.ParamType.Handle, LOrdinal);
         end;
       end;
     
@@ -371,6 +423,7 @@ var
   Params: TArray<TRttiParameter>;
   Args: TArray<TValue>;
   JsonParamValue: TJSONValue;
+  LAttribute: MCPParameterAttribute;
   MethodResult: TValue;
 begin
   // Find the method
@@ -386,8 +439,16 @@ begin
   for var i := 0 to Length(Params) - 1 do
   begin
     // Get parameter value from JSON
-    if Assigned(Arguments) and Arguments.TryGetValue<TJSONValue>(Params[i].Name.ToLower, JsonParamValue) then
+    JsonParamValue := nil;
+    if Assigned(Arguments) then
+      JsonParamValue := Arguments.GetValue(Params[i].Name.ToLower);
+    if JsonParamValue is TJSONNull then
+      JsonParamValue := nil;
+    LAttribute := Params[i].GetAttribute<MCPParameterAttribute>;
+    if Assigned(JsonParamValue) then
       Args[i] := ConvertJSONToMethodParam(Params[i], JsonParamValue)
+    else if Assigned(LAttribute) and LAttribute.Required then
+      raise Exception.CreateFmt('Missing required argument: %s', [Params[i].Name.ToLower])
     else
       // Parameter not provided
       Args[i] := TValue.Empty;
