@@ -101,20 +101,13 @@ end;
 function TAzureResponses.GetModelInfo: TObjectList<TBaseModelInfo>;
 var
   LChat: TMicrosoftOpenAI;
-  LModel, LCopy: TBaseModelInfo;
 begin
   Result := FModelInfo;
   if FModelInfo.Count > 0 then
     Exit;
   LChat := TMicrosoftOpenAI.Create(FAPIKey, BaseURL, FDeploymentId);
   try
-    for LModel in LChat.ModelInfo do
-    begin
-      LCopy := TBaseModelInfo.Create;
-      FModelInfo.Add(LCopy);
-      LCopy.modelName := LModel.modelName;
-      LCopy.version := LModel.version;
-    end;
+    CopyModelInfo(LChat);
   finally
     LChat.Free;
   end;

@@ -59,6 +59,7 @@ type
   // key exists only for this connection's lifetime: it is never written to
   // Params, the DFM or any other persisted form.
   TIntelligenceResolveKeyEvent = procedure(Sender: TObject; const AKeyName: string; var AKey: string) of object;
+  TIntelligenceModelsEvent = procedure(Sender: TObject; const AModels: TArray<string>) of object;
   TIntelligenceEmbeddingsEvent = procedure(Sender: TObject; const ATexts: TArray<string>; const AEmbeddings: TEmbeddings) of object;
   // AImages is freed by the component after the event returns; each entry's
   // url holds the image location, or b64 the image itself, per provider.

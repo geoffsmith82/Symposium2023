@@ -319,7 +319,7 @@ begin
       LRestRequest.AddParameter('Authorization', 'Bearer ' + FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [TRESTRequestParameterOption.poDoNotEncode]);
       NotifyRESTClientCreated(LRestClient, LRestRequest);
 
-      LRestRequest.Execute;
+      ExecuteRequest(LRestRequest);
 
       if LRestResponse.StatusCode = 200 then
       begin
@@ -342,9 +342,8 @@ begin
         FreeAndNil(LJSONValue);
       end
       else
-      begin
-        // Handle errors or exceptions if needed
-      end;
+        raise EReplicateError.CreateFmt('Could not list the models: %d %s',
+          [LRestResponse.StatusCode, ApiErrorMessage(LRestResponse.Content, LRestResponse.StatusText)]);
 
     finally
       LRestRequest.Free;

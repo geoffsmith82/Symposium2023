@@ -326,7 +326,7 @@ begin
         LRESTRequest.AddParameter('pageToken', LPageToken, pkQUERY);
       LPageToken := '';
 
-      LRESTRequest.Execute;
+      ExecuteRequest(LRESTRequest);
 
       if LRESTResponse.StatusCode = 200 then
       begin

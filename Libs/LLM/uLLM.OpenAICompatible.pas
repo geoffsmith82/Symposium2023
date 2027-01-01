@@ -675,26 +675,19 @@ begin
     LRESTRequest.Params.AddItem('Authorization', 'Bearer ' + FAPIKey, pkHTTPHEADER, [poDoNotEncode]);
     NotifyRESTClientCreated(LRESTClient, LRESTRequest);
 
-    LRESTRequest.Execute;
+    ExecuteRequest(LRESTRequest);
 
-    if LRESTResponse.StatusCode = 200 then
-    begin
-      LBaseJSONObject := TJSONObject.ParseJSONValue(LRESTResponse.JSONText) as TJSONObject;
-      try
-        if Assigned(LBaseJSONObject) and LBaseJSONObject.TryGetValue<TJSONArray>('data', LJSONArray) then
-        begin
-          for i := 0 to LJSONArray.Count - 1 do
-          begin
-            LJSONModel := LJSONArray.Items[i] as TJSONObject;
-            LModelObj := TBaseModelInfo.Create;
-            LModelObj.modelName := LJSONModel.GetValue<string>('id');
-            FModelInfo.Add(LModelObj);
-          end;
-        end;
-      finally
-        FreeAndNil(LBaseJSONObject);
+    if LRESTResponse.StatusCode <> 200 then
+      HandleErrorResponse(LRESTResponse);
+    LBaseJSONObject := JSONReply(LRESTResponse, ErrorClass);
+    if LBaseJSONObject.TryGetValue<TJSONArray>('data', LJSONArray) then
+      for i := 0 to LJSONArray.Count - 1 do
+      begin
+        LJSONModel := LJSONArray.Items[i] as TJSONObject;
+        LModelObj := TBaseModelInfo.Create;
+        FModelInfo.Add(LModelObj);
+        LModelObj.modelName := LJSONModel.GetValue<string>('id');
       end;
-    end;
   finally
     FreeAndNil(LRESTResponse);
     FreeAndNil(LRESTRequest);

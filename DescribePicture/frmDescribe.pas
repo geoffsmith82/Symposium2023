@@ -127,13 +127,18 @@ begin
   FSettings := TIniFile.Create(ChangeFileExt(ParamStr(0),'.ini'));
   FOpenAI := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
 
-  modelList := FOpenAI.ModelInfo;
-  for i := 0 to modelList.Count - 1 do
-  begin
-    var MenuModelItem := TMenuItem.Create(miModelMenu);
-    MenuModelItem.Text := modelList[i].modelName;
-    MenuModelItem.OnClick := ModelMenuItemClick;
-    miModelMenu.AddObject(MenuModelItem);
+  try
+    modelList := FOpenAI.ModelInfo;
+    for i := 0 to modelList.Count - 1 do
+    begin
+      var MenuModelItem := TMenuItem.Create(miModelMenu);
+      MenuModelItem.Text := modelList[i].modelName;
+      MenuModelItem.OnClick := ModelMenuItemClick;
+      miModelMenu.AddObject(MenuModelItem);
+    end;
+  except
+    // No key yet, or no connection: the menu stays empty, and describing a
+    // picture tells what is wrong
   end;
 
   FCurrentModel := FSettings.ReadString('ChatGPT', 'Model', DEFAULT_MODEL_OPENAI).Replace('&', '');

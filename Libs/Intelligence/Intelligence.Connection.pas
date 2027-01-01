@@ -137,6 +137,7 @@ type
     FParams: TStrings;
     FApiKeyName: string;
     FLLM: TBaseLLM;
+    FModelLister: TIntelligenceComponent;
     FStreamedConnected: Boolean;
     FClients: TList<TIntelligenceComponent>;
     FGeneration: Integer;
@@ -146,6 +147,9 @@ type
     FOnBeforeConnect: TNotifyEvent;
     FOnAfterConnect: TNotifyEvent;
     FOnLog: TIntelligenceLogEvent;
+    FOnModels: TIntelligenceModelsEvent;
+    FOnModelsCancelled: TNotifyEvent;
+    FOnModelsError: TIntelligenceErrorEvent;
     FOnResolveApiKey: TIntelligenceResolveKeyEvent;
     procedure SetMaxRetries(AValue: Integer);
     procedure SetPrices(AValue: TStrings);
@@ -156,6 +160,8 @@ type
     function GetConnected: Boolean;
     procedure SetConnected(AValue: Boolean);
     function GetLLM: TBaseLLM;
+    function CreateLLM: TBaseLLM;
+    procedure CheckNotDesigning(const AMethod: string);
     procedure ParamsChanged(Sender: TObject);
     function RequireProviderInfo: TIntelligenceProviderInfo;
     function ResolveApiKey(const AInfo: TIntelligenceProviderInfo): string;
@@ -177,7 +183,15 @@ type
     // Registry capability flags for the current provider - offline.
     function Capabilities: TIntelligenceCapabilities;
     // Lists the provider's live models. Hits the network - raises at design time.
+    // Blocks until they are there; ListModels does not.
     procedure GetModels(AList: TStrings);
+    // The same in the background, always asking the provider anew. Ends in one
+    // of OnModels, OnModelsError and OnModelsCancelled. A list that is still on
+    // its way is cancelled first. Chats can go on meanwhile.
+    procedure ListModels;
+    // Stops ListModels, usually within a fraction of a second. Choosing
+    // another Provider does so too. Call it from the main thread.
+    procedure CancelListModels;
     // Constructs an embedding service for the current provider; caller owns
     // it. Raises (naming the capable providers) when unsupported.
     function CreateEmbeddingService: TEmbeddingService;
@@ -206,12 +220,11 @@ type
     property Params: TStrings read FParams write SetParams;
     // Overrides which ApiKeyStore entry supplies the key ('' = provider default)
     property ApiKeyName: string read FApiKeyName write SetApiKeyName;
-    // How often a chat, image or speech request is tried again when the
-    // provider is busy.
+    // How often a request is tried again when the provider is busy.
     // OnLog reports each one.
     property MaxRetries: Integer read FMaxRetries write SetMaxRetries default DEFAULT_MAX_RETRIES;
-    // The longest a chat reply, an image, speech or a transcript may take, in
-    // seconds, before it fails with ELLMTimeLimit. The time that speech plays
+    // The longest a chat reply, an image, speech, a transcript, embeddings or
+    // a list of models may take, in seconds, before it fails with ELLMTimeLimit. The time that speech plays
     // does not count. It covers everything: retries, and the functions the model
     // calls (one that is running is not broken off). 0 sets no limit: a
     // request then only fails when the provider is silent for a long time,
@@ -228,6 +241,11 @@ type
     property OnBeforeConnect: TNotifyEvent read FOnBeforeConnect write FOnBeforeConnect;
     property OnAfterConnect: TNotifyEvent read FOnAfterConnect write FOnAfterConnect;
     property OnLog: TIntelligenceLogEvent read FOnLog write FOnLog;
+    // The names of the models that ListModels asked for
+    property OnModels: TIntelligenceModelsEvent read FOnModels write FOnModels;
+    property OnModelsCancelled: TNotifyEvent read FOnModelsCancelled write FOnModelsCancelled;
+    // Without it, a failure of ListModels is raised in the main thread
+    property OnModelsError: TIntelligenceErrorEvent read FOnModelsError write FOnModelsError;
     // Supply/override the API key at Open time from an application-owned
     // source. Keys are still never stored in Params or the DFM.
     property OnResolveApiKey: TIntelligenceResolveKeyEvent read FOnResolveApiKey write FOnResolveApiKey;
@@ -599,6 +617,7 @@ destructor TIntelligenceConnection.Destroy;
 var
   LClient: TIntelligenceComponent;
 begin
+  FreeAndNil(FModelLister); // waits for its request to stop
   for LClient in FClients.ToArray do
     if LClient.Connection = Self then
       LClient.Connection := nil;
@@ -638,6 +657,7 @@ begin
     Exit;
   end;
   Close;
+  CancelListModels;
   FProvider := AValue;
 end;
 
@@ -756,14 +776,13 @@ begin
   end;
 end;
 
-procedure TIntelligenceConnection.Open;
+// The provider's class with the settings of this connection. The caller owns it.
+function TIntelligenceConnection.CreateLLM: TBaseLLM;
 var
   LInfo: TIntelligenceProviderInfo;
   LKey: string;
   LResolved: TStringList;
 begin
-  if Connected then
-    Exit;
   LInfo := RequireProviderInfo;
   if not Assigned(LInfo.ChatFactory) then
     raise EIntelligenceError.CreateFmt(
@@ -773,22 +792,39 @@ begin
   LKey := ResolveApiKey(LInfo);
   LResolved := BuildResolvedParams(LInfo);
   try
-    if Assigned(FOnBeforeConnect) then
-      FOnBeforeConnect(Self);
-    Inc(FGeneration);
-    FLLM := LInfo.ChatFactory(LKey, LResolved);
-    FLLM.MaxRetries := FMaxRetries;
-    FLLM.TimeLimit := FTimeLimit;
-    FLLM.OnLog :=
-      procedure(inLog: string)
-      begin
-        DoLog(inLog);
-      end;
-    if Assigned(FOnAfterConnect) then
-      FOnAfterConnect(Self);
+    Result := LInfo.ChatFactory(LKey, LResolved);
   finally
     LResolved.Free;
   end;
+  Result.MaxRetries := FMaxRetries;
+  Result.TimeLimit := FTimeLimit;
+  Result.OnLog :=
+    procedure(inLog: string)
+    begin
+      DoLog(inLog);
+    end;
+end;
+
+procedure TIntelligenceConnection.Open;
+var
+  LLLM: TBaseLLM;
+begin
+  if Connected then
+    Exit;
+  LLLM := CreateLLM;
+  try
+    if Assigned(FOnBeforeConnect) then
+      FOnBeforeConnect(Self);
+    LLLM.MaxRetries := FMaxRetries; // the event may have changed them
+    LLLM.TimeLimit := FTimeLimit;
+  except
+    LLLM.Free;
+    raise;
+  end;
+  Inc(FGeneration);
+  FLLM := LLLM;
+  if Assigned(FOnAfterConnect) then
+    FOnAfterConnect(Self);
 end;
 
 procedure TIntelligenceConnection.SetTimeLimit(AValue: Integer);
@@ -886,12 +922,62 @@ begin
   Result := RequireProviderInfo.Capabilities;
 end;
 
+procedure TIntelligenceConnection.CheckNotDesigning(const AMethod: string);
+begin
+  if csDesigning in ComponentState then
+    raise EIntelligenceError.CreateFmt('%s performs a network request and is not available at design time', [AMethod]);
+end;
+
+procedure TIntelligenceConnection.ListModels;
+var
+  LLLM: IResultHolder;
+  LNames: TArray<string>;
+begin
+  CheckNotDesigning('ListModels');
+  CancelListModels;
+  // One of its own, as the other may be busy with a chat
+  LLLM := TResultHolder.Create;
+  LLLM.Put(CreateLLM);
+  if not Assigned(FModelLister) then
+    FModelLister := TIntelligenceComponent.Create(nil);
+  FModelLister.RunRequest(
+    procedure
+    var
+      LModel: uLLM.TBaseModelInfo;
+    begin
+      for LModel in TBaseLLM(LLLM.Get).ModelInfo do
+        LNames := LNames + [LModel.modelName];
+    end,
+    procedure(AError: Exception)
+    begin
+      if AError is EIntelligenceCancelled then
+      begin
+        if Assigned(FOnModelsCancelled) then
+          FOnModelsCancelled(Self);
+      end
+      else if not Assigned(AError) then
+      begin
+        if Assigned(FOnModels) then
+          FOnModels(Self, LNames);
+      end
+      else if Assigned(FOnModelsError) then
+        FOnModelsError(Self, AError)
+      else
+        raise EIntelligenceError.Create(AError.Message); // a copy: this one is freed
+    end);
+end;
+
+procedure TIntelligenceConnection.CancelListModels;
+begin
+  if Assigned(FModelLister) then
+    FModelLister.CancelRequests;
+end;
+
 procedure TIntelligenceConnection.GetModels(AList: TStrings);
 var
   LModel: uLLM.TBaseModelInfo;
 begin
-  if csDesigning in ComponentState then
-    raise EIntelligenceError.Create('GetModels performs a network request and is not available at design time');
+  CheckNotDesigning('GetModels');
   AList.BeginUpdate;
   try
     AList.Clear;
@@ -917,6 +1003,7 @@ begin
   LResolved := BuildResolvedParams(LInfo);
   try
     Result := LInfo.EmbeddingFactory(LKey, LResolved);
+    ApplyRequestSettings(Result);
     if Result.Model.IsEmpty then
       Result.Model := LInfo.DefaultEmbeddingModel;
   finally

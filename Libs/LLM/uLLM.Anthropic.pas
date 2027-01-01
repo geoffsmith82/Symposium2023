@@ -720,7 +720,7 @@ begin
       LRESTRequest.AddParameter('limit', '1000', pkQUERY); // the maximum
       if LAfter <> '' then
         LRESTRequest.AddParameter('after_id', LAfter, pkQUERY);
-      LRESTRequest.Execute;
+      ExecuteRequest(LRESTRequest);
       if LRESTResponse.StatusCode <> 200 then
         HandleErrorResponse(LRESTResponse);
 

@@ -320,10 +320,15 @@ type
     procedure SetMaxRetryWait(AValue: Integer);
     function GetTimeLimit: Integer;
     procedure SetTimeLimit(AValue: Integer);
+    function LoadModelInfo: TObjectList<TBaseModelInfo>;
   protected
     FAPIKey : string;
     FFunctions : TFunctionRegistry;
     FModelInfo : TObjectList<TBaseModelInfo>;
+    // Takes over the models that ASource lists, with the settings for requests
+    // of this one
+    procedure CopyModelInfo(ASource: TBaseLLM);
+    // Read ModelInfo instead, which has the time limit
     function GetModelInfo: TObjectList<TBaseModelInfo>; virtual; abstract;
     function GetFunctions: TFunctionRegistry;
     class function FunctionRegistryClass: TFunctionRegistryClass; virtual;
@@ -419,7 +424,8 @@ type
     // the limits each provider's class has for a server that is silent.
     property TimeLimit: Integer read GetTimeLimit write SetTimeLimit;
   published
-    property ModelInfo: TObjectList<TBaseModelInfo> read GetModelInfo;
+    // Asks the provider, the first time. Raises when that fails.
+    property ModelInfo: TObjectList<TBaseModelInfo> read LoadModelInfo;
     // Those of the running request, inside RunWithFunctions
     property Functions: TFunctionRegistry read GetFunctions;
   end;
@@ -903,6 +909,47 @@ begin
   finally
     FunctionScope := LOuter;
     SetToolCallDepth(LDepth);
+  end;
+end;
+
+function TBaseLLM.LoadModelInfo: TObjectList<TBaseModelInfo>;
+var
+  LResult: TObjectList<TBaseModelInfo>;
+begin
+  try
+    // A long list takes several requests
+    FRequests.RunLimited(
+      procedure
+      begin
+        LResult := GetModelInfo;
+      end);
+  except
+    // A part of the list would pass for all of it the next time
+    if Assigned(FModelInfo) then
+      FModelInfo.Clear;
+    raise;
+  end;
+  Result := LResult;
+end;
+
+procedure TBaseLLM.CopyModelInfo(ASource: TBaseLLM);
+var
+  LModel, LCopy: TBaseModelInfo;
+begin
+  ASource.MaxRetries := MaxRetries;
+  ASource.MaxRetryWait := MaxRetryWait;
+  ASource.TimeLimit := TimeLimit;
+  ASource.OnLog :=
+    procedure(inLog: string)
+    begin
+      Log(inLog);
+    end;
+  for LModel in ASource.ModelInfo do
+  begin
+    LCopy := TBaseModelInfo.Create;
+    FModelInfo.Add(LCopy);
+    LCopy.modelName := LModel.modelName;
+    LCopy.version := LModel.version;
   end;
 end;
 

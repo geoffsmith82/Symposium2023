@@ -219,7 +219,7 @@ begin
     LRestRequest.AddParameter('api-key', FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER);
 
     NotifyRESTClientCreated(LRestClient, LRestRequest);
-    LRestRequest.Execute;
+    ExecuteRequest(LRestRequest);
 
     if LRestResponse.StatusCode = 200 then
     begin

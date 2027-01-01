@@ -42,73 +42,12 @@ end;
 
 function TEmbeddingsOllama.Embeddings(const Texts: TArray<string>): TEmbeddings;
 var
-  LRestClient: TRESTClient;
-  LRestRequest: TRESTRequest;
-  LRestResponse: TRESTResponse;
-  LJsonRequest: TJSONArray;
-  LDataArray, LEmbeddingArray: TJSONArray;
-  LJsonResponse : TJSONObject;
-  LJson: TJSONObject;
-  I, J: Integer;
+  LModel: string;
 begin
-  LRestClient := nil;
-  LRestRequest := nil;
-  LRestResponse := nil;
-  LJson := nil;
-
-  try
-    LRestClient := TRESTClient.Create(nil);
-    LRestRequest := TRESTRequest.Create(nil);
-    LRestResponse := TRESTResponse.Create(nil);
-
-    LRestRequest.Client := LRestClient;
-    LRestClient.BaseURL := FEndpoint;
-    LRestRequest.Resource := '/api/embed';
-    LRestRequest.Response := LRestResponse;
-    LRestRequest.Method := TRESTRequestMethod.rmPOST;
-
-    LJsonRequest := TJSONArray.Create;
-    for I := 0 to High(Texts) do
-      LJsonRequest.AddElement(TJSONString.Create(Texts[I]));
-
-    LJson := TJSONObject.Create;
-    LJson.AddPair('input', LJsonRequest);
-
-    if FModel.IsEmpty then
-      LJson.AddPair('model', DEFAULT_EMBEDDING_MODEL_OLLAMA)
-    else
-      LJson.AddPair('model', FModel);
-
-    LRestRequest.AddBody(LJson.ToString, TRESTContentType.ctAPPLICATION_JSON);
-    LRestRequest.Execute;
-
-    if LRestResponse.StatusCode = 200 then
-    begin
-      LJsonResponse := TJSONObject.ParseJSONValue(LRestResponse.Content) as TJSONObject;
-      try
-        LDataArray := LJsonResponse.GetValue<TJSONArray>('embeddings');
-        SetLength(Result, LDataArray.Count);
-
-        for I := 0 to LDataArray.Count - 1 do
-        begin
-          LEmbeddingArray := LDataArray.Items[I] as TJSONArray;
-          SetLength(Result[I], LEmbeddingArray.Count);
-          for J := 0 to LEmbeddingArray.Count - 1 do
-            Result[I][J] := (LEmbeddingArray.Items[J] as TJSONNumber).AsDouble;
-        end;
-      finally
-        FreeAndNil(LJsonResponse);
-      end;
-    end
-    else
-      raise Exception.CreateFmt('Error: %d - %s', [LRestResponse.StatusCode, LRestResponse.StatusText]);
-
-  finally
-    FreeAndNil(LJson);
-    FreeAndNil(LRestResponse);
-    FreeAndNil(LRestRequest);
-    FreeAndNil(LRestClient);
-  end;
+  LModel := FModel;
+  if LModel.IsEmpty then
+    LModel := DEFAULT_EMBEDDING_MODEL_OLLAMA;
+  Result := RequestEmbeddings(FEndpoint, '/api/embed', LModel, Texts, nil);
 end;
 
 function TEmbeddingsOllama.GetModelInfo: TObjectList<TBaseModelInfo>;
