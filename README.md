@@ -329,6 +329,16 @@ A blank means the feature is not implemented in this project. The provider itsel
   - Run the TestAPIs project and select the Settings->API Keys... menu item.  Add the api for the providers you want to use.
   - If you're not using a particular provider you don't need a key for it. Just leave the key blank in the API Keys dialog.
 
+#### Where the API keys are kept
+
+| Platform | Where | Notes |
+|----------|-------|-------|
+| Windows | `ApiKeys.json` in Documents | Encrypted by Windows (DPAPI) for this computer |
+| macOS | The keychain | Sign the app with a fixed identity, or macOS asks for permission after each build |
+| iOS | The keychain | The app must be signed with a provisioning profile, or iOS refuses it (-34018) |
+| Android | `ApiKeys.json` in the app's own folder | Encrypted with a key in the Android Keystore. **Testing needed:** this builds, but has not been run on a device yet |
+| Linux | `~/.config/DelphiApiKeyStore/ApiKeys.json` | **Not encrypted**, but only your own user can read the file |
+
 ## Questions about code and how to set things up
   - Please feel free to raise issues about any questions you have about the code.  I know there is a lot to this project and lots to setup, so I would like to improve the documentation to make it easy for everyone to use all the parts of this project.
 
@@ -396,7 +406,6 @@ You only need the libraries for the projects you want to build.
 | [DelphiMVCFramework](https://github.com/danieleteti/delphimvcframework) | ChatGPTAction and DelphiIdeProxy | Git submodule |
 | [DOSCommand](https://github.com/TurboPack/DOSCommand) | ChatGPTAction | GetIt, or GitHub |
 | [JVCL](https://github.com/project-jedi/jvcl) and [JCL](https://github.com/project-jedi/jcl) | FaceDetection | GetIt, or GitHub |
-| [Kastri](https://github.com/DelphiWorlds/Kastri) | Talk, only when building for macOS | Git submodule |
 
 GetIt is the package manager built into Delphi. To download the Git submodules into the `Libs` folder, run this in the project's folder:
 

@@ -81,6 +81,9 @@ type
     [Test] procedure Malformed_Store_Is_Never_Overwritten;
     [Test] procedure Missing_And_Empty_Stores_Accept_A_Setting;
     [Test] procedure Saving_A_Setting_Keeps_The_Keys;
+    [Test] procedure Empty_Values_Are_Removed_From_The_File;
+    [Test] procedure Names_With_Dots_And_Brackets_Work;
+    [Test] procedure Keys_Are_Not_Readable_In_The_File;
   end;
 
 implementation
@@ -629,6 +632,54 @@ begin
     LStore.SaveApiKey('k', 'secret');
     LStore.SaveSetting('s', 'v');
     Assert.AreEqual('secret', LStore.LoadApiKey('k'));
+  finally
+    LStore.Free;
+  end;
+end;
+
+procedure TKeyStoreFileTests.Empty_Values_Are_Removed_From_The_File;
+var
+  LStore: TScratchKeyStore;
+begin
+  LStore := TScratchKeyStore.Create;
+  try
+    LStore.FileName := FFileName;
+    LStore.SaveApiKey('k', 'secret');
+    LStore.SaveSetting('s', 'v');
+    LStore.SaveApiKey('k', '');
+    LStore.SaveSetting('s', '');
+    Assert.AreEqual('', LStore.LoadApiKey('k'));
+    Assert.AreEqual('{}', TFile.ReadAllText(FFileName));
+  finally
+    LStore.Free;
+  end;
+end;
+
+procedure TKeyStoreFileTests.Names_With_Dots_And_Brackets_Work;
+var
+  LStore: TScratchKeyStore;
+begin
+  LStore := TScratchKeyStore.Create;
+  try
+    LStore.FileName := FFileName;
+    LStore.SaveApiKey('my.key[0]', 'secret');
+    LStore.SaveSetting('my.setting', 'v');
+    Assert.AreEqual('secret', LStore.LoadApiKey('my.key[0]'));
+    Assert.AreEqual('v', LStore.LoadSetting('my.setting'));
+  finally
+    LStore.Free;
+  end;
+end;
+
+procedure TKeyStoreFileTests.Keys_Are_Not_Readable_In_The_File;
+var
+  LStore: TScratchKeyStore;
+begin
+  LStore := TScratchKeyStore.Create;
+  try
+    LStore.FileName := FFileName;
+    LStore.SaveApiKey('k', 'secret');
+    Assert.IsFalse(TFile.ReadAllText(FFileName).Contains('secret'));
   finally
     LStore.Free;
   end;

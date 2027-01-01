@@ -14,7 +14,10 @@ uses
   {$ENDIF}
   {$IFDEF MACOS}
   ApiKeyStore.OSX in '..\Libs\ApiKeyStore\ApiKeyStore.OSX.pas',
-  DW.Macapi.Helpers in '..\Libs\ApiKeyStore\DW.Macapi.Helpers.pas',
+  DW.Keychain.Mac in '..\Libs\ApiKeyStore\DW.Keychain.Mac.pas',
+  {$ENDIF}
+  {$IFDEF LINUX}
+  ApiKeyStore.Linux in '..\Libs\ApiKeyStore\ApiKeyStore.Linux.pas',
   {$ENDIF}
   uAPIKeyNameList in '..\Libs\ApiKeyStore\uAPIKeyNameList.pas',
   Intelligence.Types in '..\Libs\Intelligence\Intelligence.Types.pas',

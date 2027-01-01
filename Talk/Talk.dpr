@@ -70,16 +70,19 @@ uses
   {$ENDIF}
   ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
   FMX.frmApiKeyStore in '..\Libs\ApiKeyStore\FMX.frmApiKeyStore.pas' {frmApiKeyStores},
-  uAPIKeyNameList in '..\Libs\ApiKeyStore\uAPIKeyNameList.pas',
   // ApiKeyStore picks its platform implementation itself; list them here so
   // each is part of the project on the platform that uses it.
   {$IFDEF MSWINDOWS}
-  ApiKeyStore.Windows in '..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas';
+  ApiKeyStore.Windows in '..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas',
   {$ENDIF}
   {$IFDEF MACOS}
   ApiKeyStore.OSX in '..\Libs\ApiKeyStore\ApiKeyStore.OSX.pas',
-  DW.Keychain.Mac in '..\Libs\ApiKeyStore\DW.Keychain.Mac.pas';
+  DW.Keychain.Mac in '..\Libs\ApiKeyStore\DW.Keychain.Mac.pas',
   {$ENDIF}
+  {$IFDEF ANDROID}
+  ApiKeyStore.Android in '..\Libs\ApiKeyStore\ApiKeyStore.Android.pas',
+  {$ENDIF}
+  uAPIKeyNameList in '..\Libs\ApiKeyStore\uAPIKeyNameList.pas';
 
 {$R *.res}
 

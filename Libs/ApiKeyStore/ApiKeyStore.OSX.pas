@@ -5,6 +5,7 @@ interface
 {$IFDEF MACOS}
 
 uses
+  // For macOS and iOS
   System.SysUtils,
   System.Classes,
   System.IOUtils,
@@ -64,6 +65,7 @@ uses
 const
   KEYCHAIN_ACCOUNT = 'apikeys';
   KEYCHAIN_SERVICE = 'AIapikeys';
+  NO_ENTITLEMENT = -34018; // errSecMissingEntitlement: seen on iOS
 
 var
   GKeys: TDictionary<string, string>;
@@ -120,7 +122,13 @@ begin
     for LEntry in GKeys do
       LObj.AddPair(LEntry.Key, LEntry.Value);
     if not TKeychain.SetGenericPassword(KEYCHAIN_ACCOUNT, LObj.ToJSON, KEYCHAIN_SERVICE) then
-      raise EApiKeyStoreException.Create('Could not write the key store to the keychain');
+    begin
+      if TKeychain.LastStatus = NO_ENTITLEMENT then
+        raise EApiKeyStoreException.Create('The app is not allowed to use the keychain (-34018). ' +
+          'Sign it with a provisioning profile or the application-identifier entitlement.');
+      raise EApiKeyStoreException.CreateFmt('Could not write the key store to the keychain (status %d)',
+        [TKeychain.LastStatus]);
+    end;
   finally
     LObj.Free;
   end;
@@ -135,35 +143,8 @@ begin
 end;
 
 function TApiKeyStoreOSX.LoadConfigFile: TJSONObject;
-var
-  ConfigPath: string;
-  JSONText: string;
 begin
-  ConfigPath := GetConfigFilePath;
-
-  if TFile.Exists(ConfigPath) then
-  begin
-    try
-      JSONText := TFile.ReadAllText(ConfigPath, TEncoding.UTF8);
-      Result := TJSONObject.ParseJSONValue(JSONText) as TJSONObject;
-      if Result = nil then
-      begin
-        // Invalid JSON, create new empty object
-        Result := TJSONObject.Create;
-      end;
-    except
-      on E: Exception do
-      begin
-        // If we can't parse the file, create a new empty object
-        Result := TJSONObject.Create;
-      end;
-    end;
-  end
-  else
-  begin
-    // File doesn't exist, create new empty object
-    Result := TJSONObject.Create;
-  end;
+  Result := OpenJSONStore(GetConfigFilePath);
 end;
 
 procedure TApiKeyStoreOSX.SaveConfigFile(const Config: TJSONObject);
@@ -197,7 +178,7 @@ begin
 
   Config := LoadConfigFile;
   try
-    Config.RemovePair(Name); // Remove existing value if present
+    Config.RemovePair(Name).Free; // Remove existing value if present
     Config.AddPair(Name, Value);
     SaveConfigFile(Config);
   finally
