@@ -493,6 +493,7 @@ begin
         ApiErrorMessage(LSink.OtherText, LResp.StatusText));
     end;
     LSink.Flush;
+    LSink.CheckReadable(EAnthropicError);
     LTokens := ToTokenUsage(LCounts);
     ReportUsage(LTokens);
 

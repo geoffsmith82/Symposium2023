@@ -468,6 +468,7 @@ begin
         ApiErrorMessage(LSink.OtherText, LResp.StatusText));
     end;
     LSink.Flush;
+    LSink.CheckReadable(ErrorClass);
     ReportUsage(LTokens);
     if LError <> '' then
       raise ErrorClass.Create(LError);

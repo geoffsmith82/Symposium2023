@@ -236,6 +236,7 @@ begin
       raise EOpenAIResponsesStreamError.CreateFmt(
         'Responses stream HTTP %d: %s',
         [LResp.StatusCode, ApiErrorMessage(LSink.OtherText, LResp.StatusText)]);
+    LSink.CheckReadable(ELLMException);
   finally
     LHttp.Free;
     LSink.Free;

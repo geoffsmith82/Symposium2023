@@ -837,6 +837,7 @@ begin
         ApiErrorMessage(LSink.OtherText, LResp.StatusText));
     end;
     LSink.Flush;
+    LSink.CheckReadable(EGeminiError);
     ReportUsage(LTokens);
 
     // If the model asked for functions, run them and continue the streamed

@@ -695,6 +695,7 @@ var
   LMessage: TChatMessage;
   LProvider, LReply, LGot: string;
   LSettings: TChatSettings;
+  LStream: Boolean;
 begin
   // Such as the sign-in page of a hotel, which comes with status 200
   LMessages := TObjectList<TChatMessage>.Create;
@@ -711,18 +712,26 @@ begin
     LSettings.model := 'm';
     for LProvider in PROVIDERS do
       for LReply in TArray<string>.Create('<html>Please sign in</html>', '[1]') do
+      for LStream := False to True do
       begin
         LLLM := CreateLLM(LProvider, LServer.URL);
         try
           try
-            LGot := 'answer: ' + LLLM.ChatCompletion(LSettings, LMessages).Content;
+            if LStream then
+              LGot := 'answer: ' + LLLM.ChatCompletionStream(LSettings, LMessages, nil).Content
+            else
+              LGot := 'answer: ' + LLLM.ChatCompletion(LSettings, LMessages).Content;
           except
             on E: ELLMException do
-              LGot := 'error';
+              LGot := E.Message;
             on E: Exception do
               LGot := E.ClassName + ' ' + E.Message;
           end;
-          Assert.AreEqual('error', LGot, LProvider + ' ' + LReply);
+          // The Responses providers have a message of their own without streaming
+          if LStream or not LProvider.EndsWith('Responses') then
+            Assert.AreEqual('The reply could not be read: ' + LReply, LGot, LProvider)
+          else
+            Assert.AreEqual('Unexpected response body from Responses API', LGot, LProvider);
         finally
           LLLM.Free;
         end;

@@ -298,7 +298,9 @@ type
     FEventName: string;
     FDataBuf: string;
     FOtherText: string;
+    FFrameCount: Integer;
     FOnFrame: TSSEFrameProc;
+    procedure EndFrame;
     procedure ProcessLine(const ALine: string);
   public
     constructor Create(AOnFrame: TSSEFrameProc);
@@ -307,6 +309,9 @@ type
     procedure Flush;
     // Forgets everything received, ready for another try
     procedure Reset;
+    // Call when a request went well, after Flush. Raises AErrorClass when what
+    // came back was not a stream, such as the sign-in page of a network.
+    procedure CheckReadable(AErrorClass: ELLMExceptionClass);
     // Whatever was not an SSE field. When the request fails the provider
     // answers with a JSON error document instead of a stream; it ends up here.
     property OtherText: string read FOtherText;
@@ -489,6 +494,17 @@ uses
   System.Net.Mime,
   PasDantic.SchemaGenerator
   ;
+
+// The message for a reply that is not what was asked for. Shows how it starts.
+function UnreadableReply(const AText: string): string;
+const
+  SHOWN = 200;
+begin
+  Result := AText.Trim.Substring(0, SHOWN);
+  if Result = '' then
+    Result := 'it is empty';
+  Result := 'The reply could not be read: ' + Result;
+end;
 
 function DocumentMimeType(const AFileName: string; const AData: TBytes): string;
 const
@@ -679,6 +695,24 @@ begin
   Result := 0;
 end;
 
+procedure TSSEParserStream.EndFrame;
+begin
+  if FDataBuf <> '' then
+  begin
+    Inc(FFrameCount);
+    if Assigned(FOnFrame) then
+      FOnFrame(FEventName, FDataBuf);
+  end;
+  FEventName := '';
+  FDataBuf := '';
+end;
+
+procedure TSSEParserStream.CheckReadable(AErrorClass: ELLMExceptionClass);
+begin
+  if FFrameCount = 0 then
+    raise AErrorClass.Create(UnreadableReply(FOtherText));
+end;
+
 procedure TSSEParserStream.ProcessLine(const ALine: string);
 var
   LChunk: string;
@@ -686,10 +720,7 @@ begin
   if ALine = '' then
   begin
     // Blank line ends a frame
-    if (FDataBuf <> '') and Assigned(FOnFrame) then
-      FOnFrame(FEventName, FDataBuf);
-    FEventName := '';
-    FDataBuf := '';
+    EndFrame;
     Exit;
   end;
   if ALine.StartsWith(':') then
@@ -761,10 +792,7 @@ begin
     ProcessLine(TEncoding.UTF8.GetString(FPending).TrimRight([#13]));
     FPending := nil;
   end;
-  if (FDataBuf <> '') and Assigned(FOnFrame) then
-    FOnFrame(FEventName, FDataBuf);
-  FEventName := '';
-  FDataBuf := '';
+  EndFrame;
 end;
 
 procedure TSSEParserStream.Reset;
@@ -773,6 +801,7 @@ begin
   FEventName := '';
   FDataBuf := '';
   FOtherText := '';
+  FFrameCount := 0;
 end;
 
 { ELLMException }
@@ -877,12 +906,9 @@ begin
 end;
 
 function JSONReply(AResponse: TRESTResponse; AErrorClass: ELLMExceptionClass): TJSONObject;
-const
-  SHOWN = 200;
 begin
   if not (AResponse.JSONValue is TJSONObject) then
-    raise AErrorClass.CreateFmt('', AResponse.StatusCode,
-      'The reply could not be read: ' + AResponse.Content.Trim.Substring(0, SHOWN));
+    raise AErrorClass.CreateFmt('', AResponse.StatusCode, UnreadableReply(AResponse.Content));
   Result := TJSONObject(AResponse.JSONValue);
 end;
 

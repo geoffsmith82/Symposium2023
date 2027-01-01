@@ -150,7 +150,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **A failed function is an error with Gemini too** (2026-12-28) — without streaming it used to come back as the answer "Error invoking function: ...". Covered by `Tests/Test.ApiDocs.AnthropicGemini.pas`
 - [x] **A reply that cannot be read is an error** (2027-01-01) — one that is not JSON, without streaming, used to come back as Gemini's answer, and gave an access violation with the OpenAI-compatible providers and Anthropic. Covered by `Tests/Test.Retries.pas`
 - [x] `TIntelligenceChat.Ask` returned the previous answer when a request failed and `OnError` was assigned; it is '' now
-- [ ] With streaming, a reply that is not an event stream gives an empty answer instead of an error
+- [x] With streaming, a reply that is not an event stream is an error too (2027-01-01); it used to give an empty answer
 - [x] **Automatic retries** (2026-12-28) — `TBaseLLM.ExecuteRequest` and `ExecuteStream` try again when a chat provider is busy (429) or has a brief fault (408, 498, 500, 502, 503, 504, 529), after the wait the provider asks for. `MaxRetries` (3) is also on `TIntelligenceConnection`. Document uploads are covered too. Covered by `Tests/Test.Retries.pas`
 - [x] **Cancelling and time limits** (2027-01-01) — `TIntelligenceChat.Cancel` and `TIntelligenceConnection.TimeLimit` work with every chat provider, streamed or not, through `TBaseLLM.RunStoppable`. Freeing a chat no longer waits for its reply, and asynchronous requests no longer leak about 650 bytes each. Covered by `Tests/Test.Cancel.pas`
 - [ ] Cancelling and time limits for the other services (embeddings, images, speech) and for listing models
