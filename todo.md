@@ -108,6 +108,8 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] Add a mock/replay transport via the existing `OnRESTClientCreated` hook (`uLLM.pas`) so function-calling/parsing tests can run offline
 - [x] **ApiKeyStore round-trip tests** (2026-08-29) — encrypted key + setting round-trips through the platform store with throwaway names
 - [x] **ApiKeyStore on every platform** (2027-01-01): compiles with Delphi 12 and 13 for all nine platforms. Saved in one process and read in another on Windows, macOS (arm64 and x64), the iOS simulator and Ubuntu. Linux had no store, Android did not compile, and iOS did not compile with Delphi 13
+- [x] **Keys encrypted on Linux** (2027-01-01): AES-256-GCM, with a secret from the desktop keyring or a passphrase. Both were run on Ubuntu 26.04 and on 24.04 in WSL, with GNOME Keyring
+- [ ] Run the Linux keyring part with KWallet
 - [ ] Run ApiKeyStore on a real Android device or emulator, and on a real iPhone
 - [ ] Add tests for untested providers (X.AI, OpenRouter, HuggingFace, Replicate) and untested subsystems (STT ×11, TTS ×12, Embeddings ×4)
 - [ ] Error-path tests: nothing asserts `ELLMException.StatusCode`; no `Assert.WillRaise` in Tests/

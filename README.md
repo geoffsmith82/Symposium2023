@@ -337,7 +337,12 @@ A blank means the feature is not implemented in this project. The provider itsel
 | macOS | The keychain | Sign the app with a fixed identity, or macOS asks for permission after each build |
 | iOS | The keychain | The app must be signed with a provisioning profile, or iOS refuses it (-34018) |
 | Android | `ApiKeys.json` in the app's own folder | Encrypted with a key in the Android Keystore. **Testing needed:** this builds, but has not been run on a device yet |
-| Linux | `~/.config/DelphiApiKeyStore/ApiKeys.json` | **Not encrypted**, but only your own user can read the file |
+| Linux | `~/.config/DelphiApiKeyStore/ApiKeys.json` | Encrypted with a secret from the desktop keyring, or with your passphrase. See below |
+
+On Linux, the first of these that is available is used:
+  1. The desktop keyring (GNOME Keyring or KWallet), which needs `libsecret` and OpenSSL. This has been tested with GNOME Keyring, but not with KWallet yet.
+  2. A passphrase in the `APIKEYSTORE_PASSPHRASE` environment variable, for servers and containers. This needs OpenSSL. If you lose the passphrase, you have to enter the keys again.
+  3. Neither: the keys are **not encrypted**, but only your own user can read the file. `TApiKeyStore.GetInstance.EncryptsKeys` is then False, so a program can warn about it. Each key is encrypted the next time it is read with a keyring or passphrase available.
 
 ## Questions about code and how to set things up
   - Please feel free to raise issues about any questions you have about the code.  I know there is a lot to this project and lots to setup, so I would like to improve the documentation to make it easy for everyone to use all the parts of this project.

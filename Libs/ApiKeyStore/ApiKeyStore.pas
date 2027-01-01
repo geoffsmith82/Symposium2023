@@ -27,6 +27,9 @@ type
     // Loads an Setting by name
     function LoadSetting(const Name: string): string; virtual; abstract;
 
+    // False when keys are saved as readable text. Only on Linux, when there is
+    // neither a keyring nor a passphrase: see ApiKeyStore.Linux
+    function EncryptsKeys: Boolean; virtual;
 
     // Singleton instance access
     class function GetInstance: TApiKeyStore;
@@ -124,6 +127,11 @@ begin
       'Repair or rename the file, then try again.', [AFileName]);
   end;
   Result := TJSONObject(LValue);
+end;
+
+function TApiKeyStore.EncryptsKeys: Boolean;
+begin
+  Result := True;
 end;
 
 { TJSONFileKeyStore }
