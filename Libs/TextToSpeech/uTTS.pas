@@ -7,7 +7,8 @@ uses
   System.SysUtils,
   System.IOUtils,
   System.Threading,
-  System.Generics.Collections
+  System.Generics.Collections,
+  uAIRequest
   ;
 
 type
@@ -21,7 +22,7 @@ type
 
   TSpeechErrorEvent = procedure(Sender: TObject; const AMessage: string) of object;
 
-  TBaseTextToSpeech = class abstract
+  TBaseTextToSpeech = class abstract(TAIService)
   strict protected
     FVoicesInfo : TObjectList<TVoiceInfo>;
     function GetVoices: TObjectList<TVoiceInfo>; virtual; abstract;
@@ -114,6 +115,7 @@ end;
 
 constructor TBaseTextToSpeech.Create(const AResourceKey: string; const AHost: string);
 begin
+  inherited Create;
   FResourceKey := AResourceKey;
   FHost := AHost;
   FFormatExt := '.mp3';

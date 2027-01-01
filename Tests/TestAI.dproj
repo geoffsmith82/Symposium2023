@@ -196,6 +196,7 @@
         <DCCReference Include="Test.TokenUsage.pas"/>
         <DCCReference Include="Test.Cancel.pas"/>
         <DCCReference Include="Test.ImageRequests.pas"/>
+        <DCCReference Include="Test.SpeechRequests.pas"/>
         <DCCReference Include="Test.ApiDocs.Speech.pas"/>
         <DCCReference Include="Test.Speech.Playback.pas"/>
         <DCCReference Include="Test.SecureWebSocket.pas"/>

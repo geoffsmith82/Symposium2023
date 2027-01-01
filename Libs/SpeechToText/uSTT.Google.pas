@@ -230,7 +230,8 @@ begin
     finally
       LJsonBody.Free;
     end;
-    LRequest.Execute;
+    LRequest.ReadTimeout := 120000; // the default of 30 seconds can be too short
+    FRequests.Execute(LRequest);
     CheckStatus(LResponse.StatusCode, LResponse.StatusText, LResponse.Content);
 
     // One result for each part of the audio, and none for silence

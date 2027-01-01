@@ -42,6 +42,7 @@ uses
   Test.TokenUsage in 'Test.TokenUsage.pas',
   Test.Cancel in 'Test.Cancel.pas',
   Test.ImageRequests in 'Test.ImageRequests.pas',
+  Test.SpeechRequests in 'Test.SpeechRequests.pas',
   Test.ApiDocs.Speech in 'Test.ApiDocs.Speech.pas',
   Test.Speech.Playback in 'Test.Speech.Playback.pas',
   Test.SecureWebSocket in 'Test.SecureWebSocket.pas',

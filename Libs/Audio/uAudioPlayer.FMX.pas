@@ -20,14 +20,20 @@ uses
   uAudioPlayer;
 
 type
-  TFMXAudioPlayer = class(TInterfacedObject, IAudioPlayer)
+  TFMXAudioPlayer = class(TInterfacedObject, IAudioPlayer, IStoppableAudioPlayer)
   public
     procedure PlayFile(const AFileName: string);
+    procedure PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
     function SupportsFormat(const AExtension: string): Boolean;
     function Description: string;
   end;
 
 procedure TFMXAudioPlayer.PlayFile(const AFileName: string);
+begin
+  PlayFileUntil(AFileName, nil);
+end;
+
+procedure TFMXAudioPlayer.PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
 var
   LMedia: TMediaPlayer;
   LDeadline: TDateTime;
@@ -44,7 +50,8 @@ begin
     // Contract is blocking playback (callers run this on a worker thread).
     // Duration is in 100-nanosecond units; add a margin for start-up latency.
     LDeadline := Now + ((LMedia.Duration / 10000000 + 5) / SecsPerDay);
-    while (LMedia.State = TMediaState.Playing) and (Now < LDeadline) do
+    while (LMedia.State = TMediaState.Playing) and (Now < LDeadline) and
+      not (Assigned(AStop) and AStop()) do
       Sleep(50);
     LMedia.Stop;
   finally

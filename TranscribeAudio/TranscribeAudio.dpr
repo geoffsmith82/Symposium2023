@@ -4,6 +4,7 @@ uses
   Vcl.Forms,
   frmTranscribeAudio in 'frmTranscribeAudio.pas' {VoiceRecognitionForm},
   uSTT in '..\Libs\SpeechToText\uSTT.pas',
+  uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   uSTT.Microsoft in '..\Libs\SpeechToText\uSTT.Microsoft.pas',
   uSTT.OpenAI.Whisper.Online in '..\Libs\SpeechToText\uSTT.OpenAI.Whisper.Online.pas',
   uSTT.Google in '..\Libs\SpeechToText\uSTT.Google.pas',

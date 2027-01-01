@@ -29,6 +29,14 @@ type
     function Description: string;
   end;
 
+  // A player that can also be stopped. Implement it when your player can.
+  IStoppableAudioPlayer = interface(IAudioPlayer)
+    ['{0C0D2E0B-6B4F-4B0E-8F0B-5E3A4C7D9A12}']
+    // The same as PlayFile, but ends early when AStop returns True. It is asked
+    // several times a second, in the thread that called this.
+    procedure PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
+  end;
+
   TAudioPlayer = class
   private
     class var FPlayer: IAudioPlayer;
@@ -37,11 +45,13 @@ type
     class procedure RegisterPlayer(const APlayer: IAudioPlayer); static;
     class function CurrentPlayer: IAudioPlayer; static;
     class function IsAvailable: Boolean; static;
-    // Blocking playback of a file.
-    class procedure PlayFile(const AFileName: string); static;
+    // Blocking playback of a file. Ends early when AStop returns True, unless
+    // the registered player cannot be stopped.
+    class procedure PlayFile(const AFileName: string; const AStop: TFunc<Boolean> = nil); static;
     // Writes the stream to a temporary file (AExtension like 'mp3') and
     // plays it, removing the file afterwards.
-    class procedure PlayStream(AStream: TStream; const AExtension: string); static;
+    class procedure PlayStream(AStream: TStream; const AExtension: string;
+      const AStop: TFunc<Boolean> = nil); static;
     class procedure SaveStreamToFile(AStream: TStream; const AFileName: string); static;
   end;
 
@@ -51,6 +61,7 @@ uses
   System.IOUtils
 {$IFDEF MSWINDOWS}
   , Winapi.Windows
+  , Winapi.Messages
   , Winapi.MMSystem
 {$ENDIF}
   ;
@@ -58,11 +69,13 @@ uses
 {$IFDEF MSWINDOWS}
 type
   // Uses the Media Control Interface: no DirectShow, no COM, no UI framework.
-  TMCIAudioPlayer = class(TInterfacedObject, IAudioPlayer)
+  TMCIAudioPlayer = class(TInterfacedObject, IAudioPlayer, IStoppableAudioPlayer)
   private
+    procedure PlayUntil(const AAlias: string; const AStop: TFunc<Boolean>);
     function SendCommand(const ACommand: string; out AError: string): Boolean;
   public
     procedure PlayFile(const AFileName: string);
+    procedure PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
     function SupportsFormat(const AExtension: string): Boolean;
     function Description: string;
   end;
@@ -85,6 +98,38 @@ begin
 end;
 
 procedure TMCIAudioPlayer.PlayFile(const AFileName: string);
+begin
+  PlayFileUntil(AFileName, nil);
+end;
+
+// Starts the playback, and returns when it has ended or AStop says so
+procedure TMCIAudioPlayer.PlayUntil(const AAlias: string; const AStop: TFunc<Boolean>);
+const
+  STEP = 50;
+var
+  LError: string;
+  LMsg: TMsg;
+  LStatus: TMCI_Status_Parms;
+begin
+  if not SendCommand('play ' + AAlias, LError) then
+    raise EAudioPlayerError.Create(LError);
+  repeat
+    if AStop() then
+    begin
+      SendCommand('stop ' + AAlias, LError);
+      Exit;
+    end;
+    // The MPEG device has a window in this thread, which needs its messages
+    MsgWaitForMultipleObjects(0, nil^, False, STEP, QS_ALLINPUT);
+    while PeekMessage(LMsg, 0, 0, 0, PM_REMOVE) do
+      DispatchMessage(LMsg);
+    LStatus := Default(TMCI_Status_Parms);
+    LStatus.dwItem := MCI_STATUS_MODE;
+  until (mciSendCommand(mciGetDeviceID(PChar(AAlias)), MCI_STATUS, MCI_STATUS_ITEM,
+    DWORD_PTR(@LStatus)) <> 0) or (LStatus.dwReturn <> MCI_MODE_PLAY);
+end;
+
+procedure TMCIAudioPlayer.PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
 var
   LAlias: string;
   LError: string;
@@ -110,9 +155,18 @@ begin
     if not SendCommand(Format('open "%s" alias %s', [AFileName, LAlias]), LError) then
       raise EAudioPlayerError.CreateFmt('Cannot play "%s": %s', [AFileName, LError]);
   try
-    // 'wait' blocks until playback completes
-    if not SendCommand(Format('play %s wait', [LAlias]), LError) then
-      raise EAudioPlayerError.CreateFmt('Playback failed for "%s": %s', [AFileName, LError]);
+    try
+      // Not in the main thread, where PlayUntil would handle the messages of
+      // the whole program
+      if Assigned(AStop) and (GetCurrentThreadId <> MainThreadID) then
+        PlayUntil(LAlias, AStop)
+      // 'wait' blocks until playback completes
+      else if not SendCommand(Format('play %s wait', [LAlias]), LError) then
+        raise EAudioPlayerError.Create(LError);
+    except
+      on E: EAudioPlayerError do
+        raise EAudioPlayerError.CreateFmt('Playback failed for "%s": %s', [AFileName, E.Message]);
+    end;
   finally
     SendCommand('close ' + LAlias, LError);
   end;
@@ -152,13 +206,18 @@ begin
   Result := Assigned(FPlayer);
 end;
 
-class procedure TAudioPlayer.PlayFile(const AFileName: string);
+class procedure TAudioPlayer.PlayFile(const AFileName: string; const AStop: TFunc<Boolean>);
+var
+  LStoppable: IStoppableAudioPlayer;
 begin
   if not Assigned(FPlayer) then
     raise EAudioPlayerError.Create(
       'No audio player is registered for this platform. Add uAudioPlayer.FMX ' +
       'to the project (or register your own IAudioPlayer).');
-  FPlayer.PlayFile(AFileName);
+  if Assigned(AStop) and Supports(FPlayer, IStoppableAudioPlayer, LStoppable) then
+    LStoppable.PlayFileUntil(AFileName, AStop)
+  else
+    FPlayer.PlayFile(AFileName);
 end;
 
 class procedure TAudioPlayer.SaveStreamToFile(AStream: TStream; const AFileName: string);
@@ -180,7 +239,8 @@ begin
   end;
 end;
 
-class procedure TAudioPlayer.PlayStream(AStream: TStream; const AExtension: string);
+class procedure TAudioPlayer.PlayStream(AStream: TStream; const AExtension: string;
+  const AStop: TFunc<Boolean>);
 var
   LFileName, LExt: string;
 begin
@@ -193,7 +253,7 @@ begin
     'intelligence_' + TPath.GetGUIDFileName(False) + LExt);
   SaveStreamToFile(AStream, LFileName);
   try
-    PlayFile(LFileName);
+    PlayFile(LFileName, AStop);
   finally
     try
       TFile.Delete(LFileName);

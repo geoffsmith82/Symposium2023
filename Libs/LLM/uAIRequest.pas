@@ -1,6 +1,6 @@
 unit uAIRequest;
 
-// What the classes for chat, images and other services share when they send a
+// What the classes for chat, images, speech and other services share when they send a
 // request: trying again when the provider is busy, cancelling, and the time
 // limit.
 
@@ -9,6 +9,7 @@ interface
 uses
   System.SysUtils,
   System.Classes,
+  System.Net.HttpClient,
   REST.Client;
 
 type
@@ -55,6 +56,9 @@ type
     // connection or a timeout is not tried again: the provider may have done
     // the work, and charge for it twice.
     procedure Execute(ARequest: TRESTRequest);
+    // The same with Delphi's HTTP client. ANewRequest prepares the request,
+    // from the start.
+    function Send(AHttp: THTTPClient; const ANewRequest: TFunc<IHTTPRequest>): IHTTPResponse;
     // For other kinds of request: AWork sends it and waits for the reply, and
     // AStop breaks it off. AStop is called from another thread when the request
     // is cancelled or runs out of time, perhaps more than once and before the
@@ -84,6 +88,33 @@ type
     property OnLog: TOnLog read FOnLog write FOnLog;
   end;
 
+  // A service whose requests are tried again when the provider is busy, can be
+  // cancelled, and have a time limit
+  TAIService = class abstract
+  private
+    function GetMaxRetries: Integer;
+    procedure SetMaxRetries(AValue: Integer);
+    function GetTimeLimit: Integer;
+    procedure SetTimeLimit(AValue: Integer);
+    function GetOnLog: TOnLog;
+    procedure SetOnLog(const AValue: TOnLog);
+  protected
+    // Send requests with this
+    FRequests: TRequestRunner;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    // Everything that AWork asks of this service shares one TimeLimit
+    procedure RunLimited(const AWork: TProc);
+    // How often to try again when the provider is busy. 0 turns it off.
+    property MaxRetries: Integer read GetMaxRetries write SetMaxRetries;
+    // The longest a request may take with its retries, in seconds, before it
+    // raises ELLMTimeLimit. 0: no limit but that of each provider's class.
+    property TimeLimit: Integer read GetTimeLimit write SetTimeLimit;
+    // Tells of each retry. Fires in the thread that made the request.
+    property OnLog: TOnLog read GetOnLog write SetOnLog;
+  end;
+
 const
   DEFAULT_MAX_RETRIES = 3;
 
@@ -96,6 +127,9 @@ function RetryDelay(AStatusCode: Integer; const AHeader: TFunc<string, string>;
 // returns True. It is called from other threads too. Returns the check that was
 // there before, to put back when done.
 function SetRequestCancelled(const ACheck: TFunc<Boolean>): TFunc<Boolean>;
+
+// True when the request that the current thread works on has been cancelled
+function IsRequestCancelled: Boolean;
 
 implementation
 
@@ -182,6 +216,11 @@ function SetRequestCancelled(const ACheck: TFunc<Boolean>): TFunc<Boolean>;
 begin
   Result := RequestCancelled;
   RequestCancelled := ACheck;
+end;
+
+function IsRequestCancelled: Boolean;
+begin
+  Result := Assigned(RequestCancelled) and RequestCancelled();
 end;
 
 // Seconds, or a date such as 'Wed, 21 Oct 2026 07:28:00 GMT'. -1 when neither.
@@ -496,6 +535,89 @@ begin
             Result := ARequest.Response.Headers.Values[AName];
           end, ARequest.Response.Content, LRetry);
     end);
+end;
+
+function TRequestRunner.Send(AHttp: THTTPClient; const ANewRequest: TFunc<IHTTPRequest>): IHTTPResponse;
+var
+  LRetry, LSilence: Integer;
+  LRequest: IHTTPRequest;
+  LResponse: IHTTPResponse;
+begin
+  LRetry := 0;
+  LSilence := SilenceLimitMs;
+  if LSilence > 0 then
+    AHttp.ResponseTimeout := LSilence;
+  RunLimited(
+    procedure
+    begin
+      repeat
+        LRequest := ANewRequest();
+        RunStoppable(
+          procedure
+          begin
+            LRequest.Cancel;
+          end,
+          procedure
+          begin
+            LResponse := AHttp.Execute(LRequest);
+          end);
+      until (LResponse.StatusCode < 400) or
+        not WaitToRetry(LResponse.StatusCode,
+          function(AName: string): string
+          begin
+            Result := LResponse.HeaderValue[AName];
+          end, LResponse.ContentAsString, LRetry);
+    end);
+  Result := LResponse;
+end;
+
+{ TAIService }
+
+constructor TAIService.Create;
+begin
+  inherited;
+  FRequests := TRequestRunner.Create;
+end;
+
+destructor TAIService.Destroy;
+begin
+  FreeAndNil(FRequests);
+  inherited;
+end;
+
+procedure TAIService.RunLimited(const AWork: TProc);
+begin
+  FRequests.RunLimited(AWork);
+end;
+
+function TAIService.GetMaxRetries: Integer;
+begin
+  Result := FRequests.MaxRetries;
+end;
+
+procedure TAIService.SetMaxRetries(AValue: Integer);
+begin
+  FRequests.MaxRetries := AValue;
+end;
+
+function TAIService.GetTimeLimit: Integer;
+begin
+  Result := FRequests.TimeLimit;
+end;
+
+procedure TAIService.SetTimeLimit(AValue: Integer);
+begin
+  FRequests.TimeLimit := AValue;
+end;
+
+function TAIService.GetOnLog: TOnLog;
+begin
+  Result := FRequests.OnLog;
+end;
+
+procedure TAIService.SetOnLog(const AValue: TOnLog);
+begin
+  FRequests.OnLog := AValue;
 end;
 
 end.

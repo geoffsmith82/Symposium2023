@@ -28,14 +28,20 @@ uses
   uAudioPlayer;
 
 type
-  TMacAudioPlayer = class(TInterfacedObject, IAudioPlayer)
+  TMacAudioPlayer = class(TInterfacedObject, IAudioPlayer, IStoppableAudioPlayer)
   public
     procedure PlayFile(const AFileName: string);
+    procedure PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
     function SupportsFormat(const AExtension: string): Boolean;
     function Description: string;
   end;
 
 procedure TMacAudioPlayer.PlayFile(const AFileName: string);
+begin
+  PlayFileUntil(AFileName, nil);
+end;
+
+procedure TMacAudioPlayer.PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
 var
   LSound: NSSound;
   LDeadline: TDateTime;
@@ -53,7 +59,8 @@ begin
     // The contract is blocking playback (callers run this on a worker
     // thread). Duration is in seconds; allow a margin for start-up latency.
     LDeadline := IncSecond(Now, Ceil(LSound.duration) + 5);
-    while LSound.isPlaying and (Now < LDeadline) do
+    while LSound.isPlaying and (Now < LDeadline) and
+      not (Assigned(AStop) and AStop()) do
       Sleep(50);
     LSound.stop;
   finally

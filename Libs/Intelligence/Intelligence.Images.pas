@@ -57,43 +57,6 @@ type
 
 implementation
 
-type
-  // Holds the images until the event has had them. They are freed with it when
-  // that never happens, because the request was cancelled or the component has
-  // gone.
-  IImagesHolder = interface
-    procedure Put(AImages: TGeneratedImagesClass);
-    function Images: TGeneratedImagesClass;
-  end;
-
-  TImagesHolder = class(TInterfacedObject, IImagesHolder)
-  private
-    FImages: TGeneratedImagesClass;
-  public
-    destructor Destroy; override;
-    procedure Put(AImages: TGeneratedImagesClass);
-    function Images: TGeneratedImagesClass;
-  end;
-
-{ TImagesHolder }
-
-destructor TImagesHolder.Destroy;
-begin
-  FImages.Free;
-  inherited;
-end;
-
-procedure TImagesHolder.Put(AImages: TGeneratedImagesClass);
-begin
-  FreeAndNil(FImages);
-  FImages := AImages;
-end;
-
-function TImagesHolder.Images: TGeneratedImagesClass;
-begin
-  Result := FImages;
-end;
-
 { TIntelligenceImageGen }
 
 constructor TIntelligenceImageGen.Create(AOwner: TComponent);
@@ -131,11 +94,11 @@ end;
 procedure TIntelligenceImageGen.Generate(const APrompt: string; const AContext: TValue);
 var
   LPrompt: string;
-  LResult: IImagesHolder;
+  LResult: IResultHolder;
   LAsync: Boolean;
 begin
   LPrompt := APrompt; // copy the const string before capture
-  LResult := TImagesHolder.Create;
+  LResult := TResultHolder.Create;
   LAsync := Asynchronous;
   RunRequest(
     procedure
@@ -156,7 +119,7 @@ begin
       end;
       try
         if Assigned(FOnImages) then
-          FOnImages(Self, LPrompt, LResult.Images);
+          FOnImages(Self, LPrompt, TGeneratedImagesClass(LResult.Get));
       finally
         LResult.Put(nil);
       end;

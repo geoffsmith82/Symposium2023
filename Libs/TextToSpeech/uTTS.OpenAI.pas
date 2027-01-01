@@ -184,7 +184,7 @@ begin
     LRequest.Resource := '/v1/chat/completions';
     LRequest.AddParameter('Authorization', 'Bearer ' + FResourceKey, pkHTTPHEADER, [poDoNotEncode]);
     LRequest.AddBody(BuildRequest(text, VoiceName), ctAPPLICATION_JSON);
-    LRequest.Execute;
+    FRequests.Execute(LRequest);
     CheckStatus(LResponse.StatusCode, LResponse.StatusText, LResponse.Content);
     Result := ParseResponse(LResponse.Content);
   finally

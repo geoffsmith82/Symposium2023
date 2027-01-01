@@ -4,11 +4,12 @@ interface
 
 uses
   System.IOUtils,
-  System.SysUtils
+  System.SysUtils,
+  uAIRequest
   ;
 
 type
-  TBaseSpeechToText = class
+  TBaseSpeechToText = class(TAIService)
   protected
     FResourceKey : string;
     // Host name or URL of the service, for services that have one per region
@@ -28,6 +29,7 @@ implementation
 
 constructor TBaseSpeechToText.Create(const AResourceKey, AApplicationName, AHost: string);
 begin
+  inherited Create;
   FResourceKey := AResourceKey;
   FHost := AHost;
 end;

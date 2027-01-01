@@ -166,7 +166,7 @@ begin
     LRESTRequest.AddParameter('Content-Type', 'application/json',
       TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
 
-    LRESTRequest.Execute;
+    FRequests.Execute(LRESTRequest);
     CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
 
     LGoogleResponseString := TStringStream.Create;
@@ -240,7 +240,8 @@ begin
     finally
       FreeAndNil(LJsonBody);
     end;
-    LRESTRequest.Execute;
+    LRESTRequest.ReadTimeout := 120000; // the default of 30 seconds can be too short
+    FRequests.Execute(LRESTRequest);
     CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     // Extract the audio data from the response and return it as a TMemoryStream
     Result := TMemoryStream.Create;

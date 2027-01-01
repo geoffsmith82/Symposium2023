@@ -44,6 +44,24 @@ type
     function IsCancelled: Boolean;
   end;
 
+  // Holds the result of a request until its event has had it. It is freed with
+  // the holder when that never happens, because the request was cancelled or
+  // the component has gone.
+  IResultHolder = interface
+    // Frees what it held before
+    procedure Put(AResult: TObject);
+    function Get: TObject;
+  end;
+
+  TResultHolder = class(TInterfacedObject, IResultHolder)
+  private
+    FResult: TObject;
+  public
+    destructor Destroy; override;
+    procedure Put(AResult: TObject);
+    function Get: TObject;
+  end;
+
   TIntelligenceComponent = class(TComponent)
   private
     FConnection: TIntelligenceConnection;
@@ -143,6 +161,7 @@ type
     function ResolveApiKey(const AInfo: TIntelligenceProviderInfo): string;
     function BuildResolvedParams(const AInfo: TIntelligenceProviderInfo): TStringList;
     procedure CheckClientsNotBusy;
+    procedure ApplyRequestSettings(AService: TAIService);
   protected
     procedure Loaded; override;
     procedure DoLog(const AMessage: string);
@@ -187,12 +206,13 @@ type
     property Params: TStrings read FParams write SetParams;
     // Overrides which ApiKeyStore entry supplies the key ('' = provider default)
     property ApiKeyName: string read FApiKeyName write SetApiKeyName;
-    // How often a chat or image request is tried again when the provider is
-    // busy.
+    // How often a chat, image or speech request is tried again when the
+    // provider is busy.
     // OnLog reports each one.
     property MaxRetries: Integer read FMaxRetries write SetMaxRetries default DEFAULT_MAX_RETRIES;
-    // The longest a chat reply or an image may take, in seconds, before it
-    // fails with ELLMTimeLimit. It covers everything: retries, and the functions the model
+    // The longest a chat reply, an image, speech or a transcript may take, in
+    // seconds, before it fails with ELLMTimeLimit. The time that speech plays
+    // does not count. It covers everything: retries, and the functions the model
     // calls (one that is running is not broken off). 0 sets no limit: a
     // request then only fails when the provider is silent for a long time,
     // from one to five minutes depending on the provider.
@@ -286,6 +306,25 @@ end;
 function TIntelligenceRequestContext.IsCancelled: Boolean;
 begin
   Result := FCancelled;
+end;
+
+{ TResultHolder }
+
+destructor TResultHolder.Destroy;
+begin
+  FResult.Free;
+  inherited;
+end;
+
+procedure TResultHolder.Put(AResult: TObject);
+begin
+  FreeAndNil(FResult);
+  FResult := AResult;
+end;
+
+function TResultHolder.Get: TObject;
+begin
+  Result := FResult;
 end;
 
 { TIntelligenceComponent }
@@ -885,6 +924,17 @@ begin
   end;
 end;
 
+procedure TIntelligenceConnection.ApplyRequestSettings(AService: TAIService);
+begin
+  AService.MaxRetries := FMaxRetries;
+  AService.TimeLimit := FTimeLimit;
+  AService.OnLog :=
+    procedure(inLog: string)
+    begin
+      DoLog(inLog);
+    end;
+end;
+
 function TIntelligenceConnection.CreateImageGenerator: TBaseImageGeneration;
 var
   LInfo: TIntelligenceProviderInfo;
@@ -900,13 +950,7 @@ begin
   LResolved := BuildResolvedParams(LInfo);
   try
     Result := LInfo.ImageFactory(LKey, LResolved);
-    Result.MaxRetries := FMaxRetries;
-    Result.TimeLimit := FTimeLimit;
-    Result.OnLog :=
-      procedure(inLog: string)
-      begin
-        DoLog(inLog);
-      end;
+    ApplyRequestSettings(Result);
   finally
     LResolved.Free;
   end;
@@ -932,6 +976,7 @@ begin
   LResolved := BuildResolvedParams(LInfo);
   try
     Result := LInfo.TTSFactory(LKey, LResolved);
+    ApplyRequestSettings(Result);
   finally
     LResolved.Free;
   end;
@@ -952,6 +997,7 @@ begin
   LResolved := BuildResolvedParams(LInfo);
   try
     Result := LInfo.STTFactory(LKey, LResolved);
+    ApplyRequestSettings(Result);
   finally
     LResolved.Free;
   end;

@@ -1329,10 +1329,9 @@ var
   LUpload: TUpload;
   LHttp: THTTPClient;
   LForm: TMultipartFormData;
-  LRequest: IHTTPRequest;
   LResponse: IHTTPResponse;
   LJSON: TJSONValue;
-  LSplit, LRetry: Integer;
+  LSplit: Integer;
 begin
   LKey := THashSHA2.GetHashString(AAttachment.mimeType + ':' + AAttachment.data);
   TMonitor.Enter(Self);
@@ -1354,28 +1353,15 @@ begin
       LForm.AddBytes('file', TNetEncoding.Base64String.DecodeStringToBytes(AAttachment.data),
         AAttachment.FileName, AAttachment.mimeType);
       LUpload.Time := Now;
-      LRetry := 0;
-      repeat
-        LRequest := LHttp.GetRequest('POST', AURL);
-        LForm.Stream.Position := 0;
-        LRequest.SourceStream := LForm.Stream;
-        LRequest.SetHeaderValue('Content-Type', LForm.MimeTypeHeader);
-        LRequest.SetHeaderValue('Authorization', 'Bearer ' + AAPIKey);
-        ALLM.RunStoppable(
-          procedure
-          begin
-            LRequest.Cancel;
-          end,
-          procedure
-          begin
-            LResponse := LHttp.Execute(LRequest);
-          end);
-      until (LResponse.StatusCode < 400) or
-        not ALLM.WaitToRetry(LResponse.StatusCode,
-          function(AName: string): string
-          begin
-            Result := LResponse.HeaderValue[AName];
-          end, LResponse.ContentAsString, LRetry);
+      LResponse := ALLM.FRequests.Send(LHttp,
+        function: IHTTPRequest
+        begin
+          Result := LHttp.GetRequest('POST', AURL);
+          LForm.Stream.Position := 0;
+          Result.SourceStream := LForm.Stream;
+          Result.SetHeaderValue('Content-Type', LForm.MimeTypeHeader);
+          Result.SetHeaderValue('Authorization', 'Bearer ' + AAPIKey);
+        end);
       if (LResponse.StatusCode < 200) or (LResponse.StatusCode >= 300) then
         raise AErrorClass.CreateFmt('', LResponse.StatusCode, Format('Could not upload %s: %s',
           [AAttachment.DisplayName, ApiErrorMessage(LResponse.ContentAsString, LResponse.StatusText)]));

@@ -37,7 +37,14 @@ type
     // then fires OnSpeech and OnFinishedPlaying on the main thread.
     procedure Speak(const AText: string); overload;
     procedure Speak(const AText: string; const AContext: TValue); overload;
-    // Blocking; the caller owns the returned stream.
+    // Stops what Speak is doing: the request, its retries, and the audio when
+    // it is playing already. No OnSpeech or OnFinishedPlaying follows.
+    // OnCancelled fires once for each Speak when it has stopped, usually within
+    // a fraction of a second. The provider may still charge for the speech.
+    // Call it from the main thread, or from an event of this component.
+    procedure Cancel;
+    // Blocking; the caller owns the returned stream. Cancel does not stop it,
+    // but the connection's TimeLimit does.
     function SpeakSync(const AText: string): TMemoryStream;
     // Lists the voices the current provider offers. The record overload
     // keeps each voice's Id, which is what Voice expects.
@@ -57,6 +64,7 @@ type
     property SaveToFile: string read FSaveToFile write FSaveToFile;
     property OnSpeech: TIntelligenceSpeechEvent read FOnSpeech write FOnSpeech;
     property OnFinishedPlaying: TNotifyEvent read FOnFinishedPlaying write FOnFinishedPlaying;
+    property OnCancelled;
     property OnError;
     property OnBusyChanged;
   end;
@@ -71,7 +79,14 @@ type
     // Async (honors Asynchronous): the transcript arrives in OnTranscription.
     procedure Transcribe(const AFileName: string); overload;
     procedure Transcribe(const AFileName: string; const AContext: TValue); overload;
-    // Blocking; returns the transcript.
+    // Stops the requests that Transcribe has in flight, retries included. No
+    // OnTranscription follows. OnCancelled fires once for each when it has
+    // stopped, usually within a fraction of a second. The provider may still
+    // charge for the transcript.
+    // Call it from the main thread, or from an event of this component.
+    procedure Cancel;
+    // Blocking; returns the transcript. Cancel does not stop it, but the
+    // connection's TimeLimit does.
     function TranscribeSync(const AFileName: string): string;
     // True when the provider accepts this file's extension.
     function IsFileSupported(const AFileName: string): Boolean;
@@ -84,6 +99,7 @@ type
     // Empty uses the provider's default transcription model.
     property Model: string read FModel write FModel;
     property OnTranscription: TIntelligenceTranscriptionEvent read FOnTranscription write FOnTranscription;
+    property OnCancelled;
     property OnError;
     property OnBusyChanged;
   end;
@@ -92,6 +108,7 @@ implementation
 
 uses
   System.IOUtils,
+  uAIRequest,
   uAudioPlayer;
 
 { TIntelligenceTextToSpeech }
@@ -106,15 +123,24 @@ function TIntelligenceTextToSpeech.Synthesize(const AText: string;
   out AFileName: string): TMemoryStream;
 var
   LService: TBaseTextToSpeech;
-  LVoice, LExt: string;
+  LText, LVoice, LExt: string;
+  LAudio: TMemoryStream;
 begin
   AFileName := '';
+  LText := AText;
+  LAudio := nil;
   LService := RequireConnection.CreateTextToSpeech;
   try
     LVoice := FVoice;
     if LVoice.IsEmpty then
       LVoice := RequireConnection.DefaultVoice;
-    Result := LService.TextToSpeech(AText, LVoice);
+    // It may take several requests. The time to play it does not count.
+    LService.RunLimited(
+      procedure
+      begin
+        LAudio := LService.TextToSpeech(LText, LVoice);
+      end);
+    Result := LAudio;
     if not Assigned(Result) then
       raise EIntelligenceError.CreateFmt('%s: the provider returned no audio', [Name]);
     LExt := LService.FormatExt;
@@ -135,9 +161,9 @@ begin
     begin
       // Still on the worker thread - playback blocks until the audio ends
       if AFileName <> '' then
-        TAudioPlayer.PlayFile(AFileName)
+        TAudioPlayer.PlayFile(AFileName, IsRequestCancelled)
       else
-        TAudioPlayer.PlayStream(Result, LExt);
+        TAudioPlayer.PlayStream(Result, LExt, IsRequestCancelled);
     end;
   except
     Result.Free;
@@ -153,18 +179,25 @@ end;
 procedure TIntelligenceTextToSpeech.Speak(const AText: string; const AContext: TValue);
 var
   LText: string;
-  LStream: TMemoryStream;
+  LStream: IResultHolder;
   LFileName: string;
+  LAsync: Boolean;
 begin
   LText := AText; // copy the const string before capture
-  LStream := nil;
+  LStream := TResultHolder.Create;
+  LAsync := Asynchronous;
   RunRequest(
     procedure
     begin
-      LStream := Synthesize(LText, LFileName);
+      LStream.Put(Synthesize(LText, LFileName));
     end,
     procedure(AError: Exception)
     begin
+      if AError is EIntelligenceCancelled then
+      begin
+        HandleCancelled(AError, LAsync);
+        Exit;
+      end;
       if Assigned(AError) then
       begin
         HandleError(AError);
@@ -172,15 +205,20 @@ begin
       end;
       try
         if Assigned(FOnSpeech) then
-          FOnSpeech(Self, LText, LStream, LFileName);
+          FOnSpeech(Self, LText, TMemoryStream(LStream.Get), LFileName);
       finally
         // documented contract: freed after the event returns
-        FreeAndNil(LStream);
+        LStream.Put(nil);
       end;
       if FAutoPlay and Assigned(FOnFinishedPlaying) then
         FOnFinishedPlaying(Self);
     end,
     AContext);
+end;
+
+procedure TIntelligenceTextToSpeech.Cancel;
+begin
+  CancelRequests;
 end;
 
 function TIntelligenceTextToSpeech.SpeakSync(const AText: string): TMemoryStream;
@@ -224,7 +262,7 @@ end;
 function TIntelligenceSpeechToText.RunTranscribe(const AFileName: string): string;
 var
   LService: TBaseSpeechToText;
-  LModel: string;
+  LFileName, LModel, LText: string;
 begin
   if not TFile.Exists(AFileName) then
     raise EIntelligenceError.CreateFmt('%s: audio file not found: %s', [Name, AFileName]);
@@ -233,7 +271,13 @@ begin
     LModel := FModel;
     if LModel.IsEmpty then
       LModel := RequireConnection.DefaultTranscribeModel;
-    Result := LService.TranscribeAudio(AFileName, LModel);
+    LFileName := AFileName;
+    LService.RunLimited(
+      procedure
+      begin
+        LText := LService.TranscribeAudio(LFileName, LModel);
+      end);
+    Result := LText;
   finally
     LService.Free;
   end;
@@ -247,8 +291,10 @@ end;
 procedure TIntelligenceSpeechToText.Transcribe(const AFileName: string; const AContext: TValue);
 var
   LFileName, LResult: string;
+  LAsync: Boolean;
 begin
   LFileName := AFileName; // copy the const string before capture
+  LAsync := Asynchronous;
   RunRequest(
     procedure
     begin
@@ -256,6 +302,11 @@ begin
     end,
     procedure(AError: Exception)
     begin
+      if AError is EIntelligenceCancelled then
+      begin
+        HandleCancelled(AError, LAsync);
+        Exit;
+      end;
       if Assigned(AError) then
       begin
         HandleError(AError);
@@ -266,6 +317,11 @@ begin
         FOnTranscription(Self, LFileName, LResult);
     end,
     AContext);
+end;
+
+procedure TIntelligenceSpeechToText.Cancel;
+begin
+  CancelRequests;
 end;
 
 function TIntelligenceSpeechToText.TranscribeSync(const AFileName: string): string;

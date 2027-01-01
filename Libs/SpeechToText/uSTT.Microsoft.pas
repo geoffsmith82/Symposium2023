@@ -75,7 +75,8 @@ begin
     LFileStream := TFileStream.Create(FilePath, fmOpenRead or fmShareDenyWrite);
     LRestRequest.AddBody(LFileStream, ctAPPLICATION_OCTET_STREAM);
     LRestRequest.Params.AddItem('Content-Type', LContentType, pkHTTPHEADER, [poDoNotEncode]);
-    LRestRequest.Execute;
+    LRestRequest.ReadTimeout := 120000; // the default of 30 seconds can be too short
+    FRequests.Execute(LRestRequest);
     CheckStatus(LRestResponse.StatusCode, LRestResponse.StatusText, LRestResponse.Content);
 
     // DisplayText is only there when speech was recognised

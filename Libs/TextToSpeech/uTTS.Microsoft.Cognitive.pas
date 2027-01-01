@@ -90,7 +90,7 @@ begin
     LRESTRequest.Response := LRESTResponse;
     LRESTRequest.AddParameter('Ocp-Apim-Subscription-Key', FResourceKey, TRESTRequestParameterKind.pkHTTPHEADER);
     LRESTRequest.AddParameter('Content-Type', 'application/x-www-form-urlencoded', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
-    LRESTRequest.Execute;
+    FRequests.Execute(LRESTRequest);
     CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     FAccessToken := LRESTResponse.Content;
     FExpiryTime := IncMinute(Now, 8); // it is valid for 10
@@ -116,7 +116,7 @@ begin
     LRESTRequest.Resource := '/cognitiveservices/voices/list';
     LRESTRequest.Response := LRESTResponse;
     LRESTRequest.AddParameter('Ocp-Apim-Subscription-Key', FResourceKey, TRESTRequestParameterKind.pkHTTPHEADER);
-    LRESTRequest.Execute;
+    FRequests.Execute(LRESTRequest);
     CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     LResultString := '{ "items": ' + LRESTResponse.Content + '}';
     Result := TMicrosoftCognitiveVoicesClass.FromJsonString(LResultString);
@@ -187,7 +187,8 @@ begin
     LParam.Kind := pkREQUESTBODY;
     LParam.Options := [poDoNotEncode];
     LParam.Value := LssmlText;
-    LRESTRequest.Execute;
+    LRESTRequest.ReadTimeout := 120000; // the default of 30 seconds can be too short
+    FRequests.Execute(LRESTRequest);
 
     CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
     Result := TMemoryStream.Create;

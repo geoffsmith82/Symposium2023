@@ -6,7 +6,6 @@ uses
   System.SysUtils,
   System.Classes,
   System.Net.HttpClient,
-  System.Net.HttpClientComponent,
   System.Net.Mime,
   System.IOUtils,
   System.JSON,
@@ -60,8 +59,7 @@ end;
 
 function TOpenAiWhisperOnline.TranscribeAudio(const FilePath, ModelName: string): string;
 var
-  LHTTPClient: TNetHttpClient;
-  LRequest: TNetHttpRequest;
+  LHTTPClient: THTTPClient;
   LResponse: IHttpResponse;
   LFormData: TMultipartFormData;
   LUrl : string;
@@ -75,20 +73,27 @@ begin
     raise Exception.Create('Unsupported file format');
   end;
 
-  LHTTPClient := TNetHttpClient.Create(nil);
-  LRequest := TNetHttpRequest.Create(nil);
-  LResponse := nil;
+  LHTTPClient := THTTPClient.Create;
   LFormData := TMultipartFormData.Create;
 
   try
-    LHTTPClient.CustomHeaders['Authorization'] := 'Bearer ' + FResourceKey;
+    // The reply starts when the whole recording has been transcribed
+    LHTTPClient.ResponseTimeout := 300000;
 
     LMime := TMimeTypes.Default;
     LMime.GetExtInfo(TPath.GetExtension(FilePath), LMimeType, LKind);
     LFormData.AddFile('file', FilePath, LMimeType);
     LFormData.AddField('model', ModelName);
     LUrl := FBaseURL + '/v1/audio/transcriptions';
-    LResponse := LHTTPClient.Post(LUrl, LFormData);
+    LResponse := FRequests.Send(LHTTPClient,
+      function: IHTTPRequest
+      begin
+        Result := LHTTPClient.GetRequest('POST', LUrl);
+        LFormData.Stream.Position := 0;
+        Result.SourceStream := LFormData.Stream;
+        Result.SetHeaderValue('Content-Type', LFormData.MimeTypeHeader);
+        Result.SetHeaderValue('Authorization', 'Bearer ' + FResourceKey);
+      end);
     if LResponse.StatusCode <> 200 then
       raise Exception.CreateFmt('OpenAI transcription failed, error %d: %s',
         [LResponse.StatusCode, ErrorText(LResponse)]);
@@ -102,7 +107,6 @@ begin
     end;
   finally
     LHTTPClient.Free;
-    LRequest.Free;
     LFormData.Free;
   end;
 end;

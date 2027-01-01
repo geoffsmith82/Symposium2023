@@ -96,6 +96,7 @@
             <Form>VoiceRecognitionForm</Form>
         </DCCReference>
         <DCCReference Include="..\Libs\SpeechToText\uSTT.pas"/>
+        <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uSTT.Microsoft.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uSTT.OpenAI.Whisper.Online.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uSTT.Google.pas"/>

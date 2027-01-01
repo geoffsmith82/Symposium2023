@@ -80,7 +80,7 @@ begin
       LRESTRequest.AddParameter('page_size', '100', pkQUERY); // the most allowed
       if LPageToken <> '' then
         LRESTRequest.AddParameter('next_page_token', LPageToken, pkQUERY);
-      LRESTRequest.Execute;
+      FRequests.Execute(LRESTRequest);
       CheckStatus(LRESTResponse.StatusCode, LRESTResponse.StatusText, LRESTResponse.Content);
 
       LPageToken := '';
@@ -156,7 +156,8 @@ begin
     end;
     LRESTRequest.Response := LRESTResponse;
 
-    LRESTRequest.Execute;
+    LRESTRequest.ReadTimeout := 120000; // the default of 30 seconds can be too short
+    FRequests.Execute(LRESTRequest);
     if (LRESTResponse.StatusCode >= 400) and IsVoiceUnavailable(LRESTResponse.Content) then
       raise EElevenLabsVoiceUnavailable.CreateFmt('%s: voice %s is not available: %s',
         [ClassName, voice, LRESTResponse.Content]);

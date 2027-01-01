@@ -73,7 +73,8 @@ begin
     // If there are any other parameters required for style or language, you can add them similarly
 
     // Execute the request
-    RESTRequest.Execute;
+    RESTRequest.ReadTimeout := 120000; // the default of 30 seconds can be too short
+    FRequests.Execute(RESTRequest);
 
     // If we have a successful response, copy it to the result TMemoryStream
     if RESTResponse.StatusCode = 200 then
