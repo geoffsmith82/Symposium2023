@@ -109,7 +109,7 @@ type
     // provider's default, and an empty microphone that of the system.
     property Model: string read FModel write FModel;
     // A code such as en, es, fr or zh. When empty, Deepgram and Rev AI expect
-    // English, and AssemblyAI works it out.
+    // English, and AssemblyAI and OpenAI work it out.
     property Language: string read FLanguage write FLanguage;
     property Microphone: string read FMicrophone write FMicrophone;
     property UseMicrophone: Boolean read FUseMicrophone write FUseMicrophone default True;
@@ -137,6 +137,7 @@ uses
   System.Generics.Defaults,
   uAssemblyAI.SpeechToText,
   uDeepGram.SpeechToText,
+  uOpenAI.SpeechToText,
   uRevAI.SpeechToText;
 
 { TIntelligenceLiveSpeechProviders }
@@ -443,6 +444,7 @@ end;
 initialization
   TIntelligenceLiveSpeechProviders.RegisterProvider('AssemblyAI', TAssemblyAiRecognition);
   TIntelligenceLiveSpeechProviders.RegisterProvider('Deepgram', TDeepGramRecognition);
+  TIntelligenceLiveSpeechProviders.RegisterProvider('OpenAI', TOpenAIRecognition);
   TIntelligenceLiveSpeechProviders.RegisterProvider('RevAI', TRevAiRecognition);
 
 end.

@@ -76,6 +76,7 @@ uses
   uDeepGram.SpeechToText in '..\Libs\SpeechToText\uDeepGram.SpeechToText.pas',
   uAssemblyAI.SpeechToText in '..\Libs\SpeechToText\uAssemblyAI.SpeechToText.pas',
   uWebSocketSpeechRecognition in '..\Libs\SpeechToText\uWebSocketSpeechRecognition.pas',
+  uOpenAI.SpeechToText in '..\Libs\SpeechToText\uOpenAI.SpeechToText.pas',
   uRevAI.SpeechToText in '..\Libs\SpeechToText\uRevAI.SpeechToText.pas',
   uTranslate in '..\Libs\Translate\uTranslate.pas',
   uTranslate.LanguageCodes in '..\Libs\Translate\uTranslate.LanguageCodes.pas',

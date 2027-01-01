@@ -14,15 +14,12 @@ uses
 
 type
   TRevAiSendThread = class(TWebSocketSendThread)
-  strict private
-    FReady : Boolean; // the service has said it is connected
   protected
     class function ServiceName: string; override;
     function ConnectURL: string; override;
     procedure AddHeaders(AHeaders: TStrings); override;
     procedure NoteMessage(const APacket: string); override;
     procedure WaitUntilReady; override;
-    procedure Connect; override;
     function EndMessage: string; override;
     function MinChunk: Integer; override;
   public
@@ -74,35 +71,16 @@ begin
   AHeaders.Add('Origin: http://api.rev.ai');
 end;
 
-procedure TRevAiSendThread.Connect;
-begin
-  FReady := False;
-  inherited;
-end;
-
 procedure TRevAiSendThread.NoteMessage(const APacket: string);
 begin
   if APacket.Contains('"connected"') then
-    FReady := True;
+    NoteReady;
 end;
 
 // No audio may be sent before the "connected" message
 procedure TRevAiSendThread.WaitUntilReady;
-var
-  LStart: UInt64;
 begin
-  LStart := TThread.GetTickCount64;
-  while not FReady and Connected and not Terminated and (TThread.GetTickCount64 - LStart < 5000) do
-  begin
-    ProcessMessages;
-    Sleep(20);
-  end;
-  if Terminated then
-    Abort;
-  if not FReady and (FProblem = '') then
-    FProblem := 'Rev AI did not start the session';
-  if FProblem <> '' then
-    raise Exception.Create(FProblem);
+  WaitForReady;
 end;
 
 function TRevAiSendThread.CreateFinalResult(jsonA : TJSONArray):string;

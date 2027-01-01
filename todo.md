@@ -86,6 +86,8 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] **Try the VCL voice programs on the new connection** — VoiceRecognition, VoiceChatDemo and LiveSpeechDemo use it now as well
 - [ ] **Try the microphone and echo removal on a Mac and an iPhone** — the Mac used for testing has no microphone. The speakers and the connection were tested there and in the iOS simulator
 - [ ] **Android for live speech and voice chat** — needs a WebSocket client and sound units; Start says that it is not supported yet
+- [x] **OpenAI for live speech to text** (2027-01-02) — `uOpenAI.SpeechToText.pas`, with `gpt-live-transcribe` and `gpt-realtime-whisper`. OpenAI does not look for pauses, so the class does, and then asks for the final text. `OnStarted` now waits until a service has accepted the settings
+- [x] **OpenAI live speech to text with the real service** (2027-01-02) — the user tried it in `VoiceDemoFMX`, and it worked
 - [ ] **Try `Language` of `TIntelligenceLiveSpeechToText` live** — only the request that it makes is tested, offline
 - [ ] **Azure voice chat: testing needed** — `TAzureVoiceChat` follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource. Needs a voice model deployment, such as `gpt-realtime-2.1`. Check that a conversation works, that interrupting works, and that the default `whisper-1` writes down what the user says without a deployment of its own
 

@@ -190,6 +190,7 @@
         <DCCReference Include="..\Libs\SpeechToText\uBaseSpeechRecognition.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uAssemblyAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uDeepGram.SpeechToText.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uOpenAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uRevAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\uAPIKeyNameList.pas"/>
         <BuildConfiguration Include="Base">

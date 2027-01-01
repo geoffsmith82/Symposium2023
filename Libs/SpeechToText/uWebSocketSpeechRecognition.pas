@@ -16,8 +16,9 @@ type
   private
     FApiKey : string;
     FWebSocket : TWebSocketClient;
+    FReady : Boolean; // the service has said so
     procedure SocketMessage(Sender: TObject; const AText: string; ABinary: Boolean);
-    procedure SocketConnected(Sender: TObject);
+    procedure ReportConnected;
     procedure SocketClosed(Sender: TObject; ACode: Integer; const AReason: string);
   protected
     property ApiKey: string read FApiKey;
@@ -28,6 +29,9 @@ type
     procedure NoteMessage(const APacket: string); virtual;
     // For a service that is not ready as soon as the connection is open
     procedure WaitUntilReady; virtual;
+    // For use in those two: waits until NoteReady is called
+    procedure WaitForReady;
+    procedure NoteReady;
     // Adds name=value to an address
     class function WithParam(const AURL, AName, AValue: string): string;
 
@@ -80,15 +84,41 @@ begin
   // Most are ready at once
 end;
 
+procedure TWebSocketSendThread.NoteReady;
+begin
+  FReady := True;
+end;
+
+procedure TWebSocketSendThread.WaitForReady;
+const
+  READY_TIMEOUT_MS = 5000;
+var
+  LStart: UInt64;
+begin
+  LStart := TThread.GetTickCount64;
+  while not FReady and (FProblem = '') and Connected and not Terminated and
+    (TThread.GetTickCount64 - LStart < READY_TIMEOUT_MS) do
+  begin
+    FWebSocket.ProcessMessages;
+    Sleep(20);
+  end;
+  if Terminated then
+    Abort;
+  if not FReady and (FProblem = '') then
+    FProblem := ServiceName + ' did not start the session';
+  if FProblem <> '' then
+    raise Exception.Create(FProblem);
+end;
+
 procedure TWebSocketSendThread.Connect;
 var
   LStart: UInt64;
 begin
   FreeAndNil(FWebSocket);
+  FReady := False;
   FWebSocket := TWebSocketClient.CreateForSystem;
   AddHeaders(FWebSocket.Headers);
   FWebSocket.OnMessage := SocketMessage;
-  FWebSocket.OnConnected := SocketConnected;
   FWebSocket.OnClosed := SocketClosed;
 
   LStart := TThread.GetTickCount64;
@@ -105,9 +135,10 @@ begin
     Sleep(5);
   end;
   WaitUntilReady;
+  ReportConnected;
 end;
 
-procedure TWebSocketSendThread.SocketConnected(Sender: TObject);
+procedure TWebSocketSendThread.ReportConnected;
 begin
   TThread.Queue(Self, procedure()
   begin

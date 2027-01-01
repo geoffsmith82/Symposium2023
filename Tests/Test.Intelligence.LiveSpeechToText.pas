@@ -5,6 +5,7 @@ unit Test.Intelligence.LiveSpeechToText;
 // used. What is sent and received follows the public documentation:
 //   Deepgram     https://developers.deepgram.com/reference/speech-to-text/listen-streaming
 //   AssemblyAI   https://www.assemblyai.com/docs/api-reference/streaming-api/streaming-api
+//   OpenAI       https://developers.openai.com/api/docs/guides/realtime-transcription
 //   Rev AI       https://docs.rev.ai/api/streaming/
 
 interface
@@ -41,6 +42,7 @@ type
     procedure ClientConnect(Sender, AClient: TObject; AError: Word);
     procedure Handshake(AClient: THttpWSSrvConn; var AOK: Boolean; var AWelcome: string);
     procedure MessageReceived(AKind: Byte; const AData: TBytes);
+    procedure OpenAIMessage(const AMessage: string);
   public
     Query: string;
     Authorization: string;
@@ -49,6 +51,11 @@ type
     Texts: TStringList; // what came as text
     Refuse: Boolean;
     LastWords: string;  // sent after the message that ends the recording
+    Settings: string;      // of an OpenAI session
+    SettingsReply: string; // instead of accepting them
+    Commits: Integer;
+    SoundAtCommit: Int64;
+    HoldTexts: Boolean;    // the test itself sends the final texts
     constructor Create;
     destructor Destroy; override;
     procedure Pump;
@@ -73,6 +80,10 @@ type
     procedure Start(const AProvider: string = 'Deepgram');
     procedure Stop;
     procedure SendSound(ABytes: Integer; AValue: Byte = 1);
+    procedure SendTone(AMilliseconds: Integer; APeak: Integer = 8000);
+    procedure WaitForSound(AMilliseconds: Integer);
+    procedure Delta(const AItem, AText: string);
+    procedure Completed(const AItem, AText: string);
     function Log: string;
     procedure GiveKey(Sender: TObject; const AKeyName: string; var AKey: string);
     procedure NoteStarted(Sender: TObject);
@@ -87,6 +98,22 @@ type
     [Test] procedure Deepgram_Request_Matches;
     [Test] procedure AssemblyAI_Request_Matches;
     [Test] procedure RevAI_Request_Matches;
+    [Test] procedure OpenAI_Request_Matches;
+    [Test] procedure OpenAI_Sound_Is_Resampled;
+    [Test] procedure OpenAI_Text_Grows_And_Is_Completed;
+    [Test] procedure OpenAI_Commits_At_A_Pause;
+    [Test] procedure OpenAI_Does_Not_Commit_While_Talking;
+    [Test] procedure OpenAI_Commits_When_The_Text_Comes_After_The_Pause;
+    [Test] procedure OpenAI_Commits_Speech_That_Gave_No_Text_Yet;
+    [Test] procedure OpenAI_Commits_In_Spite_Of_Noise;
+    [Test] procedure OpenAI_Silence_Is_Not_Committed;
+    [Test] procedure OpenAI_Texts_Keep_Their_Order;
+    [Test] procedure OpenAI_Stop_Without_Sound_Is_Quick;
+    [Test] procedure OpenAI_Stop_Waits_For_All_Texts;
+    [Test] procedure OpenAI_Wrong_Settings_Are_Reported;
+    [Test] procedure OpenAI_Failed_Text_Is_Reported;
+    [Test] procedure OpenAI_Empty_Commit_Is_No_Problem;
+    [Test] procedure OpenAI_Connects_Again_After_A_Long_Session;
     [Test] procedure Deepgram_Text_Grows_And_Is_Completed;
     [Test] procedure Deepgram_Partial_That_Was_Nothing_Is_Cleared;
     [Test] procedure AssemblyAI_Text_Grows_And_Is_Completed;
@@ -116,6 +143,7 @@ implementation
 
 uses
   System.Diagnostics,
+  System.JSON,
   System.NetEncoding,
   Intelligence.Types,
   Intelligence.Providers.Builtin;
@@ -251,12 +279,57 @@ begin
     Audio.WriteBuffer(AData, Length(AData))
   else
   begin
+    if TEncoding.UTF8.GetString(AData).Contains('"input_audio_buffer.') or
+      TEncoding.UTF8.GetString(AData).Contains('"session.update"') then
+    begin
+      OpenAIMessage(TEncoding.UTF8.GetString(AData));
+      Exit;
+    end;
     Texts.Add(TEncoding.UTF8.GetString(AData));
     if Texts[Texts.Count - 1].Contains('KeepAlive') then
       Exit;
     if LastWords <> '' then
       Say(LastWords);
     Close(wscrNormalClosure, '');
+  end;
+end;
+
+procedure TSpeechServer.OpenAIMessage(const AMessage: string);
+var
+  LMessage: TJSONValue;
+  LType: string;
+  LSound: TBytes;
+begin
+  LMessage := TJSONObject.ParseJSONValue(AMessage);
+  try
+    LType := LMessage.GetValue<string>('type');
+    if LType = 'input_audio_buffer.append' then
+    begin
+      LSound := TNetEncoding.Base64.DecodeStringToBytes(LMessage.GetValue<string>('audio'));
+      Audio.WriteBuffer(LSound, Length(LSound));
+    end
+    else if LType = 'session.update' then
+    begin
+      Settings := AMessage;
+      if SettingsReply <> '' then
+        Say(SettingsReply)
+      else
+      begin
+        Say('{"type":"session.created","session":{"type":"transcription"}}');
+        Say('{"type":"session.updated","session":{"type":"transcription"}}');
+      end;
+    end
+    else if LType = 'input_audio_buffer.commit' then
+    begin
+      Inc(Commits);
+      SoundAtCommit := Audio.Size;
+      Say(Format('{"type":"input_audio_buffer.committed","item_id":"i%d"}', [Commits]));
+      if not HoldTexts then
+        Say(Format('{"type":"conversation.item.input_audio_transcription.completed","item_id":"i%d",' +
+          '"content_index":0,"transcript":"%s"}', [Commits, LastWords]));
+    end;
+  finally
+    LMessage.Free;
   end;
 end;
 
@@ -401,7 +474,6 @@ begin
   FConnection.Provider := AProvider;
   FSpeech.Start;
   WaitForLog('started');
-  Settle(30); // Rev AI says that it is ready a little later
 end;
 
 procedure TLiveSpeechToTextTests.Stop;
@@ -419,7 +491,310 @@ begin
   FSpeech.SendAudio(LData);
 end;
 
+// 16-bit, 16 kHz. With a peak of 0 it is silence.
+procedure TLiveSpeechToTextTests.SendTone(AMilliseconds, APeak: Integer);
+var
+  LData: TBytes;
+  LSample: SmallInt;
+  I: Integer;
+begin
+  SetLength(LData, AMilliseconds * 32);
+  for I := 0 to Length(LData) div 2 - 1 do
+  begin
+    LSample := Round(APeak * Sin(2 * Pi * 400 * I / 16000));
+    Move(LSample, LData[I * 2], 2);
+  end;
+  FSpeech.SendAudio(LData);
+end;
+
+// As OpenAI gets it, at 24 kHz
+procedure TLiveSpeechToTextTests.WaitForSound(AMilliseconds: Integer);
+begin
+  WaitFor(function: Boolean
+    begin
+      Result := FServer.Audio.Size >= AMilliseconds * 48;
+    end, 'the sound');
+  Settle(60);
+end;
+
+procedure TLiveSpeechToTextTests.Delta(const AItem, AText: string);
+begin
+  FServer.Say(Format('{"type":"conversation.item.input_audio_transcription.delta","item_id":"%s",' +
+    '"content_index":0,"delta":"%s"}', [AItem, AText]));
+end;
+
+procedure TLiveSpeechToTextTests.Completed(const AItem, AText: string);
+begin
+  FServer.Say(Format('{"type":"conversation.item.input_audio_transcription.completed","item_id":"%s",' +
+    '"content_index":0,"transcript":"%s"}', [AItem, AText]));
+end;
+
 { --- What is sent --- }
+
+procedure TLiveSpeechToTextTests.OpenAI_Request_Matches;
+const
+  SETTINGS = '{"type":"session.update","session":{"type":"transcription","audio":{"input":{' +
+    '"format":{"type":"audio/pcm","rate":24000},"transcription":{%s},"turn_detection":null}}}}';
+begin
+  Start('OpenAI');
+  Assert.AreEqual('Bearer ' + TEST_KEY, FServer.Authorization);
+  Assert.AreEqual('a=b', FServer.Query, 'a model in the address would start a conversation');
+  Assert.AreEqual(Format(SETTINGS, ['"model":"gpt-live-transcribe"']), FServer.Settings);
+  SendSound(SECOND + 10); // less than 100 ms cannot be committed
+  Stop;
+  Assert.AreEqual(1, FServer.Commits);
+  Assert.AreEqual(1100 * 48, Integer(FServer.Audio.Size));
+
+  FLog.Clear;
+  FSpeech.Language := 'es';
+  Start('OpenAI');
+  Assert.AreEqual(Format(SETTINGS, ['"model":"gpt-live-transcribe","languages":["es"]']), FServer.Settings);
+  Stop;
+
+  FLog.Clear;
+  FSpeech.Model := 'gpt-realtime-whisper';
+  Start('OpenAI');
+  Assert.AreEqual(Format(SETTINGS, ['"model":"gpt-realtime-whisper","language":"es"']), FServer.Settings);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Sound_Is_Resampled;
+var
+  LSamples: PSmallInt;
+  LExpected: Double;
+  I: Integer;
+begin
+  Start('OpenAI');
+  SendTone(1000);
+  Stop;
+  Assert.AreEqual(48000, Integer(FServer.Audio.Size));
+  LSamples := FServer.Audio.Memory;
+  for I := 0 to 23999 do
+  begin
+    // One sample of 16 kHz later
+    LExpected := 8000 * Sin(2 * Pi * 400 * (I / 24000 - 1 / 16000));
+    if (I > 2) and (Abs(LSamples^ - LExpected) > 60) then
+      Assert.Fail(Format('sample %d is %d instead of %.0f', [I, LSamples^, LExpected]));
+    Inc(LSamples);
+  end;
+end;
+
+{ --- OpenAI: the program decides where a sentence ends --- }
+
+procedure TLiveSpeechToTextTests.OpenAI_Text_Grows_And_Is_Completed;
+begin
+  FServer.HoldTexts := True;
+  Start('OpenAI');
+  SendTone(500);
+  Delta('i1', 'Turn the');
+  Delta('i1', ' lights');
+  WaitForLog('(Turn the lights)');
+  SendTone(1000, 0);
+  WaitFor(function: Boolean
+    begin
+      Result := FServer.Commits = 1;
+    end, 'a commit');
+  Delta('i1', ' off');
+  Completed('i1', 'Turn the lights off.');
+  WaitForLog('[Turn the lights off.]');
+  Assert.AreEqual('started|(Turn the)|(Turn the lights)|(Turn the lights off)|[Turn the lights off.]', Log);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Commits_At_A_Pause;
+begin
+  FServer.LastWords := 'One.';
+  Start('OpenAI');
+  SendTone(1000);
+  WaitForSound(1000);
+  Delta('i1', 'One');
+  WaitForLog('(One)');
+  SendTone(600, 0);
+  WaitForSound(1600);
+  Assert.AreEqual(0, FServer.Commits, 'too short for a pause');
+  SendTone(400, 0);
+  WaitForLog('[One.]');
+  Assert.AreEqual(1, FServer.Commits);
+  Assert.AreEqual(1700 * 48, Integer(FServer.SoundAtCommit));
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Does_Not_Commit_While_Talking;
+var
+  I: Integer;
+begin
+  Start('OpenAI');
+  for I := 1 to 8 do
+  begin
+    SendTone(600);
+    SendTone(400, 0); // between words
+  end;
+  WaitForSound(8000);
+  Delta('i1', 'on and on');
+  WaitForLog('(on and on)');
+  SendTone(500);
+  WaitForSound(8500);
+  Assert.AreEqual(0, FServer.Commits);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Commits_When_The_Text_Comes_After_The_Pause;
+begin
+  FServer.LastWords := 'Late.';
+  Start('OpenAI');
+  SendTone(1000);
+  SendTone(1000, 0);
+  WaitForSound(2000);
+  Assert.AreEqual(0, FServer.Commits);
+  Delta('i1', 'Late');
+  WaitForLog('[Late.]');
+  Assert.AreEqual(1, FServer.Commits);
+end;
+
+// For a model that gives no text before the commit
+procedure TLiveSpeechToTextTests.OpenAI_Commits_Speech_That_Gave_No_Text_Yet;
+begin
+  FServer.LastWords := 'Hello.';
+  Start('OpenAI');
+  SendTone(1000);
+  SendTone(2000, 0);
+  WaitForLog('[Hello.]');
+  Assert.AreEqual('started|[Hello.]', Log);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Commits_In_Spite_Of_Noise;
+begin
+  FServer.LastWords := 'In a train.';
+  Start('OpenAI');
+  SendTone(1000);
+  WaitForSound(1000);
+  Delta('i1', 'In a train');
+  WaitForLog('[In a train.]'); // no pause in the sound, but no more text either
+  Assert.AreEqual(1, FServer.Commits);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Silence_Is_Not_Committed;
+begin
+  Start('OpenAI');
+  SendTone(10000, 0);
+  SendTone(3000, 100); // the hum of a quiet room
+  SendTone(3000, 0);
+  WaitForSound(16000);
+  Assert.AreEqual(0, FServer.Commits);
+  SendTone(45000, 0); // but it does not pile up for ever
+  WaitForSound(61000);
+  Assert.AreEqual(1, FServer.Commits);
+  Assert.AreEqual('started', Log);
+end;
+
+// The final texts are not sure to come in order
+procedure TLiveSpeechToTextTests.OpenAI_Texts_Keep_Their_Order;
+begin
+  FServer.HoldTexts := True;
+  Start('OpenAI');
+  SendTone(500);
+  SendTone(2000, 0);
+  SendTone(500);
+  SendTone(2000, 0);
+  WaitFor(function: Boolean
+    begin
+      Result := FServer.Commits = 2;
+    end, 'two commits');
+  Delta('i1', 'first');
+  Completed('i2', 'Second.');
+  WaitForLog('(first Second.)');
+  Completed('i1', 'First.');
+  WaitForLog('[Second.]');
+  Assert.AreEqual('started|(first)|(first Second.)|[First.]|[Second.]', Log);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Stop_Without_Sound_Is_Quick;
+var
+  LWatch: TStopwatch;
+begin
+  Start('OpenAI');
+  LWatch := TStopwatch.StartNew;
+  Stop;
+  Assert.IsTrue(LWatch.ElapsedMilliseconds < 1000, Format('%d ms', [LWatch.ElapsedMilliseconds]));
+  Assert.AreEqual(0, FServer.Commits, 'committing nothing is an error');
+  Assert.AreEqual('started|stopped', Log);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Stop_Waits_For_All_Texts;
+begin
+  FServer.HoldTexts := True;
+  Start('OpenAI');
+  SendTone(500);
+  SendTone(2000, 0);
+  SendTone(500);
+  FSpeech.Stop;
+  WaitFor(function: Boolean
+    begin
+      Result := FServer.Commits = 2;
+    end, 'two commits');
+  Completed('i1', 'One.');
+  WaitForLog('[One.]');
+  Settle;
+  Assert.IsTrue(FSpeech.State = lssStopping);
+  Completed('i2', 'Two.');
+  WaitForLog('stopped');
+  Assert.AreEqual('started|[One.]|[Two.]|stopped', Log);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Wrong_Settings_Are_Reported;
+begin
+  FServer.SettingsReply := '{"type":"error","error":{"type":"invalid_request_error",' +
+    '"code":"invalid_value","message":"No such language"}}';
+  FConnection.Provider := 'OpenAI';
+  FSpeech.Start;
+  WaitForLog('stopped');
+  Assert.AreEqual('error OpenAI reported an error: No such language|stopped', Log);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Failed_Text_Is_Reported;
+begin
+  FServer.HoldTexts := True;
+  Start('OpenAI');
+  SendTone(500);
+  Delta('i1', 'half');
+  WaitForLog('(half)');
+  FServer.Say('{"type":"conversation.item.input_audio_transcription.failed","item_id":"i1",' +
+    '"content_index":0,"error":{"code":"insufficient_quota","message":"No credit"}}');
+  WaitForLog('stopped');
+  Assert.AreEqual('started|(half)|error OpenAI could not write down what was said: No credit|[half]|stopped', Log);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Empty_Commit_Is_No_Problem;
+begin
+  FServer.HoldTexts := True;
+  Start('OpenAI');
+  SendTone(500);
+  SendTone(2000, 0);
+  WaitFor(function: Boolean
+    begin
+      Result := FServer.Commits = 1;
+    end, 'a commit');
+  FServer.Say('{"type":"error","error":{"code":"input_audio_buffer_commit_empty","message":"too small"}}');
+  Settle;
+  Assert.AreEqual('started', Log);
+  Stop;
+  Assert.AreEqual('started|stopped', Log);
+end;
+
+procedure TLiveSpeechToTextTests.OpenAI_Connects_Again_After_A_Long_Session;
+begin
+  FServer.HoldTexts := True;
+  Start('OpenAI');
+  SendTone(500);
+  Delta('i1', 'before');
+  WaitForLog('(before)');
+  FServer.Say('{"type":"error","error":{"code":"session_expired","message":"Too long"}}');
+  Settle(50);
+  FServer.Close(wscrNormalClosure, '');
+  Settle;
+  SendTone(500);
+  WaitForLog('[before]');
+  Delta('j1', 'after');
+  WaitForLog('(after)');
+  Assert.AreEqual(2, FServer.Connections);
+  Assert.AreEqual('started|(before)|[before]|(after)', Log);
+end;
 
 procedure TLiveSpeechToTextTests.Deepgram_Request_Matches;
 begin
@@ -761,9 +1136,9 @@ procedure TLiveSpeechToTextTests.Incomplete_Settings_Are_Explained;
   end;
 
 begin
-  FConnection.Provider := 'OpenAI';
+  FConnection.Provider := 'Anthropic';
   Assert.IsFalse(FSpeech.SupportsLiveSpeech);
-  CheckRefused('Providers that do: AssemblyAI, Deepgram, RevAI');
+  CheckRefused('Providers that do: AssemblyAI, Deepgram, OpenAI, RevAI');
   FSpeech.Connection := nil;
   Assert.IsFalse(FSpeech.SupportsLiveSpeech);
   CheckRefused('Connection is not assigned');
@@ -778,7 +1153,7 @@ begin
   LList := TStringList.Create;
   try
     TIntelligenceLiveSpeechToText.GetProviderNames(LList);
-    Assert.AreEqual('AssemblyAI,Deepgram,RevAI', LList.CommaText);
+    Assert.AreEqual('AssemblyAI,Deepgram,OpenAI,RevAI', LList.CommaText);
     for LProvider in LList.ToStringArray do
     begin
       FConnection.Provider := LProvider;

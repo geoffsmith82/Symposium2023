@@ -56,6 +56,12 @@ type
     procedure ProcessMessages; virtual; abstract;
     // What tells the service that there is no more audio
     function EndMessage: string; virtual; abstract;
+    procedure SendEnd; virtual;
+    // True when nothing more is to come, for a service that does not close the
+    // connection by itself
+    function HasLastResults: Boolean; virtual;
+    // How long to wait for them, in ms
+    function LastResultsTime: Integer; virtual;
     // Sent now and then when there is no audio, '' when the service needs none
     function KeepAliveMessage: string; virtual;
     // Limits on the bytes in one message, at 32 bytes a millisecond
@@ -207,6 +213,21 @@ begin
   Add(TFinishStream.Create);
 end;
 
+procedure TBaseSendThread.SendEnd;
+begin
+  WriteData(EndMessage);
+end;
+
+function TBaseSendThread.HasLastResults: Boolean;
+begin
+  Result := False;
+end;
+
+function TBaseSendThread.LastResultsTime: Integer;
+begin
+  Result := 3000;
+end;
+
 function TBaseSendThread.KeepAliveMessage: string;
 begin
   Result := '';
@@ -356,15 +377,13 @@ begin
 end;
 
 procedure TBaseSendThread.WaitForLastResults;
-const
-  LAST_RESULTS_MS = 3000;
 var
   LWaited: Integer;
 begin
-  WriteData(EndMessage);
-  // The service sends its last results and then closes the connection
+  SendEnd;
+  // Most services send their last results and then close the connection
   LWaited := 0;
-  while Connected and not Terminated and (LWaited < LAST_RESULTS_MS) do
+  while Connected and not Terminated and not HasLastResults and (LWaited < LastResultsTime) do
   begin
     ProcessMessages;
     Sleep(20);

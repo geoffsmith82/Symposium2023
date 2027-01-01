@@ -64,7 +64,7 @@ The example programs below is an attempt to demonstrate the capabilities availab
   - [VoiceDemoFMX](./VoiceDemoFMX)
     - Hold a spoken conversation, or have what you say written down, on Windows, macOS or iOS (FMX).
   - [LiveSpeechDemo](./LiveSpeechDemo)
-    - Show what you say as text while you are still talking, using Deepgram, AssemblyAI or Rev AI.
+    - Show what you say as text while you are still talking, using OpenAI, Deepgram, AssemblyAI or Rev AI.
   - [Talk](./Talk)
     - Try the various Text to Speech API's and the different voices available (FMX).
   - [SpeechToTextDemo](./SpeechToTextDemo)
@@ -123,7 +123,7 @@ The components are non-visual and work in VCL, FMX and console applications. TIn
 | **TIntelligenceImageGen** | `OpenAI`, `XAI`, `Replicate`, `Recraft` |
 | **TIntelligenceTextToSpeech** | `OpenAI`, `ElevenLabs`, `MicrosoftSpeech` |
 | **TIntelligenceSpeechToText** | `OpenAI`, `MicrosoftSpeech` |
-| **TIntelligenceLiveSpeechToText** | `AssemblyAI`, `Deepgram`, `RevAI` |
+| **TIntelligenceLiveSpeechToText** | `OpenAI`, `AssemblyAI`, `Deepgram`, `RevAI` |
 | **TIntelligenceVoiceChat** | `OpenAI`, `Azure`, `XAI`, `Gemini` |
 
 #### Using the components
@@ -198,7 +198,7 @@ begin
 end;
 ```
 
-`Language` takes a code such as `en`, `es` or `zh`. Without one, Deepgram and Rev AI expect English, and AssemblyAI works out the language. For sound that does not come from the microphone, turn `UseMicrophone` off and pass it to `SendAudio`.
+`Language` takes a code such as `en`, `es` or `zh`. Without one, Deepgram and Rev AI expect English, and AssemblyAI and OpenAI work out the language. For sound that does not come from the microphone, turn `UseMicrophone` off and pass it to `SendAudio`.
 
 #### Chat settings
 `TIntelligenceChat.Settings` works the same way with every provider, but not every provider and model takes every setting. A setting that is known not to be accepted is left out, and the connection's `OnLog` event says which one and why. Any other setting is sent, so a model that refuses it reports an error.

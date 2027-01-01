@@ -57,6 +57,7 @@ uses
   uBaseSpeechRecognition in '..\Libs\SpeechToText\uBaseSpeechRecognition.pas',
   uAssemblyAI.SpeechToText in '..\Libs\SpeechToText\uAssemblyAI.SpeechToText.pas',
   uDeepGram.SpeechToText in '..\Libs\SpeechToText\uDeepGram.SpeechToText.pas',
+  uOpenAI.SpeechToText in '..\Libs\SpeechToText\uOpenAI.SpeechToText.pas',
   uRevAI.SpeechToText in '..\Libs\SpeechToText\uRevAI.SpeechToText.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
   uAIRequest in '..\Libs\LLM\uAIRequest.pas',

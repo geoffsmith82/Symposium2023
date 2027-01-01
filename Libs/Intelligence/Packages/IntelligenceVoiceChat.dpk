@@ -56,6 +56,7 @@ contains
   uBaseSpeechRecognition in '..\..\SpeechToText\uBaseSpeechRecognition.pas',
   uAssemblyAI.SpeechToText in '..\..\SpeechToText\uAssemblyAI.SpeechToText.pas',
   uDeepGram.SpeechToText in '..\..\SpeechToText\uDeepGram.SpeechToText.pas',
+  uOpenAI.SpeechToText in '..\..\SpeechToText\uOpenAI.SpeechToText.pas',
   uRevAI.SpeechToText in '..\..\SpeechToText\uRevAI.SpeechToText.pas';
 
 end.

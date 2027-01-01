@@ -233,6 +233,7 @@
         <DCCReference Include="..\Libs\SpeechToText\uDeepGram.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uAssemblyAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uWebSocketSpeechRecognition.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uOpenAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uRevAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\Translate\uTranslate.pas"/>
         <DCCReference Include="..\Libs\Translate\uTranslate.LanguageCodes.pas"/>

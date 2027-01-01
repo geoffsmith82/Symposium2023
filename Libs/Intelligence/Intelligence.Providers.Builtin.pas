@@ -87,7 +87,7 @@ begin
   LInfo.DefaultVoice := 'marin';
   LInfo.DefaultTranscribeModel := 'gpt-transcribe';
   LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icDocuments, icEmbeddings,
-    icImageGeneration, icTextToSpeech, icSpeechToText];
+    icImageGeneration, icTextToSpeech, icSpeechToText, icLiveSpeechToText];
   LInfo.ChatFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
     begin
