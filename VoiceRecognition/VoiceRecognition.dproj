@@ -169,6 +169,7 @@
         <DCCReference Include="..\Libs\Audio\uSoundSystem.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uAudioRecorder.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uWebSocketSpeechRecognition.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uOpenAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uRevAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Functions.pas"/>

@@ -57,7 +57,7 @@ The example programs below is an attempt to demonstrate the capabilities availab
 
 #### Speech
   - [VoiceRecognition](./VoiceRecognition)
-    - Convert speech to text in real-time straight from your microphone, feed it to OpenAI's GPT and have the response read back to you.
+    - Convert speech to text in real-time straight from your microphone with OpenAI, Deepgram, AssemblyAI or Rev AI, feed it to OpenAI's GPT and have the response read back to you.
     ![image](./VoiceRecognition/screenshot-hal9000.png)
   - [VoiceChatDemo](./VoiceChatDemo)
     - Hold a spoken conversation with OpenAI, Azure, Grok or Gemini using their real-time voice models, and interrupt them while they talk.

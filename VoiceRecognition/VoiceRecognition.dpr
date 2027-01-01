@@ -35,6 +35,7 @@ uses
   uSoundSystem in '..\Libs\Audio\uSoundSystem.pas',
   uAudioRecorder in '..\Libs\SpeechToText\uAudioRecorder.pas',
   uWebSocketSpeechRecognition in '..\Libs\SpeechToText\uWebSocketSpeechRecognition.pas',
+  uOpenAI.SpeechToText in '..\Libs\SpeechToText\uOpenAI.SpeechToText.pas',
   uRevAI.SpeechToText in '..\Libs\SpeechToText\uRevAI.SpeechToText.pas',
   uAttributes in '..\Libs\LLM\uAttributes.pas',
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',

@@ -287,10 +287,10 @@ begin
   Result := '{"type":"input_audio_buffer.commit"}';
 end;
 
-// Committing nothing is an error
+// Committing nothing is an error, and a model may make up words for silence
 procedure TOpenAISendThread.SendEnd;
 begin
-  if FBuffered > 0 then
+  if FHasText or (FBuffered > FQuiet) then
     Commit;
 end;
 

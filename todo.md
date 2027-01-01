@@ -88,6 +88,9 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] **Android for live speech and voice chat** — needs a WebSocket client and sound units; Start says that it is not supported yet
 - [x] **OpenAI for live speech to text** (2027-01-02) — `uOpenAI.SpeechToText.pas`, with `gpt-live-transcribe` and `gpt-realtime-whisper`. OpenAI does not look for pauses, so the class does, and then asks for the final text. `OnStarted` now waits until a service has accepted the settings
 - [x] **OpenAI live speech to text with the real service** (2027-01-02) — the user tried it in `VoiceDemoFMX`, and it worked
+- [x] **OpenAI in the speech recognition menu of VoiceRecognition** (2027-01-02) — silence that is left when listening stops is no longer sent off to be written down, as a model may make up words for it
+- [x] **OpenAI in VoiceRecognition with the real service** (2027-01-02) — the user tried it, and it worked
+- [ ] **Close VoiceRecognition in the middle of a conversation** — not confirmed live since the fix
 - [ ] **Try `Language` of `TIntelligenceLiveSpeechToText` live** — only the request that it makes is tested, offline
 - [ ] **Azure voice chat: testing needed** — `TAzureVoiceChat` follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource. Needs a voice model deployment, such as `gpt-realtime-2.1`. Check that a conversation works, that interrupting works, and that the default `whisper-1` writes down what the user says without a deployment of its own
 

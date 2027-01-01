@@ -40,6 +40,7 @@ type
     [Test] procedure The_Impostor_Fools_A_Plain_Socket;
     [Test] procedure Deepgram_Is_Not_Fooled;
     [Test] procedure AssemblyAI_Is_Not_Fooled;
+    [Test] procedure OpenAI_Is_Not_Fooled;
     [Test] procedure RevAI_Is_Not_Fooled;
     [Test] procedure Voice_Chat_Is_Not_Fooled;
   end;
@@ -52,6 +53,7 @@ uses
   OverbyteIcsSslX509Utils,
   uDeepGram.SpeechToText,
   uAssemblyAI.SpeechToText,
+  uOpenAI.SpeechToText,
   uRevAI.SpeechToText,
   uVoiceChat.Gemini,
   uVoiceChat.OpenAI,
@@ -179,6 +181,15 @@ var
   LThread: TAssemblyAiSendThread;
 begin
   LThread := TAssemblyAiSendThread.Create(True, 'test-key');
+  LThread.URL := URL;
+  CheckRecogniser(LThread);
+end;
+
+procedure TSecureWebSocketTests.OpenAI_Is_Not_Fooled;
+var
+  LThread: TOpenAISendThread;
+begin
+  LThread := TOpenAISendThread.Create(True, 'test-key');
   LThread.URL := URL;
   CheckRecogniser(LThread);
 end;

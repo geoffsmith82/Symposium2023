@@ -289,6 +289,12 @@ object frmVoiceRecognition: TfrmVoiceRecognition
         RadioItem = True
         OnClick = SelectSpeechRecognitionClick
       end
+      object miOpenAIRecognition: TMenuItem
+        Caption = 'OpenAI'
+        GroupIndex = 5
+        RadioItem = True
+        OnClick = SelectSpeechRecognitionClick
+      end
       object miRevAI: TMenuItem
         Caption = 'RevAI'
         GroupIndex = 5

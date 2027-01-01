@@ -60,6 +60,7 @@ uses
   uTTS.Windows.Engine,
   uAssemblyAI.SpeechToText,
   uDeepGram.SpeechToText,
+  uOpenAI.SpeechToText,
   uRevAI.SpeechToText,
   uBaseSpeechRecognition,
   uEngineManager,
@@ -94,6 +95,7 @@ type
     miSpeechRecognitionEngine: TMenuItem;
     miDeepGram: TMenuItem;
     miAssemblyAI: TMenuItem;
+    miOpenAIRecognition: TMenuItem;
     DBCtrlGrid1: TDBCtrlGrid;
     FDConnection: TFDConnection;
     tblSessions: TFDTable;
@@ -416,30 +418,24 @@ end;
 procedure TfrmVoiceRecognition.SetupSpeechRecognitionEngines;
 var
   lSpeechEngine: string;
-  lAssemblyAi : TAssemblyAiRecognition;
-  lDeepGram : TDeepGramRecognition;
-  lRevAi : TRevAiRecognition;
+
+  procedure AddEngine(AClass: TSpeechRecognitionClass; const AKeyName: string; AMenuItem: TMenuItem);
+  var
+    LEngine: TBaseSpeechRecognition;
+  begin
+    LEngine := AClass.Create(FApiKeyStore.LoadApiKey(AKeyName));
+    LEngine.OnHandleSpeechRecognitionCompletion := OnHandleSpeechRecognitionCompletion;
+    LEngine.OnError := OnRecognitionError;
+    LEngine.OnConnect := OnHandleConnect;
+    LEngine.OnDisconnect := OnHandleDisconnect;
+    FSpeechRecognitionEngines.RegisterEngine(LEngine, AMenuItem);
+  end;
+
 begin
-  lRevAi := TRevAiRecognition.Create(FApiKeyStore.LoadApiKey('revai_key'));
-  lRevAi.OnHandleSpeechRecognitionCompletion := OnHandleSpeechRecognitionCompletion;
-  lRevAi.OnError := OnRecognitionError;
-  lRevAi.OnConnect := OnHandleConnect;
-  lRevAi.OnDisconnect := OnHandleDisconnect;  
-  FSpeechRecognitionEngines.RegisterEngine(lRevAi, miRevAI);
-
-  lAssemblyAi := TAssemblyAiRecognition.Create(FApiKeyStore.LoadApiKey('assemblyai_key'));
-  lAssemblyAi.OnHandleSpeechRecognitionCompletion := OnHandleSpeechRecognitionCompletion;
-  lAssemblyAi.OnError := OnRecognitionError;
-  lAssemblyAi.OnConnect := OnHandleConnect;
-  lAssemblyAi.OnDisconnect := OnHandleDisconnect;
-  FSpeechRecognitionEngines.RegisterEngine(lAssemblyAi, miAssemblyAI);
-
-  lDeepGram := TDeepGramRecognition.Create(FApiKeyStore.LoadApiKey('deepgram_key'));
-  lDeepGram.OnHandleSpeechRecognitionCompletion := OnHandleSpeechRecognitionCompletion;
-  lDeepGram.OnError := OnRecognitionError;
-  lDeepGram.OnConnect := OnHandleConnect;
-  lDeepGram.OnDisconnect := OnHandleDisconnect;
-  FSpeechRecognitionEngines.RegisterEngine(lDeepGram, miDeepGram);
+  AddEngine(TRevAiRecognition, 'revai_key', miRevAI);
+  AddEngine(TAssemblyAiRecognition, 'assemblyai_key', miAssemblyAI);
+  AddEngine(TDeepGramRecognition, 'deepgram_key', miDeepGram);
+  AddEngine(TOpenAIRecognition, 'chatgpt_apikey', miOpenAIRecognition);
 
   lSpeechEngine := FSettings.ReadString('Speech', 'SelectedRecognitionEngine', 'TAssemblyAiRecognition');
   FSpeechRecognitionEngines.SelectEngine(lSpeechEngine);

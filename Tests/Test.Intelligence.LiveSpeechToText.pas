@@ -110,6 +110,7 @@ type
     [Test] procedure OpenAI_Texts_Keep_Their_Order;
     [Test] procedure OpenAI_Stop_Without_Sound_Is_Quick;
     [Test] procedure OpenAI_Stop_Waits_For_All_Texts;
+    [Test] procedure OpenAI_Stop_Does_Not_Commit_The_Silence_After_A_Sentence;
     [Test] procedure OpenAI_Wrong_Settings_Are_Reported;
     [Test] procedure OpenAI_Failed_Text_Is_Reported;
     [Test] procedure OpenAI_Empty_Commit_Is_No_Problem;
@@ -735,6 +736,31 @@ begin
   Completed('i2', 'Two.');
   WaitForLog('stopped');
   Assert.AreEqual('started|[One.]|[Two.]|stopped', Log);
+end;
+
+// A model may make up words for it
+procedure TLiveSpeechToTextTests.OpenAI_Stop_Does_Not_Commit_The_Silence_After_A_Sentence;
+begin
+  FServer.LastWords := 'One.';
+  Start('OpenAI');
+  SendTone(1000);
+  SendTone(2000, 0);
+  WaitForLog('[One.]');
+  SendTone(1000, 100); // the hum of a quiet room
+  WaitForSound(4000);
+  Stop;
+  Assert.AreEqual(1, FServer.Commits);
+  Assert.AreEqual('started|[One.]|stopped', Log);
+
+  // But speech after it is not lost
+  FLog.Clear;
+  Start('OpenAI');
+  SendTone(1000);
+  SendTone(2000, 0);
+  WaitForLog('[One.]');
+  SendTone(300);
+  Stop;
+  Assert.AreEqual(3, FServer.Commits);
 end;
 
 procedure TLiveSpeechToTextTests.OpenAI_Wrong_Settings_Are_Reported;
