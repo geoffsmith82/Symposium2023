@@ -83,8 +83,6 @@
         </DelphiCompile>
         <DCCReference Include="rtl.dcp"/>
         <DCCReference Include="IntelligenceComponents.dcp"/>
-        <DCCReference Include="IcsCommonNewRun.dcp"/>
-        <DCCReference Include="IcsVclNewRun.dcp"/>
         <DCCReference Include="..\Intelligence.VoiceChat.pas"/>
         <DCCReference Include="..\Intelligence.LiveSpeechToText.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.pas"/>
@@ -93,11 +91,13 @@
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.XAI.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.Azure.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.Gemini.pas"/>
-        <DCCReference Include="..\..\WebSocket\uSecureWebSocket.pas"/>
+        <DCCReference Include="..\..\WebSocket\uWebSocketClient.pas"/>
+        <DCCReference Include="..\..\WebSocket\uWebSocketClient.Windows.pas"/>
         <DCCReference Include="..\..\Audio\uAudioStream.pas"/>
         <DCCReference Include="..\..\Audio\uAudioStream.Windows.pas"/>
         <DCCReference Include="..\..\Audio\uAutoVolume.pas"/>
         <DCCReference Include="..\..\Audio\uEchoFreeRecorder.pas"/>
+        <DCCReference Include="..\..\Audio\uSoundSystem.pas"/>
         <DCCReference Include="..\..\SpeechToText\uAudioRecorder.pas"/>
         <DCCReference Include="..\..\SpeechToText\uWebSocketSpeechRecognition.pas"/>
         <DCCReference Include="..\..\SpeechToText\uBaseSpeechRecognition.pas"/>

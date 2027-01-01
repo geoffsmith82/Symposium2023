@@ -1002,19 +1002,17 @@ type
 procedure TStreamingSpeechDocTests.Close_With_An_Error_Is_Noted;
 var
   LThread: TDeepGramSendThread;
-  LData: TBytesStream;
+  LCode: Integer;
 begin
   LThread := TDeepGramSendThread.Create(True, 'k');
-  LData := TBytesStream.Create(TBytes.Create($03, $E8)); // 1000
   try
-    TPeekClose(LThread).NoteClose(LData);
+    // 1005 and 0: the connection ended without a code
+    for LCode in TArray<Integer>.Create(0, 1000, 1001, 1005) do
+      TPeekClose(LThread).NoteClose(LCode, '');
     Assert.AreEqual('', TPeekClose(LThread).FProblem);
-    LData.Free;
-    LData := TBytesStream.Create(TBytes.Create($03, $F0, Ord('n'), Ord('o'))); // 1008
-    TPeekClose(LThread).NoteClose(LData);
+    TPeekClose(LThread).NoteClose(1008, 'no');
     Assert.Contains(TPeekClose(LThread).FProblem, '1008 no');
   finally
-    LData.Free;
     LThread.Free;
   end;
 end;

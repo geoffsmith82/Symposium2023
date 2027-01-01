@@ -5,9 +5,8 @@ unit Intelligence.LiveSpeechToText;
 // after the microphone itself: call Start, and talk. For files there is
 // TIntelligenceSpeechToText.
 //
-// In the same package as TIntelligenceVoiceChat, because it also needs the ICS
-// library for its connection, and Windows for the microphone. All events run in
-// the main thread.
+// For VCL, FMX and console programs on Windows, and FMX programs on macOS and
+// iOS. All events run in the main thread.
 
 interface
 
@@ -17,7 +16,7 @@ uses
   System.Generics.Collections,
   Intelligence.Types,
   Intelligence.Connection,
-  uAudioRecorder,
+  uSoundSystem,
   uAutoVolume,
   uBaseSpeechRecognition;
 
@@ -49,7 +48,7 @@ type
     FState: TLiveSpeechState;
     FSession: TBaseSpeechRecognition;
     FEarlierSession: TBaseSpeechRecognition; // see Start
-    FRecorder: TAudioRecorder;
+    FRecorder: TSoundRecorder;
     FVolume: TAutoVolume; // used by the recorder's thread
     FPartial: string;
     FModel: string;
@@ -70,6 +69,7 @@ type
     procedure StopMicrophone;
     procedure Ended;
     procedure MicrophoneAudio(Sender: TObject; Data: TMemoryStream);
+    procedure MicrophoneProblem(Sender: TObject; const AMessage: string);
     procedure SessionConnected(Sender: TObject);
     procedure SessionFinished(Sender: TObject);
     procedure SessionError(const AMessage: string);
@@ -106,7 +106,7 @@ type
   published
     property Connection;
     // Changes to these take effect at the next Start. An empty model is the
-    // provider's default, and an empty microphone that of Windows.
+    // provider's default, and an empty microphone that of the system.
     property Model: string read FModel write FModel;
     // A code such as en, es, fr or zh. When empty, Deepgram and Rev AI expect
     // English, and AssemblyAI works it out.
@@ -292,8 +292,9 @@ begin
   try
     if not Assigned(FRecorder) then
     begin
-      FRecorder := TAudioRecorder.Create;
+      FRecorder := TSoundSystem.CreateRecorder;
       FRecorder.OnAudioData := MicrophoneAudio;
+      FRecorder.OnProblem := MicrophoneProblem;
     end;
     FRecorder.SelectDeviceByName(FMicrophone);
     FRecorder.SampleRate := SPEECH_SAMPLE_RATE;
@@ -313,6 +314,15 @@ begin
   if Assigned(FRecorder) then
     FRecorder.Stop;
   FreeAndNil(FVolume);
+end;
+
+procedure TIntelligenceLiveSpeechToText.MicrophoneProblem(Sender: TObject; const AMessage: string);
+var
+  LSession: TBaseSpeechRecognition;
+begin
+  LSession := FSession;
+  SessionError('The microphone could not be used: ' + AMessage);
+  LSession.Finish; // it would stay connected, waiting for sound
 end;
 
 // Called in the recorder's own thread
@@ -420,15 +430,8 @@ begin
 end;
 
 class procedure TIntelligenceLiveSpeechToText.GetMicrophones(AList: TStrings);
-var
-  LRecorder: TAudioRecorder;
 begin
-  LRecorder := TAudioRecorder.Create;
-  try
-    LRecorder.GetDeviceNames(AList);
-  finally
-    LRecorder.Free;
-  end;
+  TSoundSystem.GetMicrophones(AList);
 end;
 
 procedure TIntelligenceLiveSpeechToText.GetModels(AList: TStrings);

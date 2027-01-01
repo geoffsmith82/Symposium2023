@@ -4,9 +4,8 @@ unit Intelligence.VoiceChat;
 // chosen in TIntelligenceConnection. It looks after the microphone and the
 // speakers itself: call Start, and talk.
 //
-// This unit is apart from the other components, and has its own package,
-// because it needs the ICS library for its connection, and Windows for the
-// sound. All events and registered functions run in the main thread.
+// For VCL, FMX and console programs on Windows, and FMX programs on macOS and
+// iOS. All events and registered functions run in the main thread.
 
 interface
 
@@ -18,7 +17,7 @@ uses
   Intelligence.Connection,
   uAudioStream,
   uAutoVolume,
-  uEchoFreeRecorder,
+  uSoundSystem,
   uLLM.Functions,
   uVoiceChat;
 
@@ -52,7 +51,7 @@ type
   private
     FSession: TBaseVoiceChat;
     FEarlierSession: TBaseVoiceChat; // see Start
-    FRecorder: TEchoFreeRecorder;
+    FRecorder: TSoundRecorder;
     FVolume: TAutoVolume; // used by the recorder's thread
     FFunctions: TList<TRecordedFunction>;
     FModel: string;
@@ -80,6 +79,7 @@ type
     procedure StartMicrophone;
     procedure StopMicrophone;
     procedure MicrophoneAudio(Sender: TObject; Data: TMemoryStream);
+    procedure MicrophoneProblem(Sender: TObject; const AMessage: string);
     procedure SessionConnected(Sender: TObject);
     procedure SessionDisconnected(Sender: TObject);
     procedure SessionError(Sender: TObject; const AMessage: string);
@@ -119,7 +119,7 @@ type
     property SampleRate: Integer read GetSampleRate;
     // From 0 to 100, to show that the microphone picks something up
     property MicrophoneLevel: Integer read GetMicrophoneLevel;
-    // False when Windows could not take the sound of the speakers out of what
+    // False when the system could not take the sound of the speakers out of what
     // the microphone hears: the user then needs headphones. Known once
     // OnStarted fires.
     property EchoRemoved: Boolean read GetEchoRemoved;
@@ -130,7 +130,7 @@ type
   published
     property Connection;
     // Changes to these take effect at the next Start. An empty model or voice
-    // is the provider's default, and an empty microphone that of Windows.
+    // is the provider's default, and an empty microphone that of the system.
     property Model: string read FModel write FModel;
     property Voice: string read FVoice write FVoice;
     property Instructions: TStrings read FInstructions write SetInstructions;
@@ -158,8 +158,6 @@ implementation
 uses
   System.JSON,
   System.Generics.Defaults,
-  uAudioRecorder,
-  uAudioStream.Windows,
   uVoiceChat.Azure,
   uVoiceChat.Gemini,
   uVoiceChat.OpenAI,
@@ -251,7 +249,7 @@ begin
       if Assigned(FOutput) then
         Result.Output := FOutput
       else if FUseSpeakers then
-        Result.Output := TWaveOutStream.Create;
+        Result.Output := TSoundSystem.CreateOutput;
       AddFunctions(Result.Functions);
       Result.OnConnected := SessionConnected;
       Result.OnDisconnected := SessionDisconnected;
@@ -371,8 +369,9 @@ begin
   try
     if not Assigned(FRecorder) then
     begin
-      FRecorder := TEchoFreeRecorder.Create;
+      FRecorder := TSoundSystem.CreateRecorder(True);
       FRecorder.OnAudioData := MicrophoneAudio;
+      FRecorder.OnProblem := MicrophoneProblem;
     end;
     FRecorder.SelectDeviceByName(FMicrophone);
     FRecorder.SampleRate := FSession.SampleRate;
@@ -393,6 +392,12 @@ begin
   if Assigned(FRecorder) then
     FRecorder.Stop;
   FreeAndNil(FVolume);
+end;
+
+procedure TIntelligenceVoiceChat.MicrophoneProblem(Sender: TObject; const AMessage: string);
+begin
+  StopMicrophone;
+  ReportProblem('The microphone could not be used: ' + AMessage);
 end;
 
 // Called in the recorder's own thread
@@ -501,15 +506,8 @@ begin
 end;
 
 class procedure TIntelligenceVoiceChat.GetMicrophones(AList: TStrings);
-var
-  LRecorder: TAudioRecorder;
 begin
-  LRecorder := TAudioRecorder.Create;
-  try
-    LRecorder.GetDeviceNames(AList);
-  finally
-    LRecorder.Free;
-  end;
+  TSoundSystem.GetMicrophones(AList);
 end;
 
 procedure TIntelligenceVoiceChat.GetModels(AList: TStrings);

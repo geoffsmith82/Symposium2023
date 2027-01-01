@@ -21,7 +21,7 @@ type
     procedure Start; override;
     procedure Stop; override;
     // False after Start when it had to do that
-    function EchoRemoved: Boolean;
+    function EchoRemoved: Boolean; override;
   end;
 
 implementation

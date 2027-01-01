@@ -5,10 +5,11 @@ uses
   Classes,
   Windows,
   MMSystem,
-  SysUtils
+  SysUtils,
+  uSoundSystem
   ;
 type
-  TAudioDataEvent = procedure(Sender: TObject; Data: TMemoryStream) of object;
+  TAudioDataEvent = uSoundSystem.TAudioDataEvent;
   TAudioDevice = record
     DeviceID: UINT;
     DeviceName: string;
@@ -17,7 +18,7 @@ type
 
   TAudioDevices = array of TAudioDevice;
 
-  TAudioRecorder = class
+  TAudioRecorder = class(TSoundRecorder)
   private
     FSelectedDeviceID: UINT;
     FWaveFormat: TWaveFormatEx;
@@ -25,28 +26,22 @@ type
     FStopping: Boolean; // read by the callback thread
     FBuffer: array[0..1] of TWaveHdr;
     FStream: TMemoryStream;
-    FOnAudioData: TAudioDataEvent;
     procedure AllocateBuffer(var Buf: TWaveHdr);
     procedure FreeBuffer(var Buf: TWaveHdr);
     procedure ProcessBuffer(const Buffer: TWaveHdr);
-    function GetSampleRate: Integer;
-    procedure SetSampleRate(const Value: Integer);
   protected
+    function GetSampleRate: Integer; override;
+    procedure SetSampleRate(const Value: Integer); override;
     property SelectedDeviceID: UINT read FSelectedDeviceID;
   public
     constructor Create;
     destructor Destroy; override;
     function GetAvailableDevices: TAudioDevices;
     procedure SelectDevice(DeviceID: UINT);
-    // '' is the one that Windows uses by default. Raises when there is none
-    // with that name.
-    procedure SelectDeviceByName(const AName: string);
-    procedure GetDeviceNames(AList: TStrings);
-    procedure Start; virtual;
-    procedure Stop; virtual;
-    // Takes effect at the next Start
-    property SampleRate: Integer read GetSampleRate write SetSampleRate;
-    property OnAudioData: TAudioDataEvent read FOnAudioData write FOnAudioData;
+    procedure SelectDeviceByName(const AName: string); override;
+    procedure GetDeviceNames(AList: TStrings); override;
+    procedure Start; override;
+    procedure Stop; override;
   end;
 
 implementation
@@ -73,11 +68,11 @@ procedure TAudioRecorder.ProcessBuffer(const Buffer: TWaveHdr);
 var
   stream : TMemoryStream;
 begin
-  if Assigned(FOnAudioData) and (Buffer.dwBytesRecorded > 0) then
+  if Assigned(OnAudioData) and (Buffer.dwBytesRecorded > 0) then
   begin
     stream := TMemoryStream.Create;
     stream.WriteBuffer(Buffer.lpData^, Buffer.dwBytesRecorded);
-    FOnAudioData(Self, Stream);
+    OnAudioData(Self, Stream);
   end;
   // Here, you could also trigger an event to notify the main application
   // that there's new data, if needed.

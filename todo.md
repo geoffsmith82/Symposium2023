@@ -81,6 +81,11 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **Live speech to text component** (2027-01-01) — `TIntelligenceLiveSpeechToText` with Deepgram, AssemblyAI and Rev AI, in the voice chat package, and `LiveSpeechDemo`. The recognition classes share one socket class (`uWebSocketSpeechRecognition.pas`) and report partial text. Their queue has no limit any more: a slow connection could block the microphone and hang the program when it closed
 - [x] **Live speech to text with the real services** (2027-01-01) — the user talked to Deepgram, AssemblyAI and Rev AI in `LiveSpeechDemo`, and all three worked
 - [x] **VoiceRecognition on the reworked classes** (2027-01-01) — the user tried it live, and Deepgram, AssemblyAI and Rev AI all worked
+- [x] **Live speech and voice chat in FMX** (2027-01-02) — both components now work in VCL and FMX on Windows, and on macOS and iOS. The connection is the system's own WebSocket client (`Libs/WebSocket/uWebSocketClient.pas`: WinHTTP, NSURLSession) instead of ICS, which only the tests still need. Sound is behind `Libs/Audio/uSoundSystem.pas`. `VoiceDemoFMX` shows both
+- [x] **The new connection with the real services** (2027-01-02) — the user tried both tabs of `VoiceDemoFMX` on Windows, and both worked
+- [ ] **Try the VCL voice programs on the new connection** — VoiceRecognition, VoiceChatDemo and LiveSpeechDemo use it now as well
+- [ ] **Try the microphone and echo removal on a Mac and an iPhone** — the Mac used for testing has no microphone. The speakers and the connection were tested there and in the iOS simulator
+- [ ] **Android for live speech and voice chat** — needs a WebSocket client and sound units; Start says that it is not supported yet
 - [ ] **Try `Language` of `TIntelligenceLiveSpeechToText` live** — only the request that it makes is tested, offline
 - [ ] **Azure voice chat: testing needed** — `TAzureVoiceChat` follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource. Needs a voice model deployment, such as `gpt-realtime-2.1`. Check that a conversation works, that interrupting works, and that the default `whisper-1` writes down what the user says without a deployment of its own
 
@@ -192,8 +197,9 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 
 ### Vision / audio
 
-- [ ] Anthropic vision: base64 only; `AddImageURL` produces malformed request (`source.type="url"` not implemented)
-- [ ] Gemini vision: URL attachments silently dropped; no Files API for large media
+- [x] Anthropic vision: picture links are sent as links
+- [x] Gemini vision: picture links are sent as links
+- [ ] Gemini: no Files API for large media
 - [x] **PDF and other documents** (2026-12-27) — `TChatVisionMessage.AddDocumentFile/Stream/URL` and `TIntelligenceChat.AddUserDocument`; each provider says what it takes through `TBaseLLM.DocumentProblem`. Plain text files go to every provider as text. Covered by `Tests/Test.Documents.pas`
 - [ ] **Documents: more testing needed** — a PDF file was read correctly by OpenAI (chat and Responses), Anthropic, Gemini and DeepSeek on 2026-12-27. Mistral (needs a subscription) and OpenRouter (needs $0.50 of credit for files) refused the request because of the account. Office files and web addresses have not been tried live
 - [x] **Grok and Azure through the Responses API** (2026-12-27) — providers `XAIResponses` and `AzureResponses` (`TXAIResponses`, `TAzureResponses`), both based on `TOpenAIResponses`. They read PDF files and store history on the server. Grok checked live: chat, streaming, function calling, structured output, stored history and PDF files. Covered by `Tests/Test.ResponsesProviders.pas`
@@ -256,7 +262,7 @@ provider-agnostic. API keys are **only** resolved from the encrypted `ApiKeyStor
 - [x] **Packages build on Delphi 11, 12 and 13** (2026-08-31) — `{$LIBSUFFIX AUTO}` names them 280/290/370 so all coexist. Delphi 12 needed no source change; Delphi 11 needed a workaround for compiler bug **C24524** (an anonymous method cannot capture a custom managed record, i.e. `TChatSettings` with its `class operator Initialize`) — `DoExecute` now keeps the settings on a `TChatRequestState` object and captures that reference. PasDantic also needed a guard: `TRttiField.IsReadable` is Delphi 12+. **Delphi 11 cannot build a Win64 *design* package** (32-bit IDE, no Win64 designide) — install the Win32 one there
 - [ ] Install `dclIntelligenceComponents.bpl` in the IDE (user step) to see the palette page "Intelligence"
 - [x] **Speech components + cross-platform playback** (2026-08-31) — `TIntelligenceTextToSpeech` (Voice/AutoPlay/SaveToFile, `Speak` async with `OnSpeech`+`OnFinishedPlaying`, `SpeakSync`, `GetVoices`) and `TIntelligenceSpeechToText` (`Transcribe`/`TranscribeSync`, `IsFileSupported`, `GetSupportedFormats`). Providers: OpenAI (TTS + Whisper STT), ElevenLabs (TTS), MicrosoftSpeech (TTS + STT, Region param). New `Libs/Audio/uAudioPlayer.pas` gives pluggable playback — Windows MCI by default (winmm only: no DirectShow, VCL or FMX) with `uAudioPlayer.FMX` as an opt-in `FMX.Media` player for macOS/iOS/Android. **`uTTS.pas` no longer depends on DirectShow/ActiveX** and the three TTS provider units lost an unused `Vcl.Controls`, so the runtime package stays framework-neutral. 9 offline tests + a live TTS→STT round trip (suite 169 green); playback verified against a generated WAV
-- [ ] Real-time/streaming STT (`uBaseSpeechRecognition` websocket providers: AssemblyAI/Deepgram/RevAI) is not wrapped yet - the components cover file-based transcription
+- [x] Real-time/streaming STT (`uBaseSpeechRecognition` websocket providers: AssemblyAI/Deepgram/RevAI) is wrapped by `TIntelligenceLiveSpeechToText` (2027-01-01)
 
 ## Architecture Strengths (Keep Doing)
 

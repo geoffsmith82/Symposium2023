@@ -61,6 +61,8 @@ The example programs below is an attempt to demonstrate the capabilities availab
     ![image](./VoiceRecognition/screenshot-hal9000.png)
   - [VoiceChatDemo](./VoiceChatDemo)
     - Hold a spoken conversation with OpenAI, Azure, Grok or Gemini using their real-time voice models, and interrupt them while they talk.
+  - [VoiceDemoFMX](./VoiceDemoFMX)
+    - Hold a spoken conversation, or have what you say written down, on Windows, macOS or iOS (FMX).
   - [LiveSpeechDemo](./LiveSpeechDemo)
     - Show what you say as text while you are still talking, using Deepgram, AssemblyAI or Rev AI.
   - [Talk](./Talk)
@@ -110,7 +112,7 @@ The [Intelligence components](./Libs/Intelligence) let you add AI features to an
 | **TIntelligenceLiveSpeechToText** | Writes down what is said into the microphone, while it is being said. | `Start`, `Stop`, `SendAudio` | `OnPartialText`, `OnText`, `OnStopped` |
 | **TIntelligenceVoiceChat** | Holds a spoken conversation, using the microphone and speakers. Can call Delphi functions. | `Start`, `Stop`, `SendText`, `Interrupt` | `OnStarted`, `OnStopped`, `OnTranscript` |
 
-The components are non-visual and work in VCL, FMX and console applications, except that TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText are for VCL and console applications on Windows. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
+The components are non-visual and work in VCL, FMX and console applications. TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText work on Windows, macOS and iOS, but not yet on Android or Linux. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
 
 #### Providers for each component
 
@@ -172,11 +174,13 @@ API keys are read from the encrypted key store, and are never saved in the form.
 
 To use the components in the form designer, open the packages in [Libs/Intelligence/Packages](./Libs/Intelligence/Packages), build `IntelligenceComponents`, then install `dclIntelligenceComponents`. They appear on the **Intelligence** page of the palette. The packages support Delphi 11, 12 and 13. They need the [PasDantic](https://github.com/geoffsmith82/PasDantic) library on the search path.
 
-TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText share packages of their own, because they also need the [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) packages. After the two above, build `IntelligenceVoiceChat`, then install `dclIntelligenceVoiceChat`.
+TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText share packages of their own. After the two above, build `IntelligenceVoiceChat`, then install `dclIntelligenceVoiceChat`.
 
 For voice chat with Azure, `Model` is the name of your deployment, and the address comes from the `AzureOpenAIEndpoint` setting in the key store. `TranscriptionDeployment` in the `Params` of the connection names the deployment that writes down what the user says. **Testing needed:** this has not been tried with a real Azure resource yet.
 
-[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications. [VoiceChatDemo](./VoiceChatDemo) shows TIntelligenceVoiceChat, and [LiveSpeechDemo](./LiveSpeechDemo) shows TIntelligenceLiveSpeechToText.
+[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications. [VoiceChatDemo](./VoiceChatDemo) shows TIntelligenceVoiceChat, [LiveSpeechDemo](./LiveSpeechDemo) shows TIntelligenceLiveSpeechToText, and [VoiceDemoFMX](./VoiceDemoFMX) shows both in an FMX application.
+
+On macOS and iOS, a program that uses the microphone must say why: set `NSMicrophoneUsageDescription` in the version information of the project, as VoiceDemoFMX does. The system asks the user for permission the first time. **Testing needed:** the connection and the speakers have been tested on a Mac and in the iOS simulator, but the microphone and the echo removal have not been tried on either, nor on a real iPhone.
 
 #### Live speech to text
 Call `Start`, and talk. `OnPartialText` gives what has been understood so far of the current sentence, and each call replaces the one before. `OnText` gives the finished text, which no longer changes. After `Stop`, the last text still comes, and then `OnStopped`.
@@ -374,8 +378,8 @@ For a file that has to work on more than one computer, set `TLinuxApiKeyStore.Sh
 
 ### Potential future areas of research/study
   - Speech
-    - Make TIntelligenceVoiceChat work in FMX applications
-    - Add more providers to TIntelligenceLiveSpeechToText, and make it work in FMX applications
+    - Make TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText work on Android
+    - Add more providers to TIntelligenceLiveSpeechToText
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
   - Agents and tools
@@ -431,7 +435,7 @@ You only need the libraries for the projects you want to build.
 | Library | Needed by | Where to get it |
 |---------|-----------|-----------------|
 | [PasDantic](https://github.com/geoffsmith82/PasDantic) | Every project that uses an LLM, and the [Delphi components](#delphi-components) | GitHub, or the `geoffsmith82.PasDantic` package in [DPM](https://github.com/DelphiPackageManager/DPM) |
-| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | TIntelligenceVoiceChat, TIntelligenceLiveSpeechToText, VoiceRecognition and the tests, for WebSockets | GetIt, or the ICS website |
+| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | The tests, for their local WebSocket servers | GetIt, or the ICS website |
 | [aws-sdk-delphi](https://github.com/landgraf-dev/aws-sdk-delphi) | DelphiChatGPT, Talk, TestAPIs, Translate, VoiceRecognition, Weather and the tests, for Amazon services | Git submodule |
 | [DelphiMVCFramework](https://github.com/danieleteti/delphimvcframework) | ChatGPTAction and DelphiIdeProxy | Git submodule |
 | [DOSCommand](https://github.com/TurboPack/DOSCommand) | ChatGPTAction | GetIt, or GitHub |

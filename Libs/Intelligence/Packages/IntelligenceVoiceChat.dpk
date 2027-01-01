@@ -33,9 +33,7 @@ package IntelligenceVoiceChat;
 
 requires
   rtl,
-  IntelligenceComponents,
-  IcsCommonNewRun,
-  IcsVclNewRun;
+  IntelligenceComponents;
 
 contains
   Intelligence.VoiceChat in '..\Intelligence.VoiceChat.pas',
@@ -46,11 +44,13 @@ contains
   uVoiceChat.XAI in '..\..\VoiceChat\uVoiceChat.XAI.pas',
   uVoiceChat.Azure in '..\..\VoiceChat\uVoiceChat.Azure.pas',
   uVoiceChat.Gemini in '..\..\VoiceChat\uVoiceChat.Gemini.pas',
-  uSecureWebSocket in '..\..\WebSocket\uSecureWebSocket.pas',
+  uWebSocketClient in '..\..\WebSocket\uWebSocketClient.pas',
+  uWebSocketClient.Windows in '..\..\WebSocket\uWebSocketClient.Windows.pas',
   uAudioStream in '..\..\Audio\uAudioStream.pas',
   uAudioStream.Windows in '..\..\Audio\uAudioStream.Windows.pas',
   uAutoVolume in '..\..\Audio\uAutoVolume.pas',
   uEchoFreeRecorder in '..\..\Audio\uEchoFreeRecorder.pas',
+  uSoundSystem in '..\..\Audio\uSoundSystem.pas',
   uAudioRecorder in '..\..\SpeechToText\uAudioRecorder.pas',
   uWebSocketSpeechRecognition in '..\..\SpeechToText\uWebSocketSpeechRecognition.pas',
   uBaseSpeechRecognition in '..\..\SpeechToText\uBaseSpeechRecognition.pas',

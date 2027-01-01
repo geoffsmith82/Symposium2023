@@ -1,0 +1,410 @@
+object frmVoiceDemoFMX: TfrmVoiceDemoFMX
+  Left = 0
+  Top = 0
+  Caption = 'Voice Demo (FMX)'
+  ClientHeight = 640
+  ClientWidth = 440
+  Position = ScreenCenter
+  FormFactor.Width = 320
+  FormFactor.Height = 480
+  FormFactor.Devices = [Desktop, iPhone, iPad]
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  DesignerMasterStyle = 0
+  object tbTop: TToolBar
+    Size.Width = 440.000000000000000000
+    Size.Height = 44.000000000000000000
+    Size.PlatformDefault = False
+    object btnKeys: TButton
+      Align = Right
+      Margins.Top = 6.000000000000000000
+      Margins.Right = 8.000000000000000000
+      Margins.Bottom = 6.000000000000000000
+      Size.Width = 80.000000000000000000
+      Size.Height = 32.000000000000000000
+      Size.PlatformDefault = False
+      Text = 'Keys...'
+      OnClick = btnKeysClick
+    end
+    object lblTitle: TLabel
+      Align = Client
+      Margins.Left = 8.000000000000000000
+      Text = 'Voice Demo'
+    end
+  end
+  object tcPages: TTabControl
+    Align = Client
+    Size.Width = 440.000000000000000000
+    Size.Height = 596.000000000000000000
+    Size.PlatformDefault = False
+    TabIndex = 0
+    TabPosition = PlatformDefault
+    object tiTalk: TTabItem
+      IsSelected = True
+      Text = 'Talk'
+      object lytTalkProvider: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 0.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        object lblTalkProvider: TLabel
+          Align = Left
+          Size.Width = 90.000000000000000000
+          Size.Height = 30.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Provider:'
+        end
+        object cbTalkProvider: TComboBox
+          Align = Client
+          OnChange = cbTalkProviderChange
+        end
+      end
+      object lytTalkModel: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 36.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        object lblTalkModel: TLabel
+          Align = Left
+          Size.Width = 90.000000000000000000
+          Size.Height = 30.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Model:'
+        end
+        object cbTalkModel: TComboBox
+          Align = Client
+        end
+      end
+      object lytTalkVoice: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 72.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        object lblTalkVoice: TLabel
+          Align = Left
+          Size.Width = 90.000000000000000000
+          Size.Height = 30.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Voice:'
+        end
+        object cbTalkVoice: TComboBox
+          Align = Client
+        end
+      end
+      object lytTalkMicrophone: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 108.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        object lblTalkMicrophone: TLabel
+          Align = Left
+          Size.Width = 90.000000000000000000
+          Size.Height = 30.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Microphone:'
+        end
+        object cbTalkMicrophone: TComboBox
+          Align = Client
+        end
+      end
+      object lytTalkStart: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 144.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 36.000000000000000000
+        Size.PlatformDefault = False
+        object btnTalk: TButton
+          Align = Left
+          Size.Width = 140.000000000000000000
+          Size.Height = 36.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Start talking'
+          OnClick = btnTalkClick
+        end
+        object chkTalkMute: TCheckBox
+          Align = Left
+          Position.X = 150.000000000000000000
+          Margins.Left = 12.000000000000000000
+          Size.Width = 80.000000000000000000
+          Size.Height = 36.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Mute'
+          OnChange = chkTalkMuteChange
+        end
+        object pbTalkLevel: TProgressBar
+          Align = Client
+          Orientation = Horizontal
+          Margins.Left = 8.000000000000000000
+          Margins.Top = 13.000000000000000000
+          Margins.Bottom = 13.000000000000000000
+          Max = 100.000000000000000000
+        end
+      end
+      object lblTalkStatus: TLabel
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 186.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 40.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.WordWrap = True
+        Text = 'Press Start talking.'
+      end
+      object lytMessage: TLayout
+        Align = Bottom
+        Margins.Left = 8.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Margins.Bottom = 8.000000000000000000
+        Position.Y = 520.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 32.000000000000000000
+        Size.PlatformDefault = False
+        object btnSend: TButton
+          Align = Right
+          Margins.Left = 6.000000000000000000
+          Size.Width = 70.000000000000000000
+          Size.Height = 32.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Send'
+          Default = True
+          OnClick = btnSendClick
+        end
+        object edtMessage: TEdit
+          Align = Client
+          TextPrompt = 'Or type a message'
+          OnChangeTracking = edtMessageChangeTracking
+        end
+      end
+      object mmoConversation: TMemo
+        Touch.InteractiveGestures = [Pan, LongTap, DoubleTap]
+        DataDetectorTypes = []
+        ReadOnly = True
+        TextSettings.WordWrap = True
+        Align = Client
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Margins.Bottom = 8.000000000000000000
+      end
+    end
+    object tiWrite: TTabItem
+      IsSelected = False
+      Text = 'Write down'
+      object lytWriteProvider: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 0.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        object lblWriteProvider: TLabel
+          Align = Left
+          Size.Width = 90.000000000000000000
+          Size.Height = 30.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Provider:'
+        end
+        object cbWriteProvider: TComboBox
+          Align = Client
+          OnChange = cbWriteProviderChange
+        end
+      end
+      object lytWriteModel: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 36.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        object lblWriteModel: TLabel
+          Align = Left
+          Size.Width = 90.000000000000000000
+          Size.Height = 30.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Model:'
+        end
+        object cbWriteModel: TComboBox
+          Align = Client
+        end
+      end
+      object lytLanguage: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 72.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        object lblLanguage: TLabel
+          Align = Left
+          Size.Width = 90.000000000000000000
+          Size.Height = 30.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Language:'
+        end
+        object edtLanguage: TEdit
+          Align = Client
+          TextPrompt = 'en, fr... or empty to let it find out'
+        end
+      end
+      object lytWriteMicrophone: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 108.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 30.000000000000000000
+        Size.PlatformDefault = False
+        object lblWriteMicrophone: TLabel
+          Align = Left
+          Size.Width = 90.000000000000000000
+          Size.Height = 30.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Microphone:'
+        end
+        object cbWriteMicrophone: TComboBox
+          Align = Client
+        end
+      end
+      object lytWriteStart: TLayout
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 144.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 36.000000000000000000
+        Size.PlatformDefault = False
+        object btnWrite: TButton
+          Align = Left
+          Size.Width = 140.000000000000000000
+          Size.Height = 36.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Start listening'
+          OnClick = btnWriteClick
+        end
+        object chkWriteMute: TCheckBox
+          Align = Left
+          Position.X = 150.000000000000000000
+          Margins.Left = 12.000000000000000000
+          Size.Width = 80.000000000000000000
+          Size.Height = 36.000000000000000000
+          Size.PlatformDefault = False
+          Text = 'Mute'
+          OnChange = chkWriteMuteChange
+        end
+        object pbWriteLevel: TProgressBar
+          Align = Client
+          Orientation = Horizontal
+          Margins.Left = 8.000000000000000000
+          Margins.Top = 13.000000000000000000
+          Margins.Bottom = 13.000000000000000000
+          Max = 100.000000000000000000
+        end
+      end
+      object lblWriteStatus: TLabel
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 186.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 40.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.WordWrap = True
+        Text = 'Press Start listening.'
+      end
+      object lblPartial: TLabel
+        Align = Top
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Position.Y = 232.000000000000000000
+        Size.Width = 424.000000000000000000
+        Size.Height = 40.000000000000000000
+        Size.PlatformDefault = False
+        TextSettings.WordWrap = True
+        Text = ''
+      end
+      object mmoText: TMemo
+        Touch.InteractiveGestures = [Pan, LongTap, DoubleTap]
+        DataDetectorTypes = []
+        ReadOnly = True
+        TextSettings.WordWrap = True
+        Align = Client
+        Margins.Left = 8.000000000000000000
+        Margins.Top = 6.000000000000000000
+        Margins.Right = 8.000000000000000000
+        Margins.Bottom = 8.000000000000000000
+      end
+    end
+  end
+  object tmrLevel: TTimer
+    Interval = 100
+    OnTimer = tmrLevelTimer
+    Left = 40
+    Top = 400
+  end
+  object TalkConnection: TIntelligenceConnection
+    Provider = 'OpenAI'
+    Left = 120
+    Top = 400
+  end
+  object VoiceChat: TIntelligenceVoiceChat
+    Connection = TalkConnection
+    Instructions.Strings = (
+      'You are a friendly assistant in a spoken conversation. '
+      'Keep answers short and natural. '
+      'Use the current_time function when the date or time matters.')
+    OnStarted = VoiceChatStarted
+    OnStopped = VoiceChatStopped
+    OnTranscript = VoiceChatTranscript
+    OnUserSpeaking = VoiceChatUserSpeaking
+    OnFunctionCall = VoiceChatFunctionCall
+    OnError = VoiceChatError
+    Left = 200
+    Top = 400
+  end
+  object WriteConnection: TIntelligenceConnection
+    Provider = 'Deepgram'
+    Left = 120
+    Top = 464
+  end
+  object LiveSpeech: TIntelligenceLiveSpeechToText
+    Connection = WriteConnection
+    OnStarted = LiveSpeechStarted
+    OnStopped = LiveSpeechStopped
+    OnPartialText = LiveSpeechPartialText
+    OnText = LiveSpeechText
+    OnError = LiveSpeechError
+    Left = 200
+    Top = 464
+  end
+end

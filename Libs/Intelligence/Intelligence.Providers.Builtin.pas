@@ -128,7 +128,7 @@ begin
   TIntelligenceProviders.RegisterProvider(LInfo);
 
   // --- Live speech to text only. Intelligence.LiveSpeechToText has the classes
-  // behind these, as they need the ICS library ---
+  // behind these, as they need the microphone and the speakers ---
   RegisterKeyOnlyProvider('Deepgram', 'deepgram_key', '', [icLiveSpeechToText], nil);
   RegisterKeyOnlyProvider('AssemblyAI', 'assemblyai_key', '', [icLiveSpeechToText], nil);
   RegisterKeyOnlyProvider('RevAI', 'revai_key', '', [icLiveSpeechToText], nil);

@@ -168,9 +168,7 @@ uses
   System.StrUtils,
   System.Math,
   System.Diagnostics,
-  OverbyteIcsTypes,
-  OverbyteIcsWebSocketCli,
-  uSecureWebSocket;
+  uWebSocketClient;
 
 const
   BYTES_PER_SAMPLE = 2;
@@ -184,13 +182,10 @@ type
     FProvider: string;
     FURL: string;
     FHeaders: TStringList;
-    FSocket: TSecureWebSocket;
-    FRequestDone: Boolean;
+    FSocket: TWebSocketClient;
     FProblem: string;
-    procedure RequestDone(Sender: TObject; RqType: THttpRequest; ErrCode: Word);
-    procedure FrameReceived(Sender: TSslWebSocketCli; const APacket: string; var AFrame: TWebSocketReceivedFrame);
-    procedure NoteClose(AData: TStream);
-    procedure PassOn(const AMessage: string);
+    procedure MessageReceived(Sender: TObject; const AText: string; ABinary: Boolean);
+    procedure Closed(Sender: TObject; ACode: Integer; const AReason: string);
     function RefusalText: string;
     procedure Open;
     procedure Run;
@@ -220,67 +215,35 @@ begin
   FHeaders.Free;
 end;
 
-procedure TVoiceLink.RequestDone(Sender: TObject; RqType: THttpRequest; ErrCode: Word);
-begin
-  FRequestDone := True;
-end;
-
-procedure TVoiceLink.FrameReceived(Sender: TSslWebSocketCli; const APacket: string; var AFrame: TWebSocketReceivedFrame);
-var
-  LBytes: TBytes;
-begin
-  if AFrame.Kind = wsfkClose then
-    NoteClose(AFrame.Data)
-  else if AFrame.Kind = wsfkText then
-    PassOn(APacket)
-  else if (AFrame.Kind = wsfkBin) and Assigned(AFrame.Data) then
-  begin
-    // Google sends its JSON like this
-    SetLength(LBytes, AFrame.Data.Size);
-    AFrame.Data.Position := 0;
-    AFrame.Data.ReadBuffer(LBytes, Length(LBytes));
-    PassOn(TEncoding.UTF8.GetString(LBytes));
-  end;
-end;
-
-procedure TVoiceLink.PassOn(const AMessage: string);
+// Google sends its JSON as binary messages
+procedure TVoiceLink.MessageReceived(Sender: TObject; const AText: string; ABinary: Boolean);
 var
   LMessage: string;
 begin
-  LMessage := AMessage;
+  LMessage := AText;
   Queue(procedure
     begin
       FChat.Received(LMessage);
     end);
 end;
 
-procedure TVoiceLink.NoteClose(AData: TStream);
-var
-  LBytes: TBytes;
-  LCode: Integer;
+procedure TVoiceLink.Closed(Sender: TObject; ACode: Integer; const AReason: string);
 begin
-  if not Assigned(AData) or (AData.Size < 2) then
-    Exit;
-  SetLength(LBytes, AData.Size);
-  AData.Position := 0;
-  AData.ReadBuffer(LBytes[0], Length(LBytes));
-  LCode := LBytes[0] shl 8 or LBytes[1];
-  if LCode > 1000 then
-    FProblem := Trim(Format('%s ended the conversation (%d) %s',
-      [FProvider, LCode, TEncoding.UTF8.GetString(LBytes, 2, Length(LBytes) - 2)]));
+  // 1005: no code was given
+  if (ACode > 1000) and (ACode <> 1005) then
+    FProblem := Trim(Format('%s ended the conversation (%d) %s', [FProvider, ACode, AReason]));
 end;
 
 function TVoiceLink.RefusalText: string;
 var
   LBody: TJSONValue;
 begin
-  Result := FSocket.NoAnswerText;
-  if Result <> '' then
-    Exit(Format('%s could not be reached: %s', [FProvider, Result]));
+  if FSocket.StatusCode = 0 then
+    Exit(Format('%s could not be reached: %s', [FProvider, FSocket.Reason]));
 
   // The reason is in the body: {"error":"..."} or {"error":{"message":"..."}}
   Result := '';
-  LBody := TJSONObject.ParseJSONValue(FSocket.ResponseRaw);
+  LBody := TJSONObject.ParseJSONValue(FSocket.Body);
   try
     if LBody is TJSONObject then
       if not LBody.TryGetValue<string>('error.message', Result) then
@@ -289,7 +252,7 @@ begin
     LBody.Free;
   end;
   if Result = '' then
-    Result := FSocket.ReasonPhrase;
+    Result := FSocket.Reason;
   Result := Format('%s refused the connection: %s', [FProvider, Result]);
 end;
 
@@ -297,18 +260,16 @@ procedure TVoiceLink.Open;
 var
   LWatch: TStopwatch;
 begin
-  FSocket := TSecureWebSocket.Create(nil);
-  FSocket.ExtraHeaders.AddStrings(FHeaders);
-  FSocket.Connection := 'Upgrade';
-  FSocket.OnWSFrameRcvd := FrameReceived;
-  FSocket.OnRestRequestDone := RequestDone;
+  FSocket := TWebSocketClient.CreateForSystem;
+  FSocket.Headers.AddStrings(FHeaders);
+  FSocket.OnMessage := MessageReceived;
+  FSocket.OnClosed := Closed;
 
-  // Not the blocking kind of connect: Disconnect must not have to wait for it
-  FSocket.WSConnect(FURL, True);
+  FSocket.Open(FURL);
   LWatch := TStopwatch.StartNew;
-  while not Terminated and not FSocket.IsWSConnected do
+  while not Terminated and not FSocket.Connected do
   begin
-    if FRequestDone then
+    if FSocket.Refused then
       raise EVoiceChatError.Create(RefusalText);
     if LWatch.ElapsedMilliseconds > CONNECT_TIMEOUT_MS then
       raise EVoiceChatError.CreateFmt('%s did not answer in time', [FProvider]);
@@ -321,10 +282,10 @@ procedure TVoiceLink.Run;
 var
   LMessage: string;
 begin
-  while not Terminated and FSocket.IsWSConnected do
+  while not Terminated and FSocket.Connected do
   begin
     while FChat.NextMessage(LMessage) do
-      FSocket.WSSendText(nil, LMessage);
+      FSocket.SendText(LMessage);
     FSocket.ProcessMessages;
     // Wakes for something to send; what arrives is picked up each 10 ms
     FChat.FWake.WaitFor(10);
@@ -335,11 +296,11 @@ procedure TVoiceLink.SayGoodbye;
 var
   LWatch: TStopwatch;
 begin
-  if not FSocket.IsWSConnected then
+  if not FSocket.Connected then
     Exit;
-  FSocket.WSClose(wscrNormalClosure, '');
+  FSocket.Close;
   LWatch := TStopwatch.StartNew;
-  while FSocket.IsWSConnected and (LWatch.ElapsedMilliseconds < 200) do
+  while FSocket.Connected and (LWatch.ElapsedMilliseconds < 200) do
   begin
     FSocket.ProcessMessages;
     Sleep(5);

@@ -8,21 +8,17 @@ interface
 uses
   System.SysUtils,
   System.Classes,
-  OverbyteIcsTypes,
-  OverbyteIcsWebSocketCli,
-  uSecureWebSocket,
+  uWebSocketClient,
   uBaseSpeechRecognition;
 
 type
   TWebSocketSendThread = class(TBaseSendThread)
   private
     FApiKey : string;
-    FWebSocket : TSecureWebSocket;
-    FRequestDone : Boolean;
-    procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
-    procedure WSOnConnected(Sender: TObject);
-    procedure WSOnDisconnected(Sender: TObject);
-    procedure WSOnRequestDone(Sender: TObject; RqType: THttpRequest; ErrCode: Word);
+    FWebSocket : TWebSocketClient;
+    procedure SocketMessage(Sender: TObject; const AText: string; ABinary: Boolean);
+    procedure SocketConnected(Sender: TObject);
+    procedure SocketClosed(Sender: TObject; ACode: Integer; const AReason: string);
   protected
     property ApiKey: string read FApiKey;
     class function ServiceName: string; virtual; abstract;
@@ -89,41 +85,30 @@ var
   LStart: UInt64;
 begin
   FreeAndNil(FWebSocket);
-  FWebSocket := TSecureWebSocket.Create(nil);
-  AddHeaders(FWebSocket.ExtraHeaders);
-  FWebSocket.Connection := 'Upgrade';
-  FWebSocket.OnWSFrameRcvd := WSOnRecv;
-  FWebSocket.OnWSConnected := WSOnConnected;
-  FWebSocket.OnWSDisconnected := WSOnDisconnected;
-  FWebSocket.OnRestRequestDone := WSOnRequestDone;
+  FWebSocket := TWebSocketClient.CreateForSystem;
+  AddHeaders(FWebSocket.Headers);
+  FWebSocket.OnMessage := SocketMessage;
+  FWebSocket.OnConnected := SocketConnected;
+  FWebSocket.OnClosed := SocketClosed;
 
-  // Not the blocking kind of connect: freeing this must not wait for it
-  FRequestDone := False;
   LStart := TThread.GetTickCount64;
-  FWebSocket.WSConnect(ConnectURL, True);
+  FWebSocket.Open(ConnectURL);
   while not Connected do
   begin
     if Terminated then
       Abort;
-    if FRequestDone then
+    if FWebSocket.Refused then
       FWebSocket.RaiseRefused(ServiceName);
     if TThread.GetTickCount64 - LStart > CONNECT_TIMEOUT_MS then
-      raise ESecureWebSocket.CreateFmt('%s did not answer in time', [ServiceName]);
+      raise EWebSocketClient.CreateFmt('%s did not answer in time', [ServiceName]);
     FWebSocket.ProcessMessages;
     Sleep(5);
   end;
   WaitUntilReady;
 end;
 
-procedure TWebSocketSendThread.WSOnRequestDone(Sender: TObject; RqType: THttpRequest; ErrCode: Word);
+procedure TWebSocketSendThread.SocketConnected(Sender: TObject);
 begin
-  FRequestDone := True;
-end;
-
-procedure TWebSocketSendThread.WSOnConnected(Sender: TObject);
-begin
-  if not (Sender as TSslWebSocketCli).IsWSConnected then
-    Exit; // this event also reports a refusal
   TThread.Queue(Self, procedure()
   begin
     if Assigned(OnConnect) then
@@ -131,8 +116,9 @@ begin
   end);
 end;
 
-procedure TWebSocketSendThread.WSOnDisconnected(Sender: TObject);
+procedure TWebSocketSendThread.SocketClosed(Sender: TObject; ACode: Integer; const AReason: string);
 begin
+  NoteClose(ACode, AReason);
   TThread.Queue(Self, procedure()
   begin
     if Assigned(OnDisconnect) then
@@ -140,19 +126,13 @@ begin
   end);
 end;
 
-procedure TWebSocketSendThread.WSOnRecv(Sender: TSslWebSocketCli; const APacket: String;
-  var AFrame: TWebSocketReceivedFrame);
+procedure TWebSocketSendThread.SocketMessage(Sender: TObject; const AText: string; ABinary: Boolean);
 var
   LPacket: string;
 begin
-  if AFrame.Kind = wsfkClose then
-  begin
-    NoteClose(AFrame.Data);
+  if ABinary then
     Exit;
-  end;
-  if AFrame.Kind <> wsfkText then
-    Exit;
-  LPacket := APacket;
+  LPacket := AText;
   NoteMessage(LPacket);
   TThread.Queue(Self, procedure()
   begin
@@ -162,7 +142,7 @@ end;
 
 function TWebSocketSendThread.Connected: Boolean;
 begin
-  Result := Assigned(FWebSocket) and FWebSocket.IsWSConnected;
+  Result := Assigned(FWebSocket) and FWebSocket.Connected;
 end;
 
 procedure TWebSocketSendThread.Disconnect;
@@ -179,13 +159,13 @@ end;
 procedure TWebSocketSendThread.WriteData(data: string);
 begin
   if Assigned(FWebSocket) then
-    FWebSocket.WSSendText(nil, data);
+    FWebSocket.SendText(data);
 end;
 
 procedure TWebSocketSendThread.WriteDataStream(m: TStream);
 begin
   if Assigned(FWebSocket) then
-    FWebSocket.WSSendBinaryStream(nil, m);
+    FWebSocket.SendBinary(m);
 end;
 
 end.

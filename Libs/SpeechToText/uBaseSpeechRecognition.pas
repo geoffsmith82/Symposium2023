@@ -49,8 +49,8 @@ type
     function Connected: Boolean; virtual; abstract;
     // Raises when the service does not accept the connection
     procedure Connect; virtual; abstract;
-    // Reads the code and reason in a WebSocket close frame
-    procedure NoteClose(AData: TStream);
+    // ACode is that of WebSocket, or 0 when none was given
+    procedure NoteClose(ACode: Integer; const AReason: string);
     procedure Disconnect; virtual; abstract;
     // Handles whatever has arrived on the socket
     procedure ProcessMessages; virtual; abstract;
@@ -325,23 +325,16 @@ begin
   RaiseProblem;
 end;
 
-procedure TBaseSendThread.NoteClose(AData: TStream);
+procedure TBaseSendThread.NoteClose(ACode: Integer; const AReason: string);
 var
-  LBytes: TBytes;
-  LCode: Integer;
   LReason: string;
 begin
-  if not Assigned(AData) or (AData.Size < 2) then
-    Exit;
-  SetLength(LBytes, AData.Size);
-  AData.Position := 0;
-  AData.ReadBuffer(LBytes[0], Length(LBytes));
-  LCode := LBytes[0] shl 8 or LBytes[1];
   LReason := FErrorMessage;
   if LReason = '' then
-    LReason := TEncoding.UTF8.GetString(LBytes, 2, Length(LBytes) - 2);
-  if LCode > 1001 then // not a normal end, nor the server going away
-    FProblem := Format('The service ended the connection (%d %s)', [LCode, LReason]);
+    LReason := AReason;
+  // Not a normal end, nor the server going away, nor an end without a code
+  if (ACode > 1001) and (ACode <> 1005) then
+    FProblem := Format('The service ended the connection (%d %s)', [ACode, LReason]);
 end;
 
 procedure TBaseSendThread.ReportError(const AMessage: string);

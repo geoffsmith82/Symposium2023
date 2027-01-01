@@ -104,8 +104,13 @@
         <DCCReference Include="..\Libs\SpeechToText\uSTT.OpenAI.Whisper.Online.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uSTT.Microsoft.pas"/>
         <DCCReference Include="..\Libs\ImageGeneration\uImageGeneration.Replicate.pas"/>
-        <DCCReference Include="..\Libs\WebSocket\uSecureWebSocket.pas"/>
+        <DCCReference Include="..\Libs\WebSocket\uWebSocketClient.pas"/>
+        <DCCReference Include="..\Libs\WebSocket\uWebSocketClient.Windows.pas"/>
         <DCCReference Include="..\Libs\Audio\uAutoVolume.pas"/>
+        <DCCReference Include="..\Libs\Audio\uEchoFreeRecorder.pas"/>
+        <DCCReference Include="..\Libs\Audio\uAudioStream.Windows.pas"/>
+        <DCCReference Include="..\Libs\Audio\uAudioStream.pas"/>
+        <DCCReference Include="..\Libs\Audio\uSoundSystem.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uAudioRecorder.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uWebSocketSpeechRecognition.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uBaseSpeechRecognition.pas"/>
