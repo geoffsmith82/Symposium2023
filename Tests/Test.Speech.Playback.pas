@@ -26,6 +26,8 @@ type
     [Test] procedure Failed_Request_Is_Reported;
     [Test] procedure Missing_Audio_Is_Reported;
     [Test] procedure Failed_Playback_Is_Reported;
+    [Test] procedure Freeing_Stops_The_Speech_Without_A_Report;
+    [Test] procedure Nothing_Is_Reported_After_Freeing;
   end;
 
 implementation
@@ -45,6 +47,14 @@ type
     procedure PlayFile(const AFileName: string);
     function SupportsFormat(const AExtension: string): Boolean;
     function Description: string;
+  end;
+
+  // Plays for 5 seconds unless it is stopped
+  TLongPlayer = class(TSilentPlayer, IAudioPlayer, IStoppableAudioPlayer)
+  public
+    Started: Boolean;
+    Ended: Boolean;
+    procedure PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
   end;
 
   // Speaks its text, unless that is "refuse" or "nothing"
@@ -77,6 +87,19 @@ end;
 function TSilentPlayer.Description: string;
 begin
   Result := 'Silent';
+end;
+
+{ TLongPlayer }
+
+procedure TLongPlayer.PlayFileUntil(const AFileName: string; const AStop: TFunc<Boolean>);
+var
+  LStart: UInt64;
+begin
+  Started := True;
+  LStart := TThread.GetTickCount64;
+  while not AStop() and (TThread.GetTickCount64 - LStart < 5000) do
+    Sleep(10);
+  Ended := True;
 end;
 
 { TFakeSpeech }
@@ -165,6 +188,60 @@ begin
   Play('hello', False);
   Assert.AreEqual('No sound device', FError);
   Assert.AreEqual(0, FFinished);
+end;
+
+procedure TSpeechPlaybackTests.Freeing_Stops_The_Speech_Without_A_Report;
+var
+  LSpeech: TFakeSpeech;
+  LPlayer: TLongPlayer;
+  LKeep: IAudioPlayer;
+  LStart: UInt64;
+begin
+  LPlayer := TLongPlayer.Create(True);
+  LKeep := LPlayer;
+  TAudioPlayer.RegisterPlayer(LKeep);
+  LSpeech := TFakeSpeech.Create('', '');
+  try
+    LSpeech.OnFinishedPlaying := Finished;
+    LSpeech.OnPlayError := Failed;
+    LSpeech.PlayText('hello');
+    LStart := TThread.GetTickCount64;
+    while not LPlayer.Started and (TThread.GetTickCount64 - LStart < 3000) do
+      CheckSynchronize(10);
+    Assert.IsTrue(LPlayer.Started, 'did not start');
+    LStart := TThread.GetTickCount64;
+  finally
+    LSpeech.Free;
+  end;
+  Assert.IsTrue(LPlayer.Ended, 'still playing');
+  Assert.IsTrue(TThread.GetTickCount64 - LStart < 2000, 'was not stopped');
+  CheckSynchronize(50);
+  Assert.AreEqual(0, FFinished);
+  Assert.AreEqual('', FError);
+end;
+
+// The report is waiting for the main thread when the object is freed
+procedure TSpeechPlaybackTests.Nothing_Is_Reported_After_Freeing;
+var
+  LSpeech: TFakeSpeech;
+  LText: string;
+begin
+  for LText in TArray<string>.Create('hello', 'refuse') do
+  begin
+    TAudioPlayer.RegisterPlayer(TSilentPlayer.Create(True));
+    LSpeech := TFakeSpeech.Create('', '');
+    try
+      LSpeech.OnFinishedPlaying := Finished;
+      LSpeech.OnPlayError := Failed;
+      LSpeech.PlayText(LText);
+      Sleep(200);
+    finally
+      LSpeech.Free;
+    end;
+    CheckSynchronize(50);
+  end;
+  Assert.AreEqual(0, FFinished);
+  Assert.AreEqual('', FError);
 end;
 
 initialization

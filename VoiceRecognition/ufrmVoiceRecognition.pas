@@ -141,7 +141,8 @@ type
     FShouldBeListening : Boolean;
     FTextToSpeechEngines : TEngineManager<TBaseTextToSpeech, TMenuItem>;
     FSpeechRecognitionEngines : TEngineManager<TBaseSpeechRecognition, TMenuItem>;
-    FTask : ITask;
+    FTasks : TArray<ITask>;
+    FClosing : Boolean; // what still arrives then must be left alone
     FAudio : TAudioRecorder;
     FStatus : TRecognitionStatus;
     FOpenAI : TOpenAI;
@@ -187,6 +188,7 @@ implementation
 {$R *.dfm}
 
 uses ufrmChatSession,
+  uAIRequest,
   uTTS.OpenAI
   ;
 
@@ -473,11 +475,16 @@ end;
 
 procedure TfrmVoiceRecognition.FormDestroy(Sender: TObject);
 begin
-  StopListening;
+  FClosing := True;
+  // First: waiting for its threads hands over anything that is still queued,
+  // such as the end of an answer that was being spoken
   FreeAndNil(FAudio);
-  FreeAndNil(FSettings);
-  FreeAndNil(FTextToSpeechEngines);
   FreeAndNil(FSpeechRecognitionEngines);
+  // A question that is being answered is broken off
+  TTask.WaitForAll(FTasks);
+  FTasks := nil;
+  FreeAndNil(FTextToSpeechEngines);
+  FreeAndNil(FSettings);
   FreeAndNil(FOpenAI);
 end;
 
@@ -495,7 +502,7 @@ end;
 
 procedure TfrmVoiceRecognition.OnRecognitionError(const AMessage: string);
 begin
-  if Application.Terminated then
+  if FClosing or Application.Terminated then
     Exit;
   if FShouldBeListening then
   begin
@@ -530,17 +537,23 @@ begin
   ChatConfig.model := SelectedModel;
   FStatus := TRecognitionStatus.rsThinking;
   ShowThinking;
-  FTask := TTask.Run(procedure ()
+  FTasks := FTasks + [TTask.Run(procedure ()
                var
                  ChatResponse: TChatResponse;
                  ErrorText: string;
+                 Before: TFunc<Boolean>;
                begin
                  try
+                   Before := SetRequestCancelled(function: Boolean
+                     begin
+                       Result := FClosing;
+                     end);
                    try
                      ChatResponse := FOpenAI.ChatCompletion(ChatConfig, AChatMessages);
                      if not Assigned(AOnMessageResults) then
                        raise Exception.Create('No Message Results Event given');
                    finally
+                     SetRequestCancelled(Before);
                      FreeAndNil(AChatMessages);
                    end;
 
@@ -560,7 +573,7 @@ begin
                        end);
                    end;
                  end;
-               end);
+               end)];
 end;
 
 // Shows the error in the conversation, but does not store it, or it would be
@@ -568,6 +581,8 @@ end;
 // Start is pressed.
 procedure TfrmVoiceRecognition.OnHandleChatError(const AMessage: string);
 begin
+  if FClosing then
+    Exit;
   StopListening;
   FStatus := TRecognitionStatus.rsStopped;
   sbMessagesView.ScrollInView(AddMessage('System', 'No answer: ' + AMessage +
@@ -579,6 +594,8 @@ var
   bubble : TBubbleText;
   KeyId : Int64;
 begin
+  if FClosing then
+    Exit;
   KeyId := -1;
   tblConversation.Append;
   try
@@ -607,6 +624,8 @@ end;
 
 procedure TfrmVoiceRecognition.OnFinishedPlaying(Sender: TObject);
 begin
+  if FClosing then
+    Exit;
   // Change back to listening
   StartListening;
 end;
@@ -614,7 +633,7 @@ end;
 // The answer is on the screen, so the conversation can go on without the voice
 procedure TfrmVoiceRecognition.OnSpeechError(Sender: TObject; const AMessage: string);
 begin
-  if Application.Terminated then
+  if FClosing or Application.Terminated then
     Exit;
   sbMessagesView.ScrollInView(AddMessage('System', 'Could not speak: ' + AMessage));
   StartListening;
@@ -631,7 +650,7 @@ var
   bubble : TBubbleText;
 begin
   question := Text;
-  if Text.IsEmpty then
+  if FClosing or Text.IsEmpty then
     Exit;
 
   StopListening;
@@ -742,12 +761,8 @@ begin
 end;
 
 procedure TfrmVoiceRecognition.miExitClick(Sender: TObject);
-var
-  exitStream: TExitStream;
 begin
-  exitStream := TExitStream.Create;
-  FSpeechRecognitionEngines.ActiveEngine.Add(exitStream);
-  Application.Terminate;
+  Close;
 end;
 
 procedure TfrmVoiceRecognition.miModelClick(Sender: TObject);

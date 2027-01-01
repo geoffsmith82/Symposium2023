@@ -241,6 +241,14 @@ end;
 
 destructor TBaseSendThread.Destroy;
 begin
+  // Waiting for the thread hands over what it has queued, and the owner may
+  // have freed what its handlers need
+  OnHandleSpeechRecognitionCompletion := nil;
+  OnPartialResult := nil;
+  OnConnect := nil;
+  OnDisconnect := nil;
+  OnError := nil;
+  OnFinished := nil;
   // In this order, or the thread can go back to waiting for the queue
   Terminate;
   if Assigned(FWake) then

@@ -1509,6 +1509,7 @@ procedure TfrmTestApiWindow.TestConquiVoices;
 var
   voice: TVoiceInfo;
   conqui : TCoquiTTSService;
+  ticks: UInt64;
 begin
   Memo1.Lines.Add('======== Conqui Polly Voices');
   conqui := TCoquiTTSService.Create('key', 'http://172.24.24.116:5002');
@@ -1519,6 +1520,11 @@ begin
     end;
     conqui.OnPlayError := SpeechError;
     conqui.PlayText('How Long is a piece of string?', '');
+    // Freeing it stops the speech
+    ticks := GetTickCount64;
+    repeat
+      Application.ProcessMessages;
+    until (GetTickCount64 - ticks) > 10000;
   finally
     FreeAndNil(conqui);
   end;

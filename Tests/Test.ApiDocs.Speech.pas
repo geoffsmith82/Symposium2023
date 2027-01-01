@@ -61,6 +61,7 @@ type
     [Test] procedure No_Audio_Is_Lost;
     [Test] procedure End_Of_Recording_Is_Announced_After_The_Audio;
     [Test] procedure Each_Service_Has_Its_End_Message;
+    [Test] procedure Nothing_Is_Reported_While_Being_Freed;
     [Test] procedure Deepgram_Joins_The_Final_Parts;
     [Test] procedure Deepgram_Does_Not_Wait_For_Speech_Final;
     [Test] procedure Refused_Connection_Is_Reported_Once;
@@ -747,6 +748,67 @@ procedure TFakeSendThread.WriteDataStream(m: TStream);
 begin
   FLog.Add(m.Size.ToString);
   FAudio.CopyFrom(m, 0);
+end;
+
+type
+  // Has just received something when it is freed, and takes a moment to end, as
+  // a secure connection does
+  TSlowSendThread = class(TFakeSendThread)
+  private
+    FSaid: Boolean;
+  protected
+    procedure Disconnect; override;
+    procedure ProcessMessages; override;
+  public
+    procedure HandlePacket(const APacket: string); override;
+  end;
+
+procedure TSlowSendThread.Disconnect;
+begin
+  Sleep(100);
+  inherited;
+end;
+
+procedure TSlowSendThread.ProcessMessages;
+begin
+  inherited;
+  if FSaid then
+    Exit;
+  FSaid := True;
+  Queue(procedure
+    begin
+      HandlePacket('too late');
+    end);
+end;
+
+procedure TSlowSendThread.HandlePacket(const APacket: string);
+begin
+  ReportText(APacket);
+end;
+
+// Waiting for a thread to end hands over what it has queued. VoiceRecognition
+// then used what its form had freed already.
+procedure TStreamingSpeechDocTests.Nothing_Is_Reported_While_Being_Freed;
+var
+  LThread: TSlowSendThread;
+  LLog: TStringList;
+begin
+  FHeard := '';
+  LLog := TStringList.Create;
+  LThread := TSlowSendThread.Create(True);
+  try
+    LThread.FLog := LLog;
+    LThread.OnHandleSpeechRecognitionCompletion := Hear;
+    LThread.Start;
+    LThread.Open;
+    Sleep(150);
+    Assert.IsTrue(LThread.FSaid, 'nothing had arrived');
+    FreeAndNil(LThread);
+    Assert.AreEqual('', FHeard);
+  finally
+    LThread.Free;
+    LLog.Free;
+  end;
 end;
 
 // Sends pieces of the given sizes, then the end. Returns the log.
