@@ -61,6 +61,8 @@ The example programs below is an attempt to demonstrate the capabilities availab
     ![image](./VoiceRecognition/screenshot-hal9000.png)
   - [VoiceChatDemo](./VoiceChatDemo)
     - Hold a spoken conversation with OpenAI, Azure, Grok or Gemini using their real-time voice models, and interrupt them while they talk.
+  - [LiveSpeechDemo](./LiveSpeechDemo)
+    - Show what you say as text while you are still talking, using Deepgram, AssemblyAI or Rev AI.
   - [Talk](./Talk)
     - Try the various Text to Speech API's and the different voices available (FMX).
   - [SpeechToTextDemo](./SpeechToTextDemo)
@@ -105,9 +107,10 @@ The [Intelligence components](./Libs/Intelligence) let you add AI features to an
 | **TIntelligenceImageGen** | Generates images from a prompt. | `Generate`, `GenerateSync`, `Cancel` | `OnImages`, `OnCancelled` |
 | **TIntelligenceTextToSpeech** | Speaks text or saves the speech to a file. | `Speak`, `SpeakSync`, `GetVoices`, `Cancel` | `OnSpeech`, `OnFinishedPlaying`, `OnCancelled` |
 | **TIntelligenceSpeechToText** | Transcribes an audio file. | `Transcribe`, `TranscribeSync`, `Cancel` | `OnTranscription`, `OnCancelled` |
+| **TIntelligenceLiveSpeechToText** | Writes down what is said into the microphone, while it is being said. | `Start`, `Stop`, `SendAudio` | `OnPartialText`, `OnText`, `OnStopped` |
 | **TIntelligenceVoiceChat** | Holds a spoken conversation, using the microphone and speakers. Can call Delphi functions. | `Start`, `Stop`, `SendText`, `Interrupt` | `OnStarted`, `OnStopped`, `OnTranscript` |
 
-The components are non-visual and work in VCL, FMX and console applications, except that TIntelligenceVoiceChat is for VCL and console applications on Windows. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
+The components are non-visual and work in VCL, FMX and console applications, except that TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText are for VCL and console applications on Windows. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
 
 #### Providers for each component
 
@@ -118,6 +121,7 @@ The components are non-visual and work in VCL, FMX and console applications, exc
 | **TIntelligenceImageGen** | `OpenAI`, `XAI`, `Replicate`, `Recraft` |
 | **TIntelligenceTextToSpeech** | `OpenAI`, `ElevenLabs`, `MicrosoftSpeech` |
 | **TIntelligenceSpeechToText** | `OpenAI`, `MicrosoftSpeech` |
+| **TIntelligenceLiveSpeechToText** | `AssemblyAI`, `Deepgram`, `RevAI` |
 | **TIntelligenceVoiceChat** | `OpenAI`, `Azure`, `XAI`, `Gemini` |
 
 #### Using the components
@@ -168,11 +172,29 @@ API keys are read from the encrypted key store, and are never saved in the form.
 
 To use the components in the form designer, open the packages in [Libs/Intelligence/Packages](./Libs/Intelligence/Packages), build `IntelligenceComponents`, then install `dclIntelligenceComponents`. They appear on the **Intelligence** page of the palette. The packages support Delphi 11, 12 and 13. They need the [PasDantic](https://github.com/geoffsmith82/PasDantic) library on the search path.
 
-TIntelligenceVoiceChat has packages of its own, because it also needs the [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) packages. After the two above, build `IntelligenceVoiceChat`, then install `dclIntelligenceVoiceChat`.
+TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText share packages of their own, because they also need the [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) packages. After the two above, build `IntelligenceVoiceChat`, then install `dclIntelligenceVoiceChat`.
 
 For voice chat with Azure, `Model` is the name of your deployment, and the address comes from the `AzureOpenAIEndpoint` setting in the key store. `TranscriptionDeployment` in the `Params` of the connection names the deployment that writes down what the user says. **Testing needed:** this has not been tried with a real Azure resource yet.
 
-[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications. [VoiceChatDemo](./VoiceChatDemo) shows TIntelligenceVoiceChat.
+[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications. [VoiceChatDemo](./VoiceChatDemo) shows TIntelligenceVoiceChat, and [LiveSpeechDemo](./LiveSpeechDemo) shows TIntelligenceLiveSpeechToText.
+
+#### Live speech to text
+Call `Start`, and talk. `OnPartialText` gives what has been understood so far of the current sentence, and each call replaces the one before. `OnText` gives the finished text, which no longer changes. After `Stop`, the last text still comes, and then `OnStopped`.
+
+```delphi
+procedure TForm1.LiveSpeech1PartialText(Sender: TObject; const AText: string);
+begin
+  Label1.Caption := AText;
+end;
+
+procedure TForm1.LiveSpeech1Text(Sender: TObject; const AText: string);
+begin
+  Label1.Caption := '';
+  Memo1.Lines.Add(AText);
+end;
+```
+
+`Language` takes a code such as `en`, `es` or `zh`. Without one, Deepgram and Rev AI expect English, and AssemblyAI works out the language. For sound that does not come from the microphone, turn `UseMicrophone` off and pass it to `SendAudio`.
 
 #### Chat settings
 `TIntelligenceChat.Settings` works the same way with every provider, but not every provider and model takes every setting. A setting that is known not to be accepted is left out, and the connection's `OnLog` event says which one and why. Any other setting is sent, so a model that refuses it reports an error.
@@ -204,7 +226,7 @@ A model that thinks before it answers may also stop at the `Stop` text in its th
 A `Temperature` of -1, the default, leaves the choice to the provider. 0 asks for the most predictable answer. With `TBaseLLM`, call `SettingProblem` to find out beforehand whether a setting will be sent.
 
 #### When a provider is busy
-A request of any component except TIntelligenceVoiceChat that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every provider of the components, and for chat streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `MaxRetries` of `TBaseLLM`, `TBaseImageGeneration`, `TBaseTextToSpeech`, `TBaseSpeechToText` or `TEmbeddingService`) to change the number, or to 0 to turn it off.
+A request of any component except TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every provider of the components, and for chat streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `MaxRetries` of `TBaseLLM`, `TBaseImageGeneration`, `TBaseTextToSpeech`, `TBaseSpeechToText` or `TEmbeddingService`) to change the number, or to 0 to turn it off.
 
 These fail straight away:
 
@@ -353,7 +375,7 @@ For a file that has to work on more than one computer, set `TLinuxApiKeyStore.Sh
 ### Potential future areas of research/study
   - Speech
     - Make TIntelligenceVoiceChat work in FMX applications
-    - Add live voice recognition from the microphone to the [Delphi components](#delphi-components), which currently transcribe audio files
+    - Add more providers to TIntelligenceLiveSpeechToText, and make it work in FMX applications
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
   - Agents and tools
@@ -409,7 +431,7 @@ You only need the libraries for the projects you want to build.
 | Library | Needed by | Where to get it |
 |---------|-----------|-----------------|
 | [PasDantic](https://github.com/geoffsmith82/PasDantic) | Every project that uses an LLM, and the [Delphi components](#delphi-components) | GitHub, or the `geoffsmith82.PasDantic` package in [DPM](https://github.com/DelphiPackageManager/DPM) |
-| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | TIntelligenceVoiceChat, VoiceRecognition and the tests, for WebSockets | GetIt, or the ICS website |
+| [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | TIntelligenceVoiceChat, TIntelligenceLiveSpeechToText, VoiceRecognition and the tests, for WebSockets | GetIt, or the ICS website |
 | [aws-sdk-delphi](https://github.com/landgraf-dev/aws-sdk-delphi) | DelphiChatGPT, Talk, TestAPIs, Translate, VoiceRecognition, Weather and the tests, for Amazon services | Git submodule |
 | [DelphiMVCFramework](https://github.com/danieleteti/delphimvcframework) | ChatGPTAction and DelphiIdeProxy | Git submodule |
 | [DOSCommand](https://github.com/TurboPack/DOSCommand) | ChatGPTAction | GetIt, or GitHub |

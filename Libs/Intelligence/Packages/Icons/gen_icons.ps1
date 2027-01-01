@@ -153,4 +153,23 @@ foreach ($bar in @(@(5, 4), @(8, 8), @(11, 12), @(14, 6), @(17, 3))) {
 }
 $g.Dispose(); Save-Bmp $bmp 'voicechat.bmp'; $bmp.Dispose()
 
+# --- TIntelligenceLiveSpeechToText: microphone with lines of text ---
+# Also in voicechat.rc
+$bmp, $g = New-Canvas
+$accentBrush = New-Object System.Drawing.SolidBrush $accent
+$inkBrush = New-Object System.Drawing.SolidBrush $ink
+$inkPen = New-Object System.Drawing.Pen $ink, 2
+# microphone
+$g.FillRectangle($accentBrush, 5, 4, 5, 9)
+$g.FillEllipse($accentBrush, 5, 2, 5, 5)
+$g.FillEllipse($accentBrush, 5, 10, 5, 5)
+$g.DrawArc($inkPen, 2, 6, 11, 12, 20, 140)
+$g.FillRectangle($inkBrush, 7, 17, 2, 4)
+$g.FillRectangle($inkBrush, 4, 21, 8, 2)
+# what was said
+foreach ($line in @(@(5, 7), @(10, 5), @(15, 7), @(20, 4))) {
+    $g.FillRectangle($inkBrush, 15, $line[0], $line[1], 2)
+}
+$g.Dispose(); Save-Bmp $bmp 'livespeechtotext.bmp'; $bmp.Dispose()
+
 Write-Host 'done'

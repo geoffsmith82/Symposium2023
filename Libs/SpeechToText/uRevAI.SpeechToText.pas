@@ -1,151 +1,104 @@
 unit uRevAI.SpeechToText;
 
+// Live speech recognition by Rev AI:
+// https://docs.rev.ai/api/streaming/requests/
+
 interface
 
 uses
   System.SysUtils,
   System.Classes,
-  System.Generics.Collections,
-  System.NetEncoding,
-  System.IniFiles,
   System.JSON,
-  System.SyncObjs,
-  System.Net.URLClient,
-  OverbyteIcsWebSocketCli,
-  uSecureWebSocket,
-  uBaseSpeechRecognition
-  ;
+  uBaseSpeechRecognition,
+  uWebSocketSpeechRecognition;
 
 type
-  TRevAiSendThread = class(TBaseSendThread)
+  TRevAiSendThread = class(TWebSocketSendThread)
   strict private
-    FRevAi_Key : string;
-    FWebSocket : TSecureWebSocket;
     FReady : Boolean; // the service has said it is connected
-    procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
-    procedure WSOnConnected(Sender: TObject);
-    procedure WSOnDisconnected(Sender: TObject);
   protected
-    function Connected: Boolean; override;
+    class function ServiceName: string; override;
+    function ConnectURL: string; override;
+    procedure AddHeaders(AHeaders: TStrings); override;
+    procedure NoteMessage(const APacket: string); override;
+    procedure WaitUntilReady; override;
     procedure Connect; override;
-    procedure Disconnect; override;
-    procedure ProcessMessages; override;
     function EndMessage: string; override;
     function MinChunk: Integer; override;
   public
-    URL : string;
     function CreateFinalResult(jsonA : TJSONArray):string;
-    procedure WriteData(data: string); override;
-    procedure WriteDataStream(m: TStream); override;
+    // The words of a partial result come without the spaces between them
+    function CreatePartialResult(AElements: TJSONArray): string;
     procedure HandlePacket(const APacket: string); override;
-    constructor Create(CreateSuspended: Boolean; const revai_key: string); reintroduce;
+    constructor Create(CreateSuspended: Boolean; const AApiKey: string); override;
   end;
 
   TRevAiRecognition = class(TBaseSpeechRecognition)
+  protected
+    function CreateSendThread: TBaseSendThread; override;
   public
-    constructor Create(const AResourceKey: string);
+    class function ProviderName: string; override;
+    class function Models: TArray<string>; override;
   end;
 
 implementation
 
+{ TRevAiSendThread }
 
-{ TTSendThread }
-
-procedure TRevAiSendThread.WriteData(data: string);
-begin
-  if Assigned(FWebSocket) then
-    FWebSocket.WSSendText(nil, data);
-end;
-
-procedure TRevAiSendThread.WriteDataStream(m: TStream);
+constructor TRevAiSendThread.Create(CreateSuspended: Boolean; const AApiKey: string);
 begin
   inherited;
-  FWebSocket.WSSendBinaryStream(nil, m);
-end;
-
-procedure TRevAiSendThread.WSOnConnected(Sender: TObject);
-begin
-  if not (Sender as TSslWebSocketCli).IsWSConnected then
-    Exit; // this event also reports a refusal
-  TThread.Queue(Self, procedure()
-  begin
-    if Assigned(OnConnect) then
-    begin
-      OnConnect(Sender);
-    end;
-  end);
-end;
-
-procedure TRevAiSendThread.WSOnDisconnected(Sender: TObject);
-begin
-  TThread.Queue(Self, procedure
-  begin
-    if Assigned(OnDisconnect) then
-    begin
-      OnDisconnect(Sender);
-    end;
-  end);
-end;
-
-constructor TRevAiSendThread.Create(CreateSuspended: Boolean; const revai_key: string);
-begin
   URL := 'https://api.rev.ai/speechtotext/v1/stream';
-  inherited Create(CreateSuspended);
-  FRevAi_Key := revai_key;
+end;
+
+class function TRevAiSendThread.ServiceName: string;
+begin
+  Result := 'Rev AI';
+end;
+
+function TRevAiSendThread.ConnectURL: string;
+begin
+  Result := WithParam(URL, 'access_token', ApiKey);
+  if Model <> '' then
+    Result := WithParam(Result, 'transcriber', Model);
+  if SameText(Language, 'zh') then
+    Result := WithParam(Result, 'language', 'cmn') // its own code for Chinese
+  else if Language <> '' then
+    Result := WithParam(Result, 'language', Language);
+  // Last, and not encoded
+  Result := Result + '&content_type=audio/x-raw;layout=interleaved;rate=16000;format=S16LE;channels=1';
+end;
+
+procedure TRevAiSendThread.AddHeaders(AHeaders: TStrings);
+begin
+  AHeaders.Add('Origin: http://api.rev.ai');
 end;
 
 procedure TRevAiSendThread.Connect;
-var
-  wsURL : TURI;
-  params : TStringList;
-  param : string;
-  LContentType : string;
-  LConnectURL : string;
-  LWaited : Integer;
 begin
-  FreeAndNil(FWebSocket);
-  FWebSocket := TSecureWebSocket.Create(nil);
-
-  params := TStringList.Create;
-  try
-  params.Add('audio/x-raw');
-  params.AddPair('layout', 'interleaved');
-  params.AddPair('rate', '16000');
-  params.AddPair('format', 'S16LE');
-  params.AddPair('channels', '1');
-
-  for param in params do
-  begin
-    LContentType := LContentType + param + ';';
-  end;
-
-  wsURL := TURI.Create(URL);
-  wsURL.AddParameter('access_token', FRevAi_Key);
-  wsURL.AddParameter('content_type', '<REPLACEME>');
-  finally
-    FreeAndNil(params);
-  end;
-
-  LConnectURL := wsURL.ToString.TrimRight([';']).Replace('%3CREPLACEME%3E', LContentType).TrimRight([';']);
-
-  FWebSocket.ExtraHeaders.Add('Origin: http://api.rev.ai');
-
-  FWebSocket.Connection := 'Upgrade';
-  FWebSocket.OnWSFrameRcvd := WSOnRecv;
-  FWebSocket.OnWSConnected := WSOnConnected;
-  FWebSocket.OnWSDisconnected := WSOnDisconnected;
-  // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
   FReady := False;
-  if not FWebSocket.WSConnect(LConnectURL) then
-    FWebSocket.RaiseRefused('Rev AI');
-  // No audio may be sent before the "connected" message
-  LWaited := 0;
-  while not FReady and Connected and not Terminated and (LWaited < 5000) do
+  inherited;
+end;
+
+procedure TRevAiSendThread.NoteMessage(const APacket: string);
+begin
+  if APacket.Contains('"connected"') then
+    FReady := True;
+end;
+
+// No audio may be sent before the "connected" message
+procedure TRevAiSendThread.WaitUntilReady;
+var
+  LStart: UInt64;
+begin
+  LStart := TThread.GetTickCount64;
+  while not FReady and Connected and not Terminated and (TThread.GetTickCount64 - LStart < 5000) do
   begin
-    FWebSocket.ProcessMessages;
+    ProcessMessages;
     Sleep(20);
-    Inc(LWaited, 20);
   end;
+  if Terminated then
+    Abort;
   if not FReady and (FProblem = '') then
     FProblem := 'Rev AI did not start the session';
   if FProblem <> '' then
@@ -158,60 +111,44 @@ var
 begin
   Result := '';
   for element in jsonA do
-  begin
-    Result := Result + (element as TJSONObject).Values['value'].Value;
-  end;
+    Result := Result + element.GetValue<string>('value', '');
 end;
 
-
-procedure TRevAiSendThread.WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
+function TRevAiSendThread.CreatePartialResult(AElements: TJSONArray): string;
 var
-  LPacket: string;
+  LElement: TJSONValue;
+  LIsWord, LAfterWord: Boolean;
 begin
-  if AFrame.Kind = wsfkClose then
+  Result := '';
+  LAfterWord := False;
+  for LElement in AElements do
   begin
-    NoteClose(AFrame.Data);
-    Exit;
+    LIsWord := LElement.GetValue<string>('type', '') = 'text';
+    if LIsWord and LAfterWord then
+      Result := Result + ' ';
+    Result := Result + LElement.GetValue<string>('value', '');
+    LAfterWord := LIsWord;
   end;
-  LPacket := APacket;
-  if LPacket.Contains('"connected"') then
-    FReady := True;
-  TThread.Queue(Self, procedure()
-  begin
-    HandlePacket(LPacket);
-  end);
 end;
 
 procedure TRevAiSendThread.HandlePacket(const APacket: string);
 var
   LMessage: TJSONValue;
   LElements: TJSONArray;
+  LType: string;
 begin
   LMessage := TJSONObject.ParseJSONValue(APacket);
   try
-    if (LMessage is TJSONObject) and (LMessage.GetValue<string>('type', '') = 'final') and
-       LMessage.TryGetValue<TJSONArray>('elements', LElements) and
-       Assigned(OnHandleSpeechRecognitionCompletion) then
-      OnHandleSpeechRecognitionCompletion(CreateFinalResult(LElements));
+    if not (LMessage is TJSONObject) or not LMessage.TryGetValue<TJSONArray>('elements', LElements) then
+      Exit;
+    LType := LMessage.GetValue<string>('type', '');
+    if LType = 'final' then
+      ReportText(CreateFinalResult(LElements))
+    else if LType = 'partial' then
+      ReportPartial(CreatePartialResult(LElements));
   finally
     LMessage.Free;
   end;
-end;
-
-function TRevAiSendThread.Connected: Boolean;
-begin
-  Result := Assigned(FWebSocket) and FWebSocket.IsWSConnected;
-end;
-
-procedure TRevAiSendThread.Disconnect;
-begin
-  FreeAndNil(FWebSocket);
-end;
-
-procedure TRevAiSendThread.ProcessMessages;
-begin
-  if Assigned(FWebSocket) then
-    FWebSocket.ProcessMessages;
 end;
 
 function TRevAiSendThread.EndMessage: string;
@@ -227,10 +164,19 @@ end;
 
 { TRevAiRecognition }
 
-constructor TRevAiRecognition.Create(const AResourceKey: string);
+function TRevAiRecognition.CreateSendThread: TBaseSendThread;
 begin
-  inherited Create(AResourceKey, '');
-  FSendThread := TRevAiSendThread.Create(True, AResourceKey);
+  Result := TRevAiSendThread.Create(True, FResourceKey);
+end;
+
+class function TRevAiRecognition.ProviderName: string;
+begin
+  Result := 'RevAI';
+end;
+
+class function TRevAiRecognition.Models: TArray<string>;
+begin
+  Result := ['machine', 'machine_v2'];
 end;
 
 end.

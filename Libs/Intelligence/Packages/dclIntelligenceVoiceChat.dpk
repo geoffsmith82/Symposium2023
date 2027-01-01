@@ -25,7 +25,7 @@ package dclIntelligenceVoiceChat;
 {$IMAGEBASE $400000}
 {$DEFINE RELEASE}
 {$ENDIF IMPLICITBUILDING}
-{$DESCRIPTION 'Intelligence voice chat component (design time)'}
+{$DESCRIPTION 'Intelligence voice chat and live speech to text components (design time)'}
 {$LIBSUFFIX AUTO}
 {$DESIGNONLY}
 {$IMPLICITBUILD ON}

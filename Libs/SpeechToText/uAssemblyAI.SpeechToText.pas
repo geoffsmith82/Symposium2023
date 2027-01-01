@@ -1,125 +1,72 @@
 unit uAssemblyAI.SpeechToText;
 
+// Live speech recognition by AssemblyAI:
+// https://www.assemblyai.com/docs/api-reference/streaming-api/streaming-api
+
 interface
 
 uses
   System.SysUtils,
   System.Classes,
-  System.Generics.Collections,
-  System.NetEncoding,
   System.JSON,
-  System.SyncObjs,
-  OverbyteIcsWebSocketCli,
-  uSecureWebSocket,
-  uBaseSpeechRecognition
-  ;
+  uBaseSpeechRecognition,
+  uWebSocketSpeechRecognition;
 
 type
-  TAssemblyAiSendThread = class(TBaseSendThread)
-  strict private
-    FAssemblyai_key : string;
-    FWebSocket : TSecureWebSocket;
-    procedure NoteError(const APacket: string);
-    procedure WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
-    procedure WSOnConnected(Sender: TObject);
-    procedure WSOnDisconnected(Sender: TObject);
-    procedure WSOnSent(Sender: TSslWebSocketCli; var AFrame: TWebSocketOutgoingFrame);
+  TAssemblyAiSendThread = class(TWebSocketSendThread)
   protected
-    function Connected: Boolean; override;
-    procedure Connect; override;
-    procedure Disconnect; override;
-    procedure ProcessMessages; override;
+    class function ServiceName: string; override;
+    function ConnectURL: string; override;
+    procedure AddHeaders(AHeaders: TStrings); override;
+    procedure NoteMessage(const APacket: string); override;
     function EndMessage: string; override;
     function SmallestChunk: Integer; override;
   public
-    URL : string;
-    procedure WriteData(data: string); override;
-    procedure WriteDataStream(m: TStream); override;
     procedure HandlePacket(const APacket: string); override;
-    constructor Create(CreateSuspended: Boolean; const assemblyai_key: string); reintroduce;
+    constructor Create(CreateSuspended: Boolean; const AApiKey: string); override;
   end;
 
   TAssemblyAiRecognition = class(TBaseSpeechRecognition)
+  protected
+    function CreateSendThread: TBaseSendThread; override;
   public
-    constructor Create(const AResourceKey: string);
+    class function ProviderName: string; override;
+    class function Models: TArray<string>; override;
   end;
 
 implementation
 
-uses
-  FMX.Types
-  ;
+{ TAssemblyAiSendThread }
 
-
-{ TTSendThread }
-
-procedure TAssemblyAiSendThread.WriteData(data: string);
+constructor TAssemblyAiSendThread.Create(CreateSuspended: Boolean; const AApiKey: string);
 begin
-  if Assigned(FWebSocket) then
-    FWebSocket.WSSendText(nil, data);
-end;
-
-procedure TAssemblyAiSendThread.WriteDataStream(m: TStream);
-begin
-  if Assigned(FWebSocket) then
-    FWebSocket.WSSendBinaryStream(nil, m);
-end;
-
-procedure TAssemblyAiSendThread.WSOnConnected(Sender: TObject);
-begin
-  if not (Sender as TSslWebSocketCli).IsWSConnected then
-    Exit; // this event also reports a refusal
-  TThread.Queue(Self, procedure()
-  begin
-    if Assigned(OnConnect) then
-    begin
-      OnConnect(Sender);
-    end;    
-  end);
-end;
-
-procedure TAssemblyAiSendThread.WSOnDisconnected(Sender: TObject);
-begin
-  TThread.Queue(Self, procedure
-  begin
-    if Assigned(OnDisconnect) then
-    begin
-      OnDisconnect(Sender);
-    end;
-  end);
-end;
-
-constructor TAssemblyAiSendThread.Create(CreateSuspended: Boolean; const assemblyai_key: string);
-begin
+  inherited;
   URL := 'wss://streaming.assemblyai.com/v3/ws?sample_rate=16000';
-  inherited Create(CreateSuspended);
-  FAssemblyai_key := assemblyai_key;
 end;
 
-procedure TAssemblyAiSendThread.Connect;
+class function TAssemblyAiSendThread.ServiceName: string;
 begin
-  FreeAndNil(FWebSocket);
-  FWebSocket := TSecureWebSocket.Create(nil);
-
-  FWebSocket.ExtraHeaders.Add('Authorization: ' + FAssemblyai_key);
-  FWebSocket.ExtraHeaders.Add('Origin: streaming.assemblyai.com');
-  FWebSocket.Connection := 'Upgrade';
-  FWebSocket.OnWSFrameRcvd := WSOnRecv;
-  FWebSocket.OnWSFrameSent := WSOnSent;
-  FWebSocket.OnWSConnected := WSOnConnected;
-  FWebSocket.OnWSDisconnected := WSOnDisconnected;
-  // ICS 9.6+ takes the URL directly (blocking connect when AsyncReq=False)
-  if not FWebSocket.WSConnect(URL) then
-    FWebSocket.RaiseRefused('AssemblyAI');
+  Result := 'AssemblyAI';
 end;
 
-procedure TAssemblyAiSendThread.WSOnSent(Sender: TSslWebSocketCli; var AFrame: TWebSocketOutgoingFrame);
+function TAssemblyAiSendThread.ConnectURL: string;
 begin
-  Log.d('Sent');
+  Result := URL;
+  if Model <> '' then
+    Result := WithParam(Result, 'speech_model', Model);
+  // Without this it listens for several languages
+  if Language <> '' then
+    Result := WithParam(Result, 'language_codes', '["' + Language + '"]');
+end;
+
+procedure TAssemblyAiSendThread.AddHeaders(AHeaders: TStrings);
+begin
+  AHeaders.Add('Authorization: ' + ApiKey);
+  AHeaders.Add('Origin: streaming.assemblyai.com');
 end;
 
 // {"type":"Error","error":"..."} comes just before the connection is closed
-procedure TAssemblyAiSendThread.NoteError(const APacket: string);
+procedure TAssemblyAiSendThread.NoteMessage(const APacket: string);
 var
   LMessage: TJSONValue;
 begin
@@ -132,56 +79,23 @@ begin
   end;
 end;
 
-procedure TAssemblyAiSendThread.WSOnRecv(Sender: TSslWebSocketCli; const APacket: String; var AFrame: TWebSocketReceivedFrame);
-var
-  LPacket: string;
-begin
-  if AFrame.Kind = wsfkClose then
-  begin
-    NoteClose(AFrame.Data);
-    Exit;
-  end;
-  LPacket := APacket;
-  NoteError(LPacket);
-  TThread.Queue(Self, procedure()
-  begin
-    HandlePacket(LPacket);
-  end);
-end;
-
 procedure TAssemblyAiSendThread.HandlePacket(const APacket: string);
 var
   LMessage: TJSONValue;
   LText: string;
 begin
-  Log.d('Packet' + APacket);
   LMessage := TJSONObject.ParseJSONValue(APacket);
   try
-    if (LMessage is TJSONObject) and LMessage.GetValue<Boolean>('end_of_turn', False) then
-    begin
-      LText := LMessage.GetValue<string>('transcript', '');
-      if (LText <> '') and Assigned(OnHandleSpeechRecognitionCompletion) then
-        OnHandleSpeechRecognitionCompletion(LText);
-    end;
+    if not (LMessage is TJSONObject) or (LMessage.GetValue<string>('type', '') <> 'Turn') then
+      Exit;
+    LText := LMessage.GetValue<string>('transcript', '');
+    if (LText <> '') and LMessage.GetValue<Boolean>('end_of_turn', False) then
+      ReportText(LText)
+    else
+      ReportPartial(LText); // all of the turn so far
   finally
     LMessage.Free;
   end;
-end;
-
-function TAssemblyAiSendThread.Connected: Boolean;
-begin
-  Result := Assigned(FWebSocket) and FWebSocket.IsWSConnected;
-end;
-
-procedure TAssemblyAiSendThread.Disconnect;
-begin
-  FreeAndNil(FWebSocket);
-end;
-
-procedure TAssemblyAiSendThread.ProcessMessages;
-begin
-  if Assigned(FWebSocket) then
-    FWebSocket.ProcessMessages;
 end;
 
 function TAssemblyAiSendThread.EndMessage: string;
@@ -197,10 +111,19 @@ end;
 
 { TAssemblyAiRecognition }
 
-constructor TAssemblyAiRecognition.Create(const AResourceKey: string);
+function TAssemblyAiRecognition.CreateSendThread: TBaseSendThread;
 begin
-  inherited Create(AResourceKey, '');
-  FSendThread := TAssemblyAiSendThread.Create(True, AResourceKey);
+  Result := TAssemblyAiSendThread.Create(True, FResourceKey);
+end;
+
+class function TAssemblyAiRecognition.ProviderName: string;
+begin
+  Result := 'AssemblyAI';
+end;
+
+class function TAssemblyAiRecognition.Models: TArray<string>;
+begin
+  Result := ['assemblyai-stt-3-7-realtime-agent', 'assemblyai-stt-3-7-realtime', 'universal-3-6-pro'];
 end;
 
 end.

@@ -38,6 +38,10 @@ type
     destructor Destroy; override;
     function GetAvailableDevices: TAudioDevices;
     procedure SelectDevice(DeviceID: UINT);
+    // '' is the one that Windows uses by default. Raises when there is none
+    // with that name.
+    procedure SelectDeviceByName(const AName: string);
+    procedure GetDeviceNames(AList: TStrings);
     procedure Start; virtual;
     procedure Stop; virtual;
     // Takes effect at the next Start
@@ -117,6 +121,34 @@ procedure TAudioRecorder.SelectDevice(DeviceID: UINT);
 begin
   FSelectedDeviceID := DeviceID;
 end;
+
+procedure TAudioRecorder.SelectDeviceByName(const AName: string);
+var
+  LDevice: TAudioDevice;
+begin
+  if AName = '' then
+  begin
+    SelectDevice(WAVE_MAPPER);
+    Exit;
+  end;
+  for LDevice in GetAvailableDevices do
+    if SameText(LDevice.DeviceName, AName) then
+    begin
+      SelectDevice(LDevice.DeviceID);
+      Exit;
+    end;
+  raise Exception.CreateFmt('there is no "%s"', [AName]);
+end;
+
+procedure TAudioRecorder.GetDeviceNames(AList: TStrings);
+var
+  LDevice: TAudioDevice;
+begin
+  AList.Clear;
+  for LDevice in GetAvailableDevices do
+    AList.Add(LDevice.DeviceName);
+end;
+
 function TAudioRecorder.GetAvailableDevices: TAudioDevices;
 var
   NumDevices, i: UINT;

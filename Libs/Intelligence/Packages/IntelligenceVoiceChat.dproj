@@ -86,6 +86,7 @@
         <DCCReference Include="IcsCommonNewRun.dcp"/>
         <DCCReference Include="IcsVclNewRun.dcp"/>
         <DCCReference Include="..\Intelligence.VoiceChat.pas"/>
+        <DCCReference Include="..\Intelligence.LiveSpeechToText.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.Realtime.pas"/>
         <DCCReference Include="..\..\VoiceChat\uVoiceChat.OpenAI.pas"/>
@@ -98,6 +99,11 @@
         <DCCReference Include="..\..\Audio\uAutoVolume.pas"/>
         <DCCReference Include="..\..\Audio\uEchoFreeRecorder.pas"/>
         <DCCReference Include="..\..\SpeechToText\uAudioRecorder.pas"/>
+        <DCCReference Include="..\..\SpeechToText\uWebSocketSpeechRecognition.pas"/>
+        <DCCReference Include="..\..\SpeechToText\uBaseSpeechRecognition.pas"/>
+        <DCCReference Include="..\..\SpeechToText\uAssemblyAI.SpeechToText.pas"/>
+        <DCCReference Include="..\..\SpeechToText\uDeepGram.SpeechToText.pas"/>
+        <DCCReference Include="..\..\SpeechToText\uRevAI.SpeechToText.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

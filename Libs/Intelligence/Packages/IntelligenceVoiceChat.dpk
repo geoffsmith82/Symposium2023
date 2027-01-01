@@ -26,7 +26,7 @@ package IntelligenceVoiceChat;
 {$IMAGEBASE $400000}
 {$DEFINE RELEASE}
 {$ENDIF IMPLICITBUILDING}
-{$DESCRIPTION 'Intelligence voice chat component (runtime)'}
+{$DESCRIPTION 'Intelligence voice chat and live speech to text components (runtime)'}
 {$LIBSUFFIX AUTO}
 {$RUNONLY}
 {$IMPLICITBUILD ON}
@@ -39,6 +39,7 @@ requires
 
 contains
   Intelligence.VoiceChat in '..\Intelligence.VoiceChat.pas',
+  Intelligence.LiveSpeechToText in '..\Intelligence.LiveSpeechToText.pas',
   uVoiceChat in '..\..\VoiceChat\uVoiceChat.pas',
   uVoiceChat.Realtime in '..\..\VoiceChat\uVoiceChat.Realtime.pas',
   uVoiceChat.OpenAI in '..\..\VoiceChat\uVoiceChat.OpenAI.pas',
@@ -50,6 +51,11 @@ contains
   uAudioStream.Windows in '..\..\Audio\uAudioStream.Windows.pas',
   uAutoVolume in '..\..\Audio\uAutoVolume.pas',
   uEchoFreeRecorder in '..\..\Audio\uEchoFreeRecorder.pas',
-  uAudioRecorder in '..\..\SpeechToText\uAudioRecorder.pas';
+  uAudioRecorder in '..\..\SpeechToText\uAudioRecorder.pas',
+  uWebSocketSpeechRecognition in '..\..\SpeechToText\uWebSocketSpeechRecognition.pas',
+  uBaseSpeechRecognition in '..\..\SpeechToText\uBaseSpeechRecognition.pas',
+  uAssemblyAI.SpeechToText in '..\..\SpeechToText\uAssemblyAI.SpeechToText.pas',
+  uDeepGram.SpeechToText in '..\..\SpeechToText\uDeepGram.SpeechToText.pas',
+  uRevAI.SpeechToText in '..\..\SpeechToText\uRevAI.SpeechToText.pas';
 
 end.

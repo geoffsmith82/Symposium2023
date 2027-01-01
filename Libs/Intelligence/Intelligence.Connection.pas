@@ -88,6 +88,9 @@ type
     procedure BeginPending;
     procedure EndPending;
     procedure HandleError(AException: Exception); virtual;
+    // For a component that is still busy with what went wrong: without an
+    // OnError handler, the exception waits until it is not
+    procedure ReportProblem(const AMessage: string);
     // Call when ADone gets an EIntelligenceCancelled. Fires OnCancelled, and
     // raises it for a synchronous request, which has nothing to return.
     procedure HandleCancelled(AError: Exception; AWasAsynchronous: Boolean);
@@ -458,6 +461,29 @@ begin
     // exception handling (VCL/FMX dialog); in a console it propagates out of
     // CheckSynchronize to the caller.
     raise EIntelligenceError.Create(AException.Message);
+end;
+
+procedure TIntelligenceComponent.ReportProblem(const AMessage: string);
+var
+  LError: EIntelligenceError;
+  LMessage: string;
+begin
+  if Assigned(OnError) then
+  begin
+    LError := EIntelligenceError.Create(AMessage);
+    try
+      OnError(Self, LError);
+    finally
+      LError.Free;
+    end;
+    Exit;
+  end;
+  LMessage := AMessage;
+  TThread.ForceQueue(nil,
+    procedure
+    begin
+      raise EIntelligenceError.Create(LMessage);
+    end);
 end;
 
 procedure TIntelligenceComponent.HandleCancelled(AError: Exception; AWasAsynchronous: Boolean);

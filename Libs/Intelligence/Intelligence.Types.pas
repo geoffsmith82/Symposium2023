@@ -30,7 +30,8 @@ type
     icImageGeneration,
     icTextToSpeech,
     icSpeechToText,
-    icDocuments // PDF files; every chat provider takes plain text files
+    icDocuments, // PDF files; every chat provider takes plain text files
+    icLiveSpeechToText
   );
   TIntelligenceCapabilities = set of TIntelligenceCapability;
 

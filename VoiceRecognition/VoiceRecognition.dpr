@@ -29,6 +29,7 @@ uses
   uEngineManager in '..\Libs\uEngineManager.pas',
   BubbleText in '..\Libs\Bubble\BubbleText.pas',
   uAudioRecorder in '..\Libs\SpeechToText\uAudioRecorder.pas',
+  uWebSocketSpeechRecognition in '..\Libs\SpeechToText\uWebSocketSpeechRecognition.pas',
   uRevAI.SpeechToText in '..\Libs\SpeechToText\uRevAI.SpeechToText.pas',
   uAttributes in '..\Libs\LLM\uAttributes.pas',
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',

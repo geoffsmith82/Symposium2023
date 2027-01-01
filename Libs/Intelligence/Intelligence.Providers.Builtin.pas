@@ -127,6 +127,12 @@ begin
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 
+  // --- Live speech to text only. Intelligence.LiveSpeechToText has the classes
+  // behind these, as they need the ICS library ---
+  RegisterKeyOnlyProvider('Deepgram', 'deepgram_key', '', [icLiveSpeechToText], nil);
+  RegisterKeyOnlyProvider('AssemblyAI', 'assemblyai_key', '', [icLiveSpeechToText], nil);
+  RegisterKeyOnlyProvider('RevAI', 'revai_key', '', [icLiveSpeechToText], nil);
+
   // --- Microsoft Cognitive Speech (TTS + STT; Region selects the endpoint) ---
   LInfo := Default(TIntelligenceProviderInfo);
   LInfo.Name := 'MicrosoftSpeech';

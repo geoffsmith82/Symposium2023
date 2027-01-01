@@ -77,10 +77,8 @@ type
     function RequireClass: TVoiceChatClass;
     function CreateSession: TBaseVoiceChat;
     procedure AddFunctions(ARegistry: TFunctionRegistry);
-    procedure SelectMicrophone;
     procedure StartMicrophone;
     procedure StopMicrophone;
-    procedure ReportProblem(const AMessage: string);
     procedure MicrophoneAudio(Sender: TObject; Data: TMemoryStream);
     procedure SessionConnected(Sender: TObject);
     procedure SessionDisconnected(Sender: TObject);
@@ -158,7 +156,6 @@ type
 implementation
 
 uses
-  Winapi.MMSystem,
   System.JSON,
   System.Generics.Defaults,
   uAudioRecorder,
@@ -368,24 +365,6 @@ end;
 
 { --- Microphone --- }
 
-procedure TIntelligenceVoiceChat.SelectMicrophone;
-var
-  LDevice: TAudioDevice;
-begin
-  if FMicrophone = '' then
-  begin
-    FRecorder.SelectDevice(WAVE_MAPPER);
-    Exit;
-  end;
-  for LDevice in FRecorder.GetAvailableDevices do
-    if SameText(LDevice.DeviceName, FMicrophone) then
-    begin
-      FRecorder.SelectDevice(LDevice.DeviceID);
-      Exit;
-    end;
-  raise EIntelligenceError.CreateFmt('there is no "%s"', [FMicrophone]);
-end;
-
 procedure TIntelligenceVoiceChat.StartMicrophone;
 begin
   StopMicrophone;
@@ -395,7 +374,7 @@ begin
       FRecorder := TEchoFreeRecorder.Create;
       FRecorder.OnAudioData := MicrophoneAudio;
     end;
-    SelectMicrophone;
+    FRecorder.SelectDeviceByName(FMicrophone);
     FRecorder.SampleRate := FSession.SampleRate;
     FVolume := TAutoVolume.Create;
     FRecorder.Start;
@@ -442,31 +421,6 @@ begin
 end;
 
 { --- What the session reports --- }
-
-// The session is not finished with what it was doing, so without a handler the
-// exception has to wait until it is
-procedure TIntelligenceVoiceChat.ReportProblem(const AMessage: string);
-var
-  LError: EIntelligenceError;
-  LMessage: string;
-begin
-  if Assigned(OnError) then
-  begin
-    LError := EIntelligenceError.Create(AMessage);
-    try
-      OnError(Self, LError);
-    finally
-      LError.Free;
-    end;
-    Exit;
-  end;
-  LMessage := AMessage;
-  TThread.ForceQueue(nil,
-    procedure
-    begin
-      raise EIntelligenceError.Create(LMessage);
-    end);
-end;
 
 procedure TIntelligenceVoiceChat.SessionConnected(Sender: TObject);
 begin
@@ -549,13 +503,10 @@ end;
 class procedure TIntelligenceVoiceChat.GetMicrophones(AList: TStrings);
 var
   LRecorder: TAudioRecorder;
-  LDevice: TAudioDevice;
 begin
-  AList.Clear;
   LRecorder := TAudioRecorder.Create;
   try
-    for LDevice in LRecorder.GetAvailableDevices do
-      AList.Add(LDevice.DeviceName);
+    LRecorder.GetDeviceNames(AList);
   finally
     LRecorder.Free;
   end;

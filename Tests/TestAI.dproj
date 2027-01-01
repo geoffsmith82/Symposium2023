@@ -203,6 +203,8 @@
         <DCCReference Include="Test.SecureWebSocket.pas"/>
         <DCCReference Include="Test.VoiceChat.pas"/>
         <DCCReference Include="Test.Intelligence.VoiceChat.pas"/>
+        <DCCReference Include="Test.Intelligence.LiveSpeechToText.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.LiveSpeechToText.pas"/>
         <DCCReference Include="..\Libs\Audio\uAudioStream.pas"/>
         <DCCReference Include="..\Libs\Audio\uAudioStream.Windows.pas"/>
         <DCCReference Include="..\Libs\Audio\uAutoVolume.pas"/>
@@ -229,6 +231,7 @@
         <DCCReference Include="..\Libs\SpeechToText\uBaseSpeechRecognition.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uDeepGram.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uAssemblyAI.SpeechToText.pas"/>
+        <DCCReference Include="..\Libs\SpeechToText\uWebSocketSpeechRecognition.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uRevAI.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\Translate\uTranslate.pas"/>
         <DCCReference Include="..\Libs\Translate\uTranslate.LanguageCodes.pas"/>

@@ -1,6 +1,7 @@
 unit Intelligence.VoiceChat.Design;
 
-// Design-time registration for TIntelligenceVoiceChat. Lives only in the
+// Design-time registration for TIntelligenceVoiceChat and
+// TIntelligenceLiveSpeechToText. Lives only in the
 // dclIntelligenceVoiceChat design package - never link into applications.
 
 interface
@@ -19,9 +20,21 @@ type
     procedure GetValues(Proc: TGetStrProc); override;
   end;
 
+  // The same for TIntelligenceLiveSpeechToText
+  TLiveSpeechListProperty = class(TStringProperty)
+  public
+    function GetAttributes: TPropertyAttributes; override;
+    procedure GetValues(Proc: TGetStrProc); override;
+  end;
+
   // Adds the units that a form with the component needs: the types of its
   // events, and the providers for its connection
   TVoiceChatSelectionEditor = class(TSelectionEditor)
+  public
+    procedure RequiresUnits(Proc: TGetStrProc); override;
+  end;
+
+  TLiveSpeechSelectionEditor = class(TSelectionEditor)
   public
     procedure RequiresUnits(Proc: TGetStrProc); override;
   end;
@@ -31,6 +44,7 @@ procedure Register;
 implementation
 
 uses
+  Intelligence.LiveSpeechToText,
   Intelligence.VoiceChat;
 
 { TVoiceChatListProperty }
@@ -64,6 +78,42 @@ begin
   end;
 end;
 
+{ TLiveSpeechListProperty }
+
+function TLiveSpeechListProperty.GetAttributes: TPropertyAttributes;
+begin
+  Result := [paValueList, paMultiSelect];
+end;
+
+procedure TLiveSpeechListProperty.GetValues(Proc: TGetStrProc);
+var
+  LSpeech: TIntelligenceLiveSpeechToText;
+  LList: TStringList;
+  LItem: string;
+begin
+  LSpeech := GetComponent(0) as TIntelligenceLiveSpeechToText;
+  LList := TStringList.Create;
+  try
+    if GetName = 'Microphone' then
+      TIntelligenceLiveSpeechToText.GetMicrophones(LList)
+    else if LSpeech.SupportsLiveSpeech then
+      LSpeech.GetModels(LList);
+    for LItem in LList do
+      Proc(LItem);
+  finally
+    LList.Free;
+  end;
+end;
+
+{ TLiveSpeechSelectionEditor }
+
+procedure TLiveSpeechSelectionEditor.RequiresUnits(Proc: TGetStrProc);
+begin
+  inherited;
+  Proc('Intelligence.Connection');
+  Proc('Intelligence.Providers.Builtin');
+end;
+
 { TVoiceChatSelectionEditor }
 
 procedure TVoiceChatSelectionEditor.RequiresUnits(Proc: TGetStrProc);
@@ -81,6 +131,11 @@ begin
   RegisterPropertyEditor(TypeInfo(string), TIntelligenceVoiceChat, 'Voice', TVoiceChatListProperty);
   RegisterPropertyEditor(TypeInfo(string), TIntelligenceVoiceChat, 'Microphone', TVoiceChatListProperty);
   RegisterSelectionEditor(TIntelligenceVoiceChat, TVoiceChatSelectionEditor);
+
+  RegisterComponents('Intelligence', [TIntelligenceLiveSpeechToText]);
+  RegisterPropertyEditor(TypeInfo(string), TIntelligenceLiveSpeechToText, 'Model', TLiveSpeechListProperty);
+  RegisterPropertyEditor(TypeInfo(string), TIntelligenceLiveSpeechToText, 'Microphone', TLiveSpeechListProperty);
+  RegisterSelectionEditor(TIntelligenceLiveSpeechToText, TLiveSpeechSelectionEditor);
 end;
 
 end.
