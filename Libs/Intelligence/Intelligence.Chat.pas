@@ -130,6 +130,7 @@ type
     FOnStructuredResponse: TIntelligenceStructuredEvent;
     FOnFunctionCall: TIntelligenceFunctionCallEvent;
     FOnLog: TIntelligenceLogEvent;
+    FOnCancelled: TNotifyEvent;
     procedure SetSystemPrompt(AValue: TStrings);
     procedure SetSettings(AValue: TIntelligenceChatSettings);
     function BuildFunctions(ALLM: TBaseLLM): TFunctionRegistry;
@@ -154,6 +155,15 @@ type
     // Blocking one-shot question; returns the assistant's reply text.
     // Always synchronous regardless of Asynchronous.
     function Ask(const AText: string): string;
+    // Stops the requests in flight: retries, and function calls still to come,
+    // included. A function that is running is not broken off. No more OnChunk
+    // or OnResponse follows. OnCancelled fires once each has stopped, usually
+    // within a fraction of a second, and Busy is False then. The question is
+    // taken out of the history again. Send and Ask that are waiting for the
+    // reply raise EIntelligenceCancelled. The provider may still charge for a
+    // request that it had started on.
+    // Call it from the main thread, or from an event of this component.
+    procedure Cancel;
     // Sends a user message with a structured-output schema; the parsed
     // instance of ASchemaClass arrives in OnStructuredResponse (freed after
     // the event returns).
@@ -225,6 +235,7 @@ type
     property OnStructuredResponse: TIntelligenceStructuredEvent read FOnStructuredResponse write FOnStructuredResponse;
     property OnFunctionCall: TIntelligenceFunctionCallEvent read FOnFunctionCall write FOnFunctionCall;
     property OnLog: TIntelligenceLogEvent read FOnLog write FOnLog;
+    property OnCancelled: TNotifyEvent read FOnCancelled write FOnCancelled;
     property OnError;
     property OnBusyChanged;
   end;
@@ -866,6 +877,9 @@ var
   LModel: string;
   LKeepHistory: Boolean;
   LServerSide: Boolean;
+  LAsync: Boolean;
+  LCostUnknown: Boolean; // stopped while the provider was at work
+  LQuestion: TIntelligenceChatMessage;
 begin
   // A shared conversation history needs strict request ordering; stateless
   // one-shots (KeepHistory=False) may overlap freely.
@@ -889,6 +903,7 @@ begin
     if not FKeepHistory then
       FHistory.Clear;
     AppendHistory('user', AText, FPendingAttachments);
+    LQuestion := FHistory.Last;
     FPendingAttachments := nil;
 
     // Copy everything the worker needs BEFORE capture. The settings live on a
@@ -912,35 +927,45 @@ begin
   LKeepHistory := FKeepHistory;
   LUsage := Default(TTokenUsage);
   LModel := LState.Settings.model;
+  LAsync := Asynchronous;
+  LCostUnknown := False;
 
   RunRequest(
     procedure // worker: only touches captured copies
     begin
       try
-        LLLM.RunWithFunctions(LState.Functions, LState.MaxToolCallDepth,
-          procedure
+        try
+          LLLM.RunWithFunctions(LState.Functions, LState.MaxToolCallDepth,
+            procedure
+            begin
+              if LStreaming then
+                LResponse := LLLM.ChatCompletionStream(LState.Settings, LState.Messages,
+                  procedure(const AChunk: string; ADone: Boolean)
+                  var
+                    LChunkCopy: string;
+                    LDoneCopy: Boolean;
+                  begin
+                    // copy const params before queue-capture
+                    LChunkCopy := AChunk;
+                    LDoneCopy := ADone;
+                    Deliver(
+                      procedure
+                      begin
+                        if Assigned(FOnChunk) then
+                          FOnChunk(Self, LChunkCopy, LDoneCopy);
+                      end,
+                      AContext); // Context reads correctly per chunk even with overlapping streams
+                  end)
+              else
+                LResponse := LLLM.ChatCompletion(LState.Settings, LState.Messages);
+            end, @LUsage);
+        except
+          on E: ELLMStopped do
           begin
-            if LStreaming then
-              LResponse := LLLM.ChatCompletionStream(LState.Settings, LState.Messages,
-                procedure(const AChunk: string; ADone: Boolean)
-                var
-                  LChunkCopy: string;
-                  LDoneCopy: Boolean;
-                begin
-                  // copy const params before queue-capture
-                  LChunkCopy := AChunk;
-                  LDoneCopy := ADone;
-                  Deliver(
-                    procedure
-                    begin
-                      if Assigned(FOnChunk) then
-                        FOnChunk(Self, LChunkCopy, LDoneCopy);
-                    end,
-                    AContext); // Context reads correctly per chunk even with overlapping streams
-                end)
-            else
-              LResponse := LLLM.ChatCompletion(LState.Settings, LState.Messages);
-          end, @LUsage);
+            LCostUnknown := E.WasSent;
+            raise;
+          end;
+        end;
       finally
         // Always runs, even when the component was destroyed mid-flight and
         // the completion below is skipped, so nothing leaks.
@@ -956,6 +981,21 @@ begin
         // One that never got a reply has used nothing
         if LUsage.Requests > 0 then
           CountUsage(LUsage, LModel, LModel);
+        if LCostUnknown then
+        begin
+          FCostKnown := False;
+          FTotalCostUnknown := True;
+        end;
+        if AError is EIntelligenceCancelled then
+        begin
+          if LKeepHistory and (FHistory.IndexOf(LQuestion) >= 0) then
+            FHistory.Remove(LQuestion);
+          if Assigned(FOnCancelled) then
+            FOnCancelled(Self);
+          if not LAsync then
+            raise EIntelligenceCancelled.Create(AError.Message);
+          Exit;
+        end;
         HandleError(AError);
         Exit;
       end;
@@ -1012,6 +1052,11 @@ end;
 procedure TIntelligenceChat.SendStructured(const AText: string; ASchemaClass: TClass; const ASchemaName: string; const AContext: TValue);
 begin
   DoExecute(AText, ASchemaClass, ASchemaName, AContext);
+end;
+
+procedure TIntelligenceChat.Cancel;
+begin
+  CancelRequests;
 end;
 
 function TIntelligenceChat.Ask(const AText: string): string;

@@ -16,6 +16,9 @@ uses
 type
   EIntelligenceError = class(Exception);
   EIntelligenceBusy = class(EIntelligenceError);
+  // The program cancelled the request. A VCL or FMX program shows no message
+  // for an EAbort that it does not handle.
+  EIntelligenceCancelled = class(EAbort);
 
   TIntelligenceCapability = (
     icChat,

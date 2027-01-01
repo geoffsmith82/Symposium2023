@@ -213,6 +213,14 @@ These fail straight away:
 - A lost connection or a timeout, because the provider may already have done the work, and would charge for it twice.
 - An answer that fails after it has started to stream.
 
+#### Cancelling and time limits
+`TIntelligenceChat.Cancel` stops the request in flight with every provider, streamed or not. Retries stop, and no more functions are called. `OnCancelled` fires when it has stopped, usually within a fraction of a second, and no `OnChunk` or `OnResponse` comes after `Cancel`. The question is taken out of the history. Synchronous calls such as `Ask` raise `EIntelligenceCancelled`.
+
+`TIntelligenceConnection.TimeLimit` is the longest a reply may take, in seconds. It covers the whole reply, with its retries and function calls. When the time is up, `OnError` gets an `ELLMTimeLimit`. At 0, the default, only a server that stays silent for a long time makes a request fail.
+
+- A function of your program that is already running is not broken off.
+- The provider may still charge for a request it had started on. Its cost is not known, so `TryGetTotalCost` returns False until `ResetUsage`.
+
 #### Token use and cost
 `TIntelligenceChat` counts tokens the same way with every provider. `LastResponse.Usage` has the latest reply, including every request it took when functions were called, and `TotalUsage` has everything since the component was created or `ResetUsage` was called.
 

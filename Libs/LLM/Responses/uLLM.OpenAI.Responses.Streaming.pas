@@ -196,7 +196,7 @@ end;
 procedure TOpenAIResponsesStream.RunBody(ABody: TJSONObject);
 var
   LHttp: THTTPClient;
-  LSend: TFunc<IHTTPResponse>;
+  LNewRequest: TFunc<IHTTPRequest>;
   LResp: IHTTPResponse;
   LReqStream: TStringStream;
   LSink: TSSEParserStream;
@@ -215,25 +215,22 @@ begin
       begin
         DispatchFrame(AEventName, AData);
       end);
-    LSend :=
-      function: IHTTPResponse
-      var
-        LReq: IHTTPRequest;
+    LNewRequest :=
+      function: IHTTPRequest
       begin
-        LReq := LHttp.GetRequest('POST', FBaseURL + FResource);
-        LReq.AddHeader(FAuthHeader.Name, FAuthHeader.Value);
-        LReq.AddHeader('Content-Type', 'application/json');
-        LReq.AddHeader('Accept', 'text/event-stream');
+        Result := LHttp.GetRequest('POST', FBaseURL + FResource);
+        Result.AddHeader(FAuthHeader.Name, FAuthHeader.Value);
+        Result.AddHeader('Content-Type', 'application/json');
+        Result.AddHeader('Accept', 'text/event-stream');
         LReqStream.Position := 0;
-        LReq.SourceStream := LReqStream;
-        // The sink parses events as the bytes arrive, and never splits a
-        // multi-byte character.
-        Result := LHttp.Execute(LReq, LSink);
+        Result.SourceStream := LReqStream;
       end;
+    // The sink parses events as the bytes arrive, and never splits a
+    // multi-byte character.
     if Assigned(FLLM) then
-      LResp := FLLM.ExecuteStream(LSink, LSend)
+      LResp := FLLM.ExecuteStream(LHttp, LSink, LNewRequest)
     else
-      LResp := LSend();
+      LResp := LHttp.Execute(LNewRequest(), LSink);
     LSink.Flush;
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
       raise EOpenAIResponsesStreamError.CreateFmt(

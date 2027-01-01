@@ -821,17 +821,14 @@ begin
         end;
       end);
 
-    LResp := ExecuteStream(LSink,
-      function: IHTTPResponse
-      var
-        LReq: IHTTPRequest;
+    LResp := ExecuteStream(LHttp, LSink,
+      function: IHTTPRequest
       begin
-        LReq := LHttp.GetRequest('POST', LUrl);
-        LReq.AddHeader('Content-Type', 'application/json');
-        LReq.AddHeader('Accept', 'text/event-stream');
+        Result := LHttp.GetRequest('POST', LUrl);
+        Result.AddHeader('Content-Type', 'application/json');
+        Result.AddHeader('Accept', 'text/event-stream');
         LReqStream.Position := 0;
-        LReq.SourceStream := LReqStream;
-        Result := LHttp.Execute(LReq, LSink);
+        Result.SourceStream := LReqStream;
       end);
     if (LResp.StatusCode < 200) or (LResp.StatusCode >= 300) then
     begin

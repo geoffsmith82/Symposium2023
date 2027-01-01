@@ -34,6 +34,7 @@ type
   protected
     FMethods: TObjectDictionary<string, TFunctionDescription>;
     FOnLog: TFunctionLogProc;
+    FBeforeCall: TProc;
     // Extracts the argument object from a provider's tool-call JSON. The base
     // handles the OpenAI dialect (arguments as a JSON-encoded string);
     // providers with a different shape override this one hook. Caller owns
@@ -64,6 +65,9 @@ type
     function GetAvailableFunctionsJSON(UseStrict: Boolean = True): TJSONArray; virtual;
     function Count: Integer;
     property OnLog: TFunctionLogProc read FOnLog write FOnLog;
+    // Runs before each function that the model calls. Raise an exception in it
+    // to prevent the call.
+    property BeforeCall: TProc read FBeforeCall write FBeforeCall;
   end;
 
   TFunctionRegistryClass = class of TFunctionRegistry;
@@ -456,6 +460,8 @@ var
   LInfo: TFunctionDescription;
   LArgs: TJSONObject;
 begin
+  if Assigned(FBeforeCall) then
+    FBeforeCall();
   FunctionName := JSONObject.GetValue<string>('name');
   if not FMethods.TryGetValue(FunctionName, LInfo) then
     raise ELLMFunctionError.Create('Function not registered');

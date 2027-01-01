@@ -150,8 +150,10 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **A failed function is an error with Gemini too** (2026-12-28) — without streaming it used to come back as the answer "Error invoking function: ...". Covered by `Tests/Test.ApiDocs.AnthropicGemini.pas`
 - [ ] Gemini without streaming gives a reply that is not JSON as the answer ("Failed to parse JSON response: ...") instead of raising an error
 - [x] **Automatic retries** (2026-12-28) — `TBaseLLM.ExecuteRequest` and `ExecuteStream` try again when a chat provider is busy (429) or has a brief fault (408, 498, 500, 502, 503, 504, 529), after the wait the provider asks for. `MaxRetries` (3) is also on `TIntelligenceConnection`. Document uploads are covered too. Covered by `Tests/Test.Retries.pas`
+- [x] **Cancelling and time limits** (2027-01-01) — `TIntelligenceChat.Cancel` and `TIntelligenceConnection.TimeLimit` work with every chat provider, streamed or not, through `TBaseLLM.RunStoppable`. Freeing a chat no longer waits for its reply, and asynchronous requests no longer leak about 650 bytes each. Covered by `Tests/Test.Cancel.pas`
+- [ ] Cancelling and time limits for the other services (embeddings, images, speech) and for listing models
 - [ ] Retries for the other services (embeddings, images, speech) and for listing models; an overload that Anthropic reports inside a stream that has already started
-- [ ] Configurable timeout in `TChatSettings` (currently hardcoded 80s/60s/180s/unset per provider)
+- [x] Configurable timeout (2027-01-01) — `TIntelligenceConnection.TimeLimit`; see "Cancelling and time limits"
 - [ ] Null-check JSON access: unguarded `GetValue<...>('usage')` in OpenAI/Anthropic, `Items[0]` without count check in OpenAI (:181), unguarded `model`/`finish_reason` in Mistral (:251-252)
 - [x] **Async surface** (2026-08-30) — the `TIntelligence*` component layer (below) runs requests on `TTask` with events marshalled to the main thread via `TThread.Queue`; sync mode (`Asynchronous := False` / `Ask` / `EmbedSync`) remains for console use. `TBaseLLM` itself stays synchronous by design (the components own the threading)
 

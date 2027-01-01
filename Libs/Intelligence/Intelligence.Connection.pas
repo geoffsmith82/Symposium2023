@@ -38,6 +38,9 @@ type
     ['{7E1B7C51-27D5-4A56-9A31-B54F1B7A2C10}']
     function IsAttached: Boolean;
     procedure Detach;
+    // The program wants no more of this request
+    procedure Cancel;
+    function IsCancelled: Boolean;
   end;
 
   TIntelligenceComponent = class(TComponent)
@@ -52,6 +55,8 @@ type
     FUserContext: TValue;
     procedure SetConnection(AValue: TIntelligenceConnection);
     function GetBusy: Boolean;
+    procedure FinishRequest(const ARequest: IIntelligenceRequestContext; AError: Exception;
+      const ADone: TProc<Exception>);
   protected
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     function RequireConnection: TIntelligenceConnection;
@@ -63,6 +68,9 @@ type
     procedure BeginPending;
     procedure EndPending;
     procedure HandleError(AException: Exception); virtual;
+    // Stops all requests in flight, as soon as they allow. ADone gets an
+    // EIntelligenceCancelled, even when the reply has just come in.
+    procedure CancelRequests;
     // Runs AWork on a background task (Asynchronous) or inline (sync).
     // Multiple requests may be in flight at once - AWork must only touch
     // state copied before the call. ADone is delivered on the main thread
@@ -110,12 +118,14 @@ type
     FGeneration: Integer;
     FMaxRetries: Integer;
     FPrices: TStrings;
+    FTimeLimit: Integer;
     FOnBeforeConnect: TNotifyEvent;
     FOnAfterConnect: TNotifyEvent;
     FOnLog: TIntelligenceLogEvent;
     FOnResolveApiKey: TIntelligenceResolveKeyEvent;
     procedure SetMaxRetries(AValue: Integer);
     procedure SetPrices(AValue: TStrings);
+    procedure SetTimeLimit(AValue: Integer);
     procedure SetProvider(const AValue: string);
     procedure SetParams(AValue: TStrings);
     procedure SetApiKeyName(const AValue: string);
@@ -174,6 +184,12 @@ type
     // How often a chat request is tried again when the provider is busy.
     // OnLog reports each one.
     property MaxRetries: Integer read FMaxRetries write SetMaxRetries default DEFAULT_MAX_RETRIES;
+    // The longest a chat reply may take, in seconds, before it fails with
+    // ELLMTimeLimit. It covers everything: retries, and the functions the model
+    // calls (one that is running is not broken off). 0 sets no limit: a
+    // request then only fails when the provider is silent for a long time,
+    // from one to five minutes depending on the provider.
+    property TimeLimit: Integer read FTimeLimit write SetTimeLimit default 0;
     // What models cost, for TIntelligenceChat.TryGetCost: one on each line, in
     // US dollars for a million tokens, as 'model=input,output,cached input,
     // cache write', such as 'gpt-5.4=2.50,15,0.25'. The last two may be left
@@ -200,11 +216,42 @@ type
   TIntelligenceRequestContext = class(TInterfacedObject, IIntelligenceRequestContext)
   private
     FAttached: Boolean;
+    FCancelled: Boolean;
   public
     constructor Create;
     function IsAttached: Boolean;
     procedure Detach;
+    procedure Cancel;
+    function IsCancelled: Boolean;
   end;
+
+threadvar
+  // Of the request that the current thread is working on
+  CurrentRequest: IIntelligenceRequestContext;
+
+// Runs AWork as part of a request, so that it can be cancelled
+procedure RunAsRequest(const AContext: IIntelligenceRequestContext; const AWork: TProc);
+var
+  LOuterRequest: IIntelligenceRequestContext;
+  LOuterCheck: TFunc<Boolean>;
+begin
+  // A function that the model calls may start a request of its own
+  LOuterRequest := CurrentRequest;
+  CurrentRequest := AContext;
+  LOuterCheck := SetRequestCancelled(nil);
+  SetRequestCancelled(
+    function: Boolean
+    begin
+      Result := AContext.IsCancelled or not AContext.IsAttached or
+        (Assigned(LOuterCheck) and LOuterCheck());
+    end);
+  try
+    AWork();
+  finally
+    SetRequestCancelled(LOuterCheck);
+    CurrentRequest := LOuterRequest;
+  end;
+end;
 
 { TIntelligenceRequestContext }
 
@@ -222,6 +269,16 @@ end;
 procedure TIntelligenceRequestContext.Detach;
 begin
   FAttached := False;
+end;
+
+procedure TIntelligenceRequestContext.Cancel;
+begin
+  FCancelled := True;
+end;
+
+function TIntelligenceRequestContext.IsCancelled: Boolean;
+begin
+  Result := FCancelled;
 end;
 
 { TIntelligenceComponent }
@@ -339,25 +396,36 @@ begin
     raise EIntelligenceError.Create(AException.Message);
 end;
 
+procedure TIntelligenceComponent.CancelRequests;
+var
+  LContext: IIntelligenceRequestContext;
+begin
+  for LContext in FActiveContexts do
+    LContext.Cancel;
+end;
+
 procedure TIntelligenceComponent.Deliver(const AProc: TProc);
 var
   LContext: IIntelligenceRequestContext;
 begin
+  LContext := CurrentRequest;
   if not FAsynchronous then
   begin
-    AProc();
+    if not Assigned(LContext) or not LContext.IsCancelled then
+      AProc();
     Exit;
   end;
   // Capture a live per-request context so a destroyed component silences
   // the closure (the destructor detaches every context in the list)
-  if FActiveContexts.Count > 0 then
-    LContext := FActiveContexts.Last
-  else
-    LContext := TIntelligenceRequestContext.Create;
+  if not Assigned(LContext) then
+    if FActiveContexts.Count > 0 then
+      LContext := FActiveContexts.Last
+    else
+      LContext := TIntelligenceRequestContext.Create;
   TThread.Queue(nil,
     procedure
     begin
-      if LContext.IsAttached then
+      if LContext.IsAttached and not LContext.IsCancelled then
         AProc();
     end);
 end;
@@ -377,54 +445,68 @@ begin
   RunRequest(AWork, ADone, TValue.Empty);
 end;
 
+procedure TIntelligenceComponent.FinishRequest(const ARequest: IIntelligenceRequestContext;
+  AError: Exception; const ADone: TProc<Exception>);
+var
+  LCancelled: Exception;
+begin
+  EndPending;
+  FActiveContexts.Remove(ARequest);
+  if not ARequest.IsCancelled then
+  begin
+    ADone(AError);
+    Exit;
+  end;
+  LCancelled := EIntelligenceCancelled.Create('The request was cancelled');
+  try
+    ADone(LCancelled);
+  finally
+    LCancelled.Free;
+  end;
+end;
+
 procedure TIntelligenceComponent.RunRequest(const AWork: TProc; const ADone: TProc<Exception>; const AContext: TValue);
 var
   LContext: IIntelligenceRequestContext;
   LTask: ITask;
+  LError: Exception;
 begin
   FUserContext := AContext;
+  LContext := TIntelligenceRequestContext.Create;
+  FActiveContexts.Add(LContext);
+  BeginPending;
 
   if not FAsynchronous then
   begin
-    BeginPending;
+    LError := nil;
     try
-      AWork();
+      RunAsRequest(LContext, AWork);
     except
       on E: Exception do
-      begin
-        EndPending;
-        ADone(E);
-        Exit;
-      end;
+        LError := Exception(AcquireExceptionObject);
     end;
-    EndPending;
-    ADone(nil);
+    try
+      FinishRequest(LContext, LError, ADone);
+    finally
+      LError.Free;
+    end;
     Exit;
   end;
 
-  BeginPending;
-  LContext := TIntelligenceRequestContext.Create;
-  FActiveContexts.Add(LContext);
   LTask := TTask.Run(
     procedure
     var
       LError: Exception;
     begin
       LError := nil;
-      // The destructor waits for this thread, so stop waiting for a busy
-      // provider once the component is on its way out
-      SetRetryCancelled(
-        function: Boolean
-        begin
-          Result := not LContext.IsAttached;
-        end);
+      // The destructor waits for this thread. RunAsRequest also stops it when
+      // the component is on its way out.
       try
-        AWork();
+        RunAsRequest(LContext, AWork);
       except
         on E: Exception do
           LError := Exception(AcquireExceptionObject);
       end;
-      SetRetryCancelled(nil);
       TThread.Queue(nil,
         procedure
         begin
@@ -435,13 +517,12 @@ begin
               // this request was started with (deliveries are serialized on
               // the main thread, so this is race-free)
               FUserContext := AContext;
-              EndPending;
-              FActiveContexts.Remove(LContext);
               FTasks.Remove(LTask);
-              ADone(LError);
+              FinishRequest(LContext, LError, ADone);
             end;
           finally
             LError.Free;
+            LTask := nil; // it holds this procedure, which holds it
           end;
         end);
     end);
@@ -643,6 +724,7 @@ begin
     Inc(FGeneration);
     FLLM := LInfo.ChatFactory(LKey, LResolved);
     FLLM.MaxRetries := FMaxRetries;
+    FLLM.TimeLimit := FTimeLimit;
     FLLM.OnLog :=
       procedure(inLog: string)
       begin
@@ -653,6 +735,13 @@ begin
   finally
     LResolved.Free;
   end;
+end;
+
+procedure TIntelligenceConnection.SetTimeLimit(AValue: Integer);
+begin
+  FTimeLimit := AValue;
+  if Assigned(FLLM) then
+    FLLM.TimeLimit := AValue;
 end;
 
 procedure TIntelligenceConnection.SetPrices(AValue: TStrings);
