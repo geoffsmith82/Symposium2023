@@ -84,11 +84,13 @@ type
     [Test] procedure Empty_Values_Are_Removed_From_The_File;
     [Test] procedure Names_With_Dots_And_Brackets_Work;
     [Test] procedure Keys_Are_Not_Readable_In_The_File;
+    [Test] procedure Keys_For_The_Whole_Machine_Are_Locked_To_The_User;
   end;
 
 implementation
 
 uses
+  Winapi.Windows,
   System.JSON,
   System.IOUtils,
   System.Diagnostics,
@@ -114,6 +116,14 @@ type
   protected
     function StoreFileName: string; override;
   end;
+
+  TCryptBlob = record
+    Size: Cardinal;
+    Data: PByte;
+  end;
+
+function CryptProtectData(const AIn: TCryptBlob; ADescription: PChar; AEntropy, AReserved, APrompt: Pointer;
+  AFlags: Cardinal; out AOut: TCryptBlob): BOOL; stdcall; external 'Crypt32.dll';
 
 function TScratchKeyStore.StoreFileName: string;
 begin
@@ -683,6 +693,76 @@ begin
   finally
     LStore.Free;
   end;
+end;
+
+// As the key store encrypted before: any user of the computer could decrypt it
+function EncryptForMachine(const AText: string): string;
+var
+  LText, LData: TBytes;
+  LIn, LOut: TCryptBlob;
+begin
+  LText := TEncoding.UTF8.GetBytes(AText);
+  LIn.Size := Length(LText);
+  LIn.Data := PByte(LText);
+  if not CryptProtectData(LIn, nil, nil, nil, nil, 4, LOut) then
+    RaiseLastOSError;
+  SetLength(LData, LOut.Size);
+  Move(LOut.Data^, LData[0], LOut.Size);
+  LocalFree(HLOCAL(LOut.Data));
+  Result := TNetEncoding.Base64String.EncodeBytesToString(LData);
+end;
+
+// The flags that an encrypted value was made with
+function FlagsOf(const AStored: string): Cardinal;
+begin
+  Result := PCardinal(@TNetEncoding.Base64String.DecodeStringToBytes(AStored)[40])^;
+end;
+
+procedure TKeyStoreFileTests.Keys_For_The_Whole_Machine_Are_Locked_To_The_User;
+var
+  LStore: TScratchKeyStore;
+  LFile: TJSONObject;
+  LOld, LBroken, LText: string;
+begin
+  LOld := EncryptForMachine('secret one');
+  Assert.AreEqual<Cardinal>(4, FlagsOf(LOld) and 4);
+  LBroken := LOld.Substring(0, LOld.Length - 24) + 'AAAAAAAAAAAAAAAAAAAAAAAA';
+  LFile := TJSONObject.Create;
+  try
+    LFile.AddPair('k', LOld);
+    LFile.AddPair('never.read', EncryptForMachine('zw'#$00E9'i'));
+    LFile.AddPair('broken', LBroken);
+    LFile.AddPair('s', 'australiaeast');
+    TFile.WriteAllText(FFileName, LFile.ToJSON);
+  finally
+    LFile.Free;
+  end;
+  LStore := TScratchKeyStore.Create;
+  try
+    LStore.FileName := FFileName;
+    Assert.AreEqual('secret one', LStore.LoadApiKey('k'));
+    Assert.AreEqual<Cardinal>(0, FlagsOf(LStore.LoadSetting('k')) and 4, 'the key that was read');
+    Assert.AreEqual<Cardinal>(0, FlagsOf(LStore.LoadSetting('never.read')) and 4, 'the other key');
+    Assert.AreEqual('secret one', LStore.LoadApiKey('k'));
+    Assert.AreEqual('zw'#$00E9'i', LStore.LoadApiKey('never.read'));
+    Assert.AreEqual(LBroken, LStore.LoadSetting('broken'), 'what cannot be decrypted is left alone');
+    Assert.AreEqual('australiaeast', LStore.LoadSetting('s'));
+    Assert.IsFalse(TFile.Exists(FFileName + '.new'));
+  finally
+    LStore.Free;
+  end;
+  LText := TFile.ReadAllText(FFileName);
+  LStore := TScratchKeyStore.Create;
+  try
+    LStore.FileName := FFileName;
+    Assert.AreEqual('secret one', LStore.LoadApiKey('k'));
+    LStore.SaveApiKey('k2', 'new');
+    Assert.AreEqual<Cardinal>(0, FlagsOf(LStore.LoadSetting('k2')) and 4, 'a new key');
+    LStore.SaveApiKey('k2', '');
+  finally
+    LStore.Free;
+  end;
+  Assert.AreEqual(LText, TFile.ReadAllText(FFileName), 'converted once only');
 end;
 
 initialization

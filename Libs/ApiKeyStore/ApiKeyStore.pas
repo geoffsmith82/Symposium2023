@@ -9,6 +9,7 @@ type
   TApiKeyStore = class
   private
     class var FInstance: TApiKeyStore;
+  protected
     constructor Create; virtual;
     destructor Destroy; override;
     class destructor Destroy;

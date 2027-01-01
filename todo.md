@@ -109,6 +109,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **ApiKeyStore round-trip tests** (2026-08-29) — encrypted key + setting round-trips through the platform store with throwaway names
 - [x] **ApiKeyStore on every platform** (2027-01-01): compiles with Delphi 12 and 13 for all nine platforms. Saved in one process and read in another on Windows, macOS (arm64 and x64), the iOS simulator and Ubuntu. Linux had no store, Android did not compile, and iOS did not compile with Delphi 13
 - [x] **Keys encrypted on Linux** (2027-01-01): AES-256-GCM, with a secret from the desktop keyring or a passphrase. Both were run on Ubuntu 26.04 and on 24.04 in WSL, with GNOME Keyring
+- [x] **Keys locked to the user and the computer** (2027-01-01): Windows encrypts for the user instead of the whole computer, and converts older keys. Linux uses systemd 256 or later when it is there, run on Ubuntu 26.04
 - [ ] Run the Linux keyring part with KWallet
 - [ ] Run ApiKeyStore on a real Android device or emulator, and on a real iPhone
 - [ ] Add tests for untested providers (X.AI, OpenRouter, HuggingFace, Replicate) and untested subsystems (STT ×11, TTS ×12, Embeddings ×4)

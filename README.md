@@ -333,16 +333,19 @@ A blank means the feature is not implemented in this project. The provider itsel
 
 | Platform | Where | Notes |
 |----------|-------|-------|
-| Windows | `ApiKeys.json` in Documents | Encrypted by Windows (DPAPI) for this computer |
+| Windows | `ApiKeys.json` in Documents | Encrypted by Windows (DPAPI) for your user. Keys that older versions encrypted for every user of the computer are converted when a key is read |
 | macOS | The keychain | Sign the app with a fixed identity, or macOS asks for permission after each build |
 | iOS | The keychain | The app must be signed with a provisioning profile, or iOS refuses it (-34018) |
 | Android | `ApiKeys.json` in the app's own folder | Encrypted with a key in the Android Keystore. **Testing needed:** this builds, but has not been run on a device yet |
-| Linux | `~/.config/DelphiApiKeyStore/ApiKeys.json` | Encrypted with a secret from the desktop keyring, or with your passphrase. See below |
+| Linux | `~/.config/DelphiApiKeyStore/ApiKeys.json` | Encrypted for this computer and your user, or with the desktop keyring or a passphrase. See below |
 
 On Linux, the first of these that is available is used:
-  1. The desktop keyring (GNOME Keyring or KWallet), which needs `libsecret` and OpenSSL. This has been tested with GNOME Keyring, but not with KWallet yet.
-  2. A passphrase in the `APIKEYSTORE_PASSPHRASE` environment variable, for servers and containers. This needs OpenSSL. If you lose the passphrase, you have to enter the keys again.
-  3. Neither: the keys are **not encrypted**, but only your own user can read the file. `TApiKeyStore.GetInstance.EncryptsKeys` is then False, so a program can warn about it. Each key is encrypted the next time it is read with a keyring or passphrase available.
+  1. systemd 256 or later (Ubuntu 26.04 has it, 24.04 does not) locks the keys to this computer and your user. Nobody has to enter anything, and it also works for services. If the computer is reinstalled, you have to enter the keys again. This needs OpenSSL.
+  2. The desktop keyring (GNOME Keyring or KWallet), which needs `libsecret` and OpenSSL. This has been tested with GNOME Keyring, but not with KWallet yet.
+  3. A passphrase in the `APIKEYSTORE_PASSPHRASE` environment variable, for servers and containers. This needs OpenSSL. If you lose the passphrase, you have to enter the keys again.
+  4. None of these: the keys are **not encrypted**, but only your own user can read the file. `TApiKeyStore.GetInstance.EncryptsKeys` is then False, so a program can warn about it. Each key is encrypted the next time it is read with one of these available.
+
+For a file that has to work on more than one computer, set `TLinuxApiKeyStore.SharedBetweenComputers` to True and use a passphrase.
 
 ## Questions about code and how to set things up
   - Please feel free to raise issues about any questions you have about the code.  I know there is a lot to this project and lots to setup, so I would like to improve the documentation to make it easy for everyone to use all the parts of this project.

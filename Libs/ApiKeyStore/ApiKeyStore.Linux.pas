@@ -14,11 +14,13 @@ type
   // The keys are in a file that only the user may read, each encrypted with
   // AES-256-GCM. The secret for that comes from the first of these there is:
   //
-  // 1. The keyring of the desktop (GNOME Keyring, KWallet), through libsecret.
-  // 2. A passphrase, from the environment variable APIKEYSTORE_PASSPHRASE or
+  // 1. This computer: systemd 256 or later locks it to the computer AND the
+  //    user. It asks nothing, and works for services too.
+  // 2. The keyring of the desktop (GNOME Keyring, KWallet), through libsecret.
+  // 3. A passphrase, from the environment variable APIKEYSTORE_PASSPHRASE or
   //    the Passphrase property. For servers and containers.
   //
-  // With neither, the keys are NOT encrypted, as with ssh and the AWS command
+  // With none of them, the keys are NOT encrypted, as with ssh and the AWS command
   // line: EncryptsKeys is then False, so that a program can warn about it. Keys
   // saved that way are encrypted when they are read and a secret is there.
   //
@@ -26,13 +28,22 @@ type
   TLinuxApiKeyStore = class(TJSONFileKeyStore)
   private
     class var FPassphrase: string;
+    class var FShared: Boolean;
   private
+    FLockDepth: Integer;
+    FLockFile: THandle;
+    FMachineSecret: TBytes;
+    FMachineFailed: Boolean;
     FKeyringSecret: TBytes;
     FKeyringFailed: Boolean;
     FDerivedKey, FDerivedSalt: TBytes;
     FDerivedFrom: string;
     class function GetPassphrase: string; static;
     function FindEntry(const APrefix: string): string;
+    procedure EnsureFolder;
+    procedure Lock;
+    procedure Unlock;
+    function MachineSecret(ACanCreate: Boolean): TBytes;
     function KeyringSecret(ACanCreate: Boolean): TBytes;
     function PassphraseKey(const ASalt: TBytes): TBytes;
   protected
@@ -44,9 +55,13 @@ type
     procedure SaveApiKey(const Name, ApiKey: string); override;
     function LoadApiKey(const Name: string): string; override;
     procedure SaveSetting(const Name, Value: string); override;
+    function LoadSetting(const Name: string): string; override;
     function EncryptsKeys: Boolean; override;
     // For a program that asks the user for it. Set it before the first key is read.
     class property Passphrase: string read GetPassphrase write FPassphrase;
+    // True for a file that has to work on more than one computer: new keys are
+    // then not locked to this one. Set it before the first key is used.
+    class property SharedBetweenComputers: Boolean read FShared write FShared;
   end;
 
 {$ENDIF}
@@ -59,20 +74,33 @@ uses
   System.IOUtils,
   System.JSON,
   System.NetEncoding,
-  Posix.SysStat;
+  Posix.Base,
+  Posix.Fcntl,
+  Posix.SysSocket,
+  Posix.SysStat,
+  Posix.SysTime,
+  Posix.SysUn,
+  Posix.Unistd;
 
 const
   ONLY_USER_FILE = S_IRUSR or S_IWUSR;
   ONLY_USER_FOLDER = ONLY_USER_FILE or S_IXUSR;
   PASSPHRASE_VARIABLE = 'APIKEYSTORE_PASSPHRASE';
   // In front of an encrypted key in the file: where its secret is
+  BY_MACHINE = 'enc:machine:';
   BY_KEYRING = 'enc:keyring:';
   BY_PASSPHRASE = 'enc:passphrase:';
+  // The entry in the file with the secret for BY_MACHINE, itself encrypted by systemd
+  MACHINE_ENTRY = '(secret locked to this computer)';
   KEY_SIZE = 32;
   IV_SIZE = 12;
   TAG_SIZE = 16;
   SALT_SIZE = 16;
   PBKDF2_ROUNDS = 600000;
+
+resourcestring
+  NOT_THIS_MACHINE = 'The API keys in "%s" are locked to another computer or user, or systemd on this ' +
+    'computer cannot unlock them. To use this computer, rename the file and enter the keys again.';
 
 function Encode(const ABytes: TBytes): string;
 begin
@@ -226,6 +254,104 @@ begin
     AText := nil;
 end;
 
+{ systemd }
+
+function flock(AFile, AOperation: Integer): Integer; cdecl; external libc name _PU + 'flock';
+
+type
+  // The service of systemd that encrypts with a key only root can read, and with
+  // the TPM chip if there is one. In the scope of a user, the result can only be
+  // decrypted by that user, on that computer.
+  TMachineLock = record
+  private
+    // The value AResult of the answer, or '' when there is no such service or it refused
+    class function Call(const AMethod, AParam, AValue, AResult: string): string; static;
+  public
+    class function Encrypt(const ASecret: TBytes): string; static;
+    class function Decrypt(const ABlob: string): TBytes; static;
+  end;
+
+class function TMachineLock.Call(const AMethod, AParam, AValue, AResult: string): string;
+const
+  SERVICE: UTF8String = '/run/systemd/io.systemd.Credentials';
+  NO_SIGNAL = $4000; // MSG_NOSIGNAL: an error, not the end of the program
+  MAX_ANSWER = 1024 * 1024;
+var
+  LSocket, LCount, LSent: Integer;
+  LAddress: sockaddr_un;
+  LTimeout: timeval;
+  LRequest, LParams: TJSONObject;
+  LData, LAnswer: TBytes;
+  LBuffer: array[0..4095] of Byte;
+  LValue: TJSONValue;
+begin
+  Result := '';
+  LSocket := socket(AF_UNIX, SOCK_STREAM, 0);
+  if LSocket < 0 then
+    Exit;
+  try
+    LTimeout := Default(timeval);
+    LTimeout.tv_sec := 15; // a TPM chip can take a second or two
+    setsockopt(LSocket, SOL_SOCKET, SO_RCVTIMEO, LTimeout, SizeOf(LTimeout));
+    setsockopt(LSocket, SOL_SOCKET, SO_SNDTIMEO, LTimeout, SizeOf(LTimeout));
+    LAddress := Default(sockaddr_un);
+    LAddress.sun_family := AF_UNIX;
+    Move(SERVICE[1], LAddress.sun_path, Length(SERVICE));
+    if connect(LSocket, Psockaddr(@LAddress)^, SizeOf(LAddress)) <> 0 then
+      Exit;
+
+    // Varlink: a JSON object with a zero byte after it
+    LRequest := TJSONObject.Create;
+    try
+      LRequest.AddPair('method', 'io.systemd.Credentials.' + AMethod);
+      LParams := TJSONObject.Create;
+      LRequest.AddPair('parameters', LParams);
+      LParams.AddPair('name', 'DelphiApiKeyStore');
+      LParams.AddPair(AParam, AValue);
+      LParams.AddPair('scope', 'user');
+      LData := TEncoding.UTF8.GetBytes(LRequest.ToJSON + #0);
+    finally
+      LRequest.Free;
+    end;
+    LSent := 0;
+    while LSent < Length(LData) do
+    begin
+      LCount := send(LSocket, LData[LSent], Length(LData) - LSent, NO_SIGNAL);
+      if LCount <= 0 then
+        Exit;
+      Inc(LSent, LCount);
+    end;
+    repeat
+      LCount := recv(LSocket, LBuffer, SizeOf(LBuffer), 0);
+      if (LCount <= 0) or (Length(LAnswer) > MAX_ANSWER) then
+        Exit;
+      SetLength(LAnswer, Length(LAnswer) + LCount);
+      Move(LBuffer, LAnswer[Length(LAnswer) - LCount], LCount);
+    until LAnswer[High(LAnswer)] = 0;
+  finally
+    __close(LSocket);
+  end;
+  SetLength(LAnswer, Length(LAnswer) - 1);
+  LValue := TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(LAnswer));
+  try
+    if (LValue = nil) or (LValue.FindValue('error') <> nil) or
+      not LValue.TryGetValue<string>('parameters.' + AResult, Result) then
+      Result := '';
+  finally
+    LValue.Free;
+  end;
+end;
+
+class function TMachineLock.Encrypt(const ASecret: TBytes): string;
+begin
+  Result := Call('Encrypt', 'data', Encode(ASecret), 'blob');
+end;
+
+class function TMachineLock.Decrypt(const ABlob: string): TBytes;
+begin
+  Result := Decode(Call('Decrypt', 'blob', ABlob, 'data'));
+end;
+
 { libsecret }
 
 type
@@ -374,11 +500,9 @@ begin
   Result := TPath.Combine(TPath.Combine(Result, 'DelphiApiKeyStore'), 'ApiKeys.json');
 end;
 
-procedure TLinuxApiKeyStore.WriteStore(const AText: string);
+procedure TLinuxApiKeyStore.EnsureFolder;
 var
-  LFolder, LNewFile: string;
-  LHandle: THandle;
-  LBytes: TBytes;
+  LFolder: string;
 begin
   LFolder := TPath.GetDirectoryName(StoreFileName);
   if not TDirectory.Exists(LFolder) then
@@ -386,6 +510,40 @@ begin
     ForceDirectories(LFolder);
     chmod(PAnsiChar(UTF8String(LFolder)), ONLY_USER_FOLDER);
   end;
+end;
+
+// Against other threads, and other programs that use the same file
+procedure TLinuxApiKeyStore.Lock;
+const
+  LOCK_EX = 2;
+  CLOSE_ON_EXEC = $80000; // O_CLOEXEC: a program started by this one must not keep the lock
+begin
+  TMonitor.Enter(Self);
+  Inc(FLockDepth);
+  if FLockDepth > 1 then
+    Exit;
+  // Without the folder there is nothing to read, and the lock is not needed
+  FLockFile := THandle(__open(PAnsiChar(UTF8String(StoreFileName + '.lock')),
+    O_CREAT or O_RDWR or CLOSE_ON_EXEC, ONLY_USER_FILE));
+  if Integer(FLockFile) >= 0 then
+    flock(FLockFile, LOCK_EX);
+end;
+
+procedure TLinuxApiKeyStore.Unlock;
+begin
+  Dec(FLockDepth);
+  if (FLockDepth = 0) and (Integer(FLockFile) >= 0) then
+    __close(FLockFile); // unlocks it
+  TMonitor.Exit(Self);
+end;
+
+procedure TLinuxApiKeyStore.WriteStore(const AText: string);
+var
+  LNewFile: string;
+  LHandle: THandle;
+  LBytes: TBytes;
+begin
+  EnsureFolder;
   // Nobody else can read it at any moment, and the old file is there until the
   // new one is complete
   LNewFile := StoreFileName + '.new';
@@ -420,6 +578,37 @@ begin
   finally
     LStore.Free;
   end;
+end;
+
+// Empty when systemd cannot do it, or the file is from another computer or user.
+// The secret in the file is never replaced: the keys need it.
+function TLinuxApiKeyStore.MachineSecret(ACanCreate: Boolean): TBytes;
+var
+  LBlob: string;
+begin
+  if (FMachineSecret <> nil) or FMachineFailed then
+    Exit(FMachineSecret);
+  Result := nil;
+  if not TOpenSSL.Load then
+    Exit;
+  LBlob := inherited LoadSetting(MACHINE_ENTRY);
+  if LBlob.IsEmpty then
+  begin
+    if not ACanCreate then
+      Exit;
+    LBlob := TMachineLock.Encrypt(TOpenSSL.Random(KEY_SIZE));
+    // Saved only when it can be decrypted
+    if not LBlob.IsEmpty and (Length(TMachineLock.Decrypt(LBlob)) = KEY_SIZE) then
+      inherited SaveSetting(MACHINE_ENTRY, LBlob)
+    else
+      LBlob := '';
+  end;
+  if not LBlob.IsEmpty then
+    Result := TMachineLock.Decrypt(LBlob);
+  if Length(Result) <> KEY_SIZE then
+    Result := nil;
+  FMachineSecret := Result;
+  FMachineFailed := Result = nil;
 end;
 
 // Empty when there is no keyring to use. A new secret is only made when
@@ -474,6 +663,12 @@ var
   LSecret, LSalt: TBytes;
   LOther: string;
 begin
+  if not SharedBetweenComputers then
+  begin
+    LSecret := MachineSecret(True);
+    if LSecret <> nil then
+      Exit(BY_MACHINE + Encode(TOpenSSL.Encrypt(LSecret, TEncoding.UTF8.GetBytes(AKey))));
+  end;
   LSecret := KeyringSecret(FindEntry(BY_KEYRING).IsEmpty);
   if LSecret <> nil then
     Exit(BY_KEYRING + Encode(TOpenSSL.Encrypt(LSecret, TEncoding.UTF8.GetBytes(AKey))));
@@ -498,6 +693,8 @@ begin
   // Never a readable key next to encrypted ones: nobody would expect that
   if not LOther.IsEmpty then
     PassphraseKey(nil); // raises
+  if not FindEntry(BY_MACHINE).IsEmpty then
+    raise EApiKeyStoreException.CreateFmt(NOT_THIS_MACHINE, [StoreFileName]);
   if not FindEntry(BY_KEYRING).IsEmpty then
     raise EApiKeyStoreException.Create('The other API keys are encrypted with the keyring of the desktop, ' +
       'which cannot be used now, so nothing was saved.');
@@ -508,7 +705,15 @@ function TLinuxApiKeyStore.DecryptKey(const AStored: string): string;
 var
   LData, LSecret, LText: TBytes;
 begin
-  if AStored.StartsWith(BY_KEYRING) then
+  if AStored.StartsWith(BY_MACHINE) then
+  begin
+    LSecret := MachineSecret(False);
+    if (LSecret = nil) or
+      not TOpenSSL.Decrypt(LSecret, Decode(AStored.Substring(Length(BY_MACHINE))), LText) then
+      raise EApiKeyStoreException.CreateFmt(NOT_THIS_MACHINE, [StoreFileName]);
+    Result := TEncoding.UTF8.GetString(LText);
+  end
+  else if AStored.StartsWith(BY_KEYRING) then
   begin
     LSecret := KeyringSecret(False);
     if LSecret = nil then
@@ -534,18 +739,20 @@ end;
 
 procedure TLinuxApiKeyStore.SaveApiKey(const Name, ApiKey: string);
 begin
-  TMonitor.Enter(Self);
+  EnsureFolder;
+  Lock;
   try
+    FMachineFailed := False;
     FKeyringFailed := False; // a save is a deliberate act: worth asking again
     inherited;
   finally
-    TMonitor.Exit(Self);
+    Unlock;
   end;
 end;
 
 function TLinuxApiKeyStore.LoadApiKey(const Name: string): string;
 begin
-  TMonitor.Enter(Self);
+  Lock;
   try
     Result := inherited LoadApiKey(Name);
     // Saved when there was nothing to encrypt it with, and now there is
@@ -556,28 +763,41 @@ begin
         // The key was read, and that is what was asked
       end;
   finally
-    TMonitor.Exit(Self);
+    Unlock;
   end;
 end;
 
 procedure TLinuxApiKeyStore.SaveSetting(const Name, Value: string);
 begin
-  TMonitor.Enter(Self);
+  EnsureFolder;
+  Lock;
   try
     inherited;
   finally
-    TMonitor.Exit(Self);
+    Unlock;
+  end;
+end;
+
+function TLinuxApiKeyStore.LoadSetting(const Name: string): string;
+begin
+  Lock;
+  try
+    Result := inherited LoadSetting(Name);
+  finally
+    Unlock;
   end;
 end;
 
 function TLinuxApiKeyStore.EncryptsKeys: Boolean;
 begin
-  TMonitor.Enter(Self);
+  EnsureFolder;
+  Lock;
   try
-    Result := (KeyringSecret(FindEntry(BY_KEYRING).IsEmpty) <> nil) or
+    Result := (not SharedBetweenComputers and (MachineSecret(True) <> nil)) or
+      (KeyringSecret(FindEntry(BY_KEYRING).IsEmpty) <> nil) or
       (not Passphrase.IsEmpty and TOpenSSL.Load);
   finally
-    TMonitor.Exit(Self);
+    Unlock;
   end;
 end;
 
