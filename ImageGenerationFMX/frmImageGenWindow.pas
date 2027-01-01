@@ -111,6 +111,8 @@ uses
 
 {------------------------------------------------------------------------------}
 procedure TfrmImageGenerator.FormCreate(Sender: TObject);
+var
+  LError: string;
 begin
   // --- same init as VCL, just FMX controls under the hood ---
   ImageWidth := 1024;
@@ -119,7 +121,20 @@ begin
   FApiKeyStore := TApiKeyStore.GetInstance;
 
   // OpenAI
-  FOpenAI := TImageGenerationOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
+  try
+    FOpenAI := TImageGenerationOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
+  except
+    on E: Exception do
+    begin
+      // The keys cannot be read. Say so once the window is there: an exception
+      // here would leave the program without one
+      LError := E.Message;
+      TThread.ForceQueue(nil, procedure begin ShowMessage(LError); end);
+      FOpenAI := TImageGenerationOpenAI.Create('');
+      AddModels(FOpenAI, 'OpenAI');
+      Exit;
+    end;
+  end;
   AddModels(FOpenAI, 'OpenAI');
 
   if not FApiKeyStore.LoadApiKey('Replicate_APIKey').IsEmpty then

@@ -23,6 +23,9 @@ uses
   Macapi.Foundation;
   {$ENDIF}
 
+const
+  errSecItemNotFound = -25300;
+
 type
   TKeychain = record
   private
@@ -30,14 +33,11 @@ type
     class function GetValueQuery(const AUserName, AServiceName: string): NSMutableDictionary; static;
   public
     class function GetGenericPassword(const AUserName: string; out AValue: string; const AServiceName: string): Boolean; static;
-    // Not part of Kastri: True when the item is present, even if this process
-    // is not (yet) allowed to read its value. Asks for attributes only, which
-    // needs no authorisation, so it never prompts.
-    class function HasGenericPassword(const AUserName, AServiceName: string): Boolean; static;
     class function RemoveGenericPassword(const AUserName: string; const AServiceName: string): Boolean; static;
     class function SetGenericPassword(const AUserName, AValue: string; const AServiceName: string): Boolean; static;
-    // Not part of Kastri: what the keychain answered to the last write, for the
-    // error message.
+    // Not part of Kastri: what the keychain answered to the last call. After a
+    // read that failed, errSecItemNotFound means that there is no such item. Any
+    // other status means that it could not be read, and may well be there.
     class property LastStatus: Integer read FLastStatus;
   end;
 
@@ -105,17 +105,7 @@ begin
       Result := True;
     end;
   end;
-end;
-
-class function TKeychain.HasGenericPassword(const AUserName, AServiceName: string): Boolean;
-var
-  LQuery: NSMutableDictionary;
-  LResult: Pointer;
-begin
-  LQuery := GetValueQuery(AUserName, AServiceName);
-  LQuery.setObject(kCFBooleanTrue, XID(kSecReturnAttributes));
-  LResult := nil;
-  Result := SecItemCopyMatching(XID(LQuery), @LResult) = errSecSuccess;
+  FLastStatus := LStatus;
 end;
 
 class function TKeychain.RemoveGenericPassword(const AUserName, AServiceName: string): Boolean;
@@ -131,19 +121,15 @@ end;
 class function TKeychain.SetGenericPassword(const AUserName, AValue: string; const AServiceName: string): Boolean;
 var
   LStatus: OSStatus;
-  LPassword: string;
   LValueData: NSData;
   LQuery: NSMutableDictionary;
   LAttributes: NSDictionary;
 begin
   LValueData := StrToNSStr(AValue).dataUsingEncoding(NSUTF8StringEncoding);
-  if GetGenericPassword(AUserName, LPassword, AServiceName) then
-  begin
-    LQuery := GetValueQuery(AUserName, AServiceName);
-    LAttributes := TNSDictionary.Wrap(TNSDictionary.OCClass.dictionaryWithObject(XID(LValueData), XID(kSecValueData)));
-    LStatus := SecItemUpdate(XID(LQuery), XID(LAttributes));
-  end
-  else
+  LQuery := GetValueQuery(AUserName, AServiceName);
+  LAttributes := TNSDictionary.Wrap(TNSDictionary.OCClass.dictionaryWithObject(XID(LValueData), XID(kSecValueData)));
+  LStatus := SecItemUpdate(XID(LQuery), XID(LAttributes));
+  if LStatus = errSecItemNotFound then
   begin
     LQuery := GetValueQuery(AUserName, AServiceName);
     LQuery.setObject(XID(LValueData), XID(kSecValueData));

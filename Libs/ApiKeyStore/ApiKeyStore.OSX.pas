@@ -26,8 +26,10 @@ type
     function LoadValue(const Name: string): string;
     // All API keys live in ONE keychain item, read once per process - see
     // the note above the implementation.
+    procedure ReadKeys;
     procedure EnsureKeysLoaded;
-    procedure FlushKeys;
+    procedure WriteKeys;
+    procedure ChangeKey(const Name, ApiKey: string; AOnlyWhenMissing: Boolean);
   public
     // API key methods
     procedure SaveApiKey(const Name, ApiKey: string); override;
@@ -62,75 +64,115 @@ uses
 // Keys written by the older one-item-per-name scheme are still readable: a
 // miss in the blob falls back to the legacy item and folds it into the blob.
 // Nothing is ever deleted, so an older build keeps working.
+//
+// Other programs use the same item. So a save never writes the cache: it reads
+// the item again, changes the one key, and writes that.
 const
   KEYCHAIN_ACCOUNT = 'apikeys';
   KEYCHAIN_SERVICE = 'AIapikeys';
   NO_ENTITLEMENT = -34018; // errSecMissingEntitlement: seen on iOS
 
+resourcestring
+  SNoEntitlement = 'The app is not allowed to use the keychain (-34018). ' +
+    'Sign it with a provisioning profile or the application-identifier entitlement.';
+  SUnreadable = 'The API keys in the keychain could not be read (status %d). ' +
+    'Restart the program and allow access to "AIapikeys".';
+  SDamaged = 'The item "AIapikeys" in the keychain is damaged, so the API keys could not be read.';
+  SNotWritten = 'Could not write the key store to the keychain (status %d)';
+
 var
   GKeys: TDictionary<string, string>;
   GKeysLoaded: Boolean = False;
-  // The item exists but its contents could not be read: access was denied, or
-  // the contents are not JSON. GKeys is then incomplete, and writing it back
-  // would replace every stored key with whatever is in memory.
-  GStoreUnreadable: Boolean = False;
+  // Why the keys could not be read: access was denied, or the contents are not
+  // JSON. Remembered, so that macOS does not ask again for every key.
+  GReadError: string;
 
 { TApiKeyStoreOSX }
 
-procedure TApiKeyStoreOSX.EnsureKeysLoaded;
+function KeychainError(const AMessage: string): string;
+begin
+  if TKeychain.LastStatus = NO_ENTITLEMENT then
+    Result := SNoEntitlement
+  else
+    Result := Format(AMessage, [TKeychain.LastStatus]);
+end;
+
+// What is in the keychain now, in place of what was in memory. Raises when that
+// cannot be read. No item at all is an empty store.
+procedure TApiKeyStoreOSX.ReadKeys;
 var
   LBlob: string;
   LJSON: TJSONValue;
   LPair: TJSONPair;
 begin
-  if GKeysLoaded then
-    Exit;
   if GKeys = nil then
     GKeys := TDictionary<string, string>.Create;
+  GKeys.Clear;
   GKeysLoaded := True; // even on failure: do not re-prompt every call
+  GReadError := '';
   if not TKeychain.GetGenericPassword(KEYCHAIN_ACCOUNT, LBlob, KEYCHAIN_SERVICE) then
   begin
-    GStoreUnreadable := TKeychain.HasGenericPassword(KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE);
-    Exit;
-  end;
-  LJSON := TJSONObject.ParseJSONValue(LBlob);
-  if not (LJSON is TJSONObject) then
+    if TKeychain.LastStatus <> errSecItemNotFound then
+      GReadError := KeychainError(SUnreadable);
+  end
+  else
   begin
-    LJSON.Free;
-    GStoreUnreadable := True;
-    Exit;
+    LJSON := TJSONObject.ParseJSONValue(LBlob);
+    try
+      if LJSON is TJSONObject then
+      begin
+        for LPair in TJSONObject(LJSON) do
+          GKeys.AddOrSetValue(LPair.JsonString.Value, LPair.JsonValue.Value);
+      end
+      else
+        GReadError := SDamaged;
+    finally
+      LJSON.Free;
+    end;
   end;
-  GStoreUnreadable := False;
-  try
-    for LPair in TJSONObject(LJSON) do
-      GKeys.AddOrSetValue(LPair.JsonString.Value, LPair.JsonValue.Value);
-  finally
-    LJSON.Free;
-  end;
+  if not GReadError.IsEmpty then
+    raise EApiKeyStoreException.Create(GReadError);
 end;
 
-procedure TApiKeyStoreOSX.FlushKeys;
+procedure TApiKeyStoreOSX.EnsureKeysLoaded;
+begin
+  if not GKeysLoaded then
+    ReadKeys
+  else if not GReadError.IsEmpty then
+    raise EApiKeyStoreException.Create(GReadError);
+end;
+
+procedure TApiKeyStoreOSX.WriteKeys;
 var
   LObj: TJSONObject;
   LEntry: TPair<string, string>;
 begin
-  if GStoreUnreadable then
-    raise EApiKeyStoreException.Create('The existing keychain item could not be ' +
-      'read, so nothing was saved. Allow access to it and try again.');
   LObj := TJSONObject.Create;
   try
     for LEntry in GKeys do
       LObj.AddPair(LEntry.Key, LEntry.Value);
     if not TKeychain.SetGenericPassword(KEYCHAIN_ACCOUNT, LObj.ToJSON, KEYCHAIN_SERVICE) then
-    begin
-      if TKeychain.LastStatus = NO_ENTITLEMENT then
-        raise EApiKeyStoreException.Create('The app is not allowed to use the keychain (-34018). ' +
-          'Sign it with a provisioning profile or the application-identifier entitlement.');
-      raise EApiKeyStoreException.CreateFmt('Could not write the key store to the keychain (status %d)',
-        [TKeychain.LastStatus]);
-    end;
+      raise EApiKeyStoreException.Create(KeychainError(SNotWritten));
   finally
     LObj.Free;
+  end;
+end;
+
+// Changes this one key in what the keychain has now, whatever other programs
+// have saved since it was read.
+procedure TApiKeyStoreOSX.ChangeKey(const Name, ApiKey: string; AOnlyWhenMissing: Boolean);
+begin
+  ReadKeys;
+  if AOnlyWhenMissing and GKeys.ContainsKey(Name) then
+    Exit;
+  GKeys.AddOrSetValue(Name, ApiKey);
+  try
+    WriteKeys;
+  except
+    // Not saved, so it must not look saved either: read the item again next time
+    GKeys.Clear;
+    GKeysLoaded := False;
+    raise;
   end;
 end;
 
@@ -208,43 +250,44 @@ end;
 
 procedure TApiKeyStoreOSX.SaveApiKey(const Name, ApiKey: string);
 begin
+  TMonitor.Enter(Self);
   try
-    // A save is a deliberate act, so it is worth asking for access again.
-    if GStoreUnreadable then
-      GKeysLoaded := False;
-    EnsureKeysLoaded;
-    GKeys.AddOrSetValue(Name, ApiKey);
-    FlushKeys;
-  except
-    on E: Exception do
-      raise EApiKeyStoreException.CreateFmt('Failed to save API key "%s": %s', [Name, E.Message]);
+    try
+      ChangeKey(Name, ApiKey, False);
+    except
+      on E: Exception do
+        raise EApiKeyStoreException.CreateFmt('Failed to save API key "%s": %s', [Name, E.Message]);
+    end;
+  finally
+    TMonitor.Exit(Self);
   end;
 end;
 
+// '' when there is no such key. Raises when the keychain could not be read.
 function TApiKeyStoreOSX.LoadApiKey(const Name: string): string;
 begin
-  Result := '';
+  TMonitor.Enter(Self);
   try
     EnsureKeysLoaded;
     if GKeys.TryGetValue(Name, Result) then
       Exit;
     // Not in the blob: fall back to an item written by the older
     // one-key-per-item scheme and fold it in, so it is only ever read once.
-    if TKeychain.GetGenericPassword('apikey_' + Name, Result, 'AIapikey_' + Name) then
+    if not TKeychain.GetGenericPassword('apikey_' + Name, Result, 'AIapikey_' + Name) then
     begin
-      GKeys.AddOrSetValue(Name, Result);
-      try
-        FlushKeys;
-      except
-        // Migration is best-effort; the value was still read successfully
-      end;
-    end
-    else
-      Result := '';
-  except
-    on E: Exception do
-      // Return empty string on error instead of raising
-      Result := '';
+      if TKeychain.LastStatus <> errSecItemNotFound then
+        raise EApiKeyStoreException.Create(KeychainError(SUnreadable.Replace('AIapikeys', 'AIapikey_' + Name)));
+      Exit('');
+    end;
+    try
+      ChangeKey(Name, Result, True);
+      // Another program may have saved a newer one since
+      Result := GKeys[Name];
+    except
+      // Migration is best-effort; the value was still read successfully
+    end;
+  finally
+    TMonitor.Exit(Self);
   end;
 end;
 

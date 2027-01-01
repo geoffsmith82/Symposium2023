@@ -122,10 +122,22 @@ procedure TfrmDescribePicture.FormCreate(Sender: TObject);
 var
   i: Integer;
   modelList : TObjectList<TBaseModelInfo>;
+  LError: string;
 begin
   FApiKeyStore := TApiKeyStore.GetInstance;
   FSettings := TIniFile.Create(ChangeFileExt(ParamStr(0),'.ini'));
-  FOpenAI := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
+  try
+    FOpenAI := TOpenAI.Create(FApiKeyStore.LoadApiKey('chatgpt_apikey'));
+  except
+    on E: Exception do
+    begin
+      // The keys cannot be read. Say so once the window is there: an exception
+      // here would leave the program without one
+      LError := E.Message;
+      TThread.ForceQueue(nil, procedure begin ShowMessage(LError); end);
+      FOpenAI := TOpenAI.Create('');
+    end;
+  end;
 
   try
     modelList := FOpenAI.ModelInfo;
