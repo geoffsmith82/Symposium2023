@@ -1,20 +1,22 @@
 unit Intelligence.MCP;
 
 // TIntelligenceMCPServer - lets a chat use the tools of an MCP server, with any
-// provider that supports functions. Say how to start the server, call Open, and
-// give it to the chat:
+// provider that supports functions. Say how to start the server or where it
+// is, call Open, and give it to the chat:
 //
 //   MCPServer.Command := 'C:\Servers\WeatherMCPService.exe';
 //   MCPServer.OnApproveCall := AskTheUser;
 //   MCPServer.Open;
 //   Chat.RegisterFunctions(MCPServer);
 //
+// For a server on the web, set URL instead of Command.
+//
 // The model decides which tools to call, and may be misled by what it reads. A
 // tool can change files or send data, so each call needs the approval of your
 // program unless you turn that off.
 //
-// No VCL or FMX. The server has to be a program on this computer, and so far
-// that computer has to run Windows.
+// No VCL or FMX. A server at a URL can be used on every platform; starting one
+// works on Windows only so far.
 
 interface
 
@@ -50,8 +52,8 @@ type
   TIntelligenceMCPServer = class(TComponent, IFunctionSource)
   private
     FConnection: IMCPConnection;
-    FCommand: string;
-    FArguments, FEnvironment, FStoredKeys, FAllowedTools: TStrings;
+    FCommand, FURL, FTokenKey: string;
+    FHeaders, FArguments, FEnvironment, FStoredKeys, FAllowedTools: TStrings;
     FFolder: string;
     FToolPrefix: string;
     FApproval: TMCPApproval;
@@ -64,7 +66,9 @@ type
     FOnOpened: TNotifyEvent;
     FOnError: TIntelligenceErrorEvent;
     FOnLog: TIntelligenceLogEvent;
+    FOnResolveApiKey: TIntelligenceResolveKeyEvent;
     FOnCreateTransport: TFunc<TMCPTransport>;
+    procedure SetHeaders(AValue: TStrings);
     procedure SetArguments(AValue: TStrings);
     procedure SetEnvironment(AValue: TStrings);
     procedure SetStoredKeys(AValue: TStrings);
@@ -72,6 +76,8 @@ type
     function GetProtocolVersion: string;
     function GetServerName: string;
     function GetInstructions: string;
+    function StoredKey(const AName: string): string;
+    function NewTransport: TMCPTransport;
     function NewConnection: IMCPConnection;
     function RequireClient: TMCPClient;
     function Offers(const ATool: TMCPTool): Boolean;
@@ -81,16 +87,17 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
-    // Starts the server and gets the list of its tools. Waits for that, which
-    // takes long when a package manager has to download the server first.
+    // Starts the server, or connects to it, and gets the list of its tools.
+    // Waits for that, which takes long when a package manager has to download
+    // the server first.
     procedure Open;
     // The same without waiting. OnOpened or OnError follows.
     procedure OpenInBackground;
     // Ends the server. Chats that it was given to go on without its tools, and
     // have them again after the next Open.
     procedure Close;
-    // Asks the server again. Not needed for servers that tell of a change, as
-    // those of older revisions may do.
+    // Asks the server again. Not needed for a program of an older revision, as
+    // that tells of a change.
     procedure RefreshTools;
     // For the program itself, so without OnApproveCall. AArguments is a JSON
     // object. Raises EMCPError when the server cannot do it; the tool's own
@@ -108,18 +115,29 @@ type
     // chat's SystemPrompt; it is not put there by itself, as it is the
     // server's text and not yours.
     property Instructions: string read GetInstructions;
-    // For other ways to reach a server than starting a program
+    // For other ways to reach a server
     property OnCreateTransport: TFunc<TMCPTransport> read FOnCreateTransport write FOnCreateTransport;
   published
-    // A full path, or the name of a program in PATH such as npx or uvx.
-    // Changes to this and the next ones take effect at the next Open.
+    // The address of a server on the web, such as https://example.com/mcp.
+    // Leave Command empty then. Changes to this and the next ones take effect
+    // at the next Open.
+    property URL: string read FURL write FURL;
+    // The name of a key in the ApiKeyStore, which the server at URL gets with
+    // each request as its access token (Authorization: Bearer)
+    property TokenKey: string read FTokenKey write FTokenKey;
+    // Other headers for the server at URL, as Name=value. Keys do not belong
+    // here, as it is stored in the form. Use TokenKey or StoredKeys.
+    property Headers: TStrings read FHeaders write SetHeaders;
+    // For a server on this computer that the component has to start: a full path,
+    // or the name of a program in PATH such as npx or uvx
     property Command: string read FCommand write FCommand;
     // One on each line, without quotes
     property Arguments: TStrings read FArguments write SetArguments;
     // For the server, as NAME=value. Keep keys and passwords out of here, as
     // it is stored in the form; they belong in StoredKeys.
     property Environment: TStrings read FEnvironment write SetEnvironment;
-    // The same for secrets, as NAME=name of the key in the ApiKeyStore
+    // The same for secrets, as NAME=name of the key in the ApiKeyStore. With a
+    // URL they are headers, such as X-API-Key=name of the key.
     property StoredKeys: TStrings read FStoredKeys write SetStoredKeys;
     property WorkingFolder: string read FFolder write FFolder;
     // The tools that the chat gets, one on each line. Empty: all of them.
@@ -137,6 +155,9 @@ type
     property OnError: TIntelligenceErrorEvent read FOnError write FOnError;
     // What the server writes in its log, among others. In the main thread.
     property OnLog: TIntelligenceLogEvent read FOnLog write FOnLog;
+    // Supplies or replaces a key of TokenKey or StoredKeys, from a source of
+    // your program's own. In the main thread.
+    property OnResolveApiKey: TIntelligenceResolveKeyEvent read FOnResolveApiKey write FOnResolveApiKey;
   end;
 
 implementation
@@ -145,6 +166,7 @@ uses
   System.Generics.Collections,
   uAIRequest,
   ApiKeyStore,
+  MCP.Client.Http,
   MCP.Client.Process;
 
 const
@@ -341,6 +363,7 @@ end;
 constructor TIntelligenceMCPServer.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  FHeaders := TStringList.Create;
   FArguments := TStringList.Create;
   FEnvironment := TStringList.Create;
   FStoredKeys := TStringList.Create;
@@ -351,11 +374,17 @@ end;
 destructor TIntelligenceMCPServer.Destroy;
 begin
   Close;
+  FHeaders.Free;
   FArguments.Free;
   FEnvironment.Free;
   FStoredKeys.Free;
   FAllowedTools.Free;
   inherited;
+end;
+
+procedure TIntelligenceMCPServer.SetHeaders(AValue: TStrings);
+begin
+  FHeaders.Assign(AValue);
 end;
 
 procedure TIntelligenceMCPServer.SetArguments(AValue: TStrings);
@@ -399,37 +428,62 @@ begin
     Result := FConnection.Client.Instructions;
 end;
 
+function TIntelligenceMCPServer.StoredKey(const AName: string): string;
+begin
+  Result := TApiKeyStore.GetInstance.LoadApiKey(AName);
+  if Assigned(FOnResolveApiKey) then
+    FOnResolveApiKey(Self, AName, Result);
+  if Result = '' then
+    raise EIntelligenceError.CreateFmt('There is no key "%s" in the ApiKeyStore', [AName]);
+end;
+
+function TIntelligenceMCPServer.NewTransport: TMCPTransport;
+var
+  LSecrets, LEnvironment: TStringList;
+  I: Integer;
+begin
+  if Trim(FURL) <> '' then
+  begin
+    if Trim(FCommand) <> '' then
+      raise EIntelligenceError.CreateFmt('%s has both a URL and a Command. Leave one of them empty.', [Name]);
+  end
+  else if Trim(FCommand) = '' then
+    raise EIntelligenceError.CreateFmt('%s needs a URL or a Command', [Name]);
+
+  LEnvironment := nil;
+  LSecrets := TStringList.Create;
+  try
+    for I := 0 to FStoredKeys.Count - 1 do
+      if FStoredKeys[I].Trim <> '' then
+        LSecrets.Add(FStoredKeys.Names[I] + '=' + StoredKey(FStoredKeys.ValueFromIndex[I]));
+    if Trim(FURL) <> '' then
+    begin
+      if Trim(FTokenKey) <> '' then
+        LSecrets.Add('Authorization=Bearer ' + StoredKey(Trim(FTokenKey)));
+      Exit(TMCPHttpTransport.Create(FURL, FHeaders.ToStringArray, LSecrets.ToStringArray));
+    end;
+    LEnvironment := TStringList.Create;
+    LEnvironment.Assign(FEnvironment);
+    LEnvironment.AddStrings(LSecrets);
+    Result := TMCPProcessTransport.Create(FCommand, FArguments.ToStringArray,
+      LEnvironment.ToStringArray, FFolder);
+  finally
+    LEnvironment.Free;
+    LSecrets.Free;
+  end;
+end;
+
 function TIntelligenceMCPServer.NewConnection: IMCPConnection;
 var
   LTransport: TMCPTransport;
   LClient: TMCPClient;
-  LEnvironment: TStringList;
-  I: Integer;
-  LKey: string;
 begin
   if csDesigning in ComponentState then
     raise EIntelligenceError.Create('An MCP server cannot be opened in the form designer');
   if Assigned(FOnCreateTransport) then
     LTransport := FOnCreateTransport()
   else
-  begin
-    LEnvironment := TStringList.Create;
-    try
-      LEnvironment.Assign(FEnvironment);
-      for I := 0 to FStoredKeys.Count - 1 do
-        if FStoredKeys[I].Trim <> '' then
-        begin
-          LKey := TApiKeyStore.GetInstance.LoadApiKey(FStoredKeys.ValueFromIndex[I]);
-          if LKey = '' then
-            raise EIntelligenceError.CreateFmt('There is no key "%s" in the ApiKeyStore', [FStoredKeys.ValueFromIndex[I]]);
-          LEnvironment.Add(FStoredKeys.Names[I] + '=' + LKey);
-        end;
-      LTransport := TMCPProcessTransport.Create(FCommand, FArguments.ToStringArray,
-        LEnvironment.ToStringArray, FFolder);
-    finally
-      LEnvironment.Free;
-    end;
-  end;
+    LTransport := NewTransport;
   LClient := TMCPClient.Create(LTransport);
   LClient.TimeLimit := FTimeLimit;
   Result := TMCPConnection.Create(Self, LClient);

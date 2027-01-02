@@ -132,6 +132,18 @@ object frmIntelligenceDemo: TfrmIntelligenceDemo
     Left = 240
     Top = 96
   end
+  object pmMCPServer: TPopupMenu
+    Left = 432
+    Top = 96
+    object miMCPProgram: TMenuItem
+      Caption = 'A program on this computer...'
+      OnClick = miMCPProgramClick
+    end
+    object miMCPWeb: TMenuItem
+      Caption = 'A server on the web...'
+      OnClick = miMCPWebClick
+    end
+  end
   object dlgMCPServer: TOpenDialog
     Filter = 'Programs|*.exe;*.cmd;*.bat'
     Options = [ofHideReadOnly, ofFileMustExist, ofEnableSizing]

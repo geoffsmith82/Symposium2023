@@ -19,6 +19,7 @@ uses
   Vcl.ExtCtrls,
   Vcl.ComCtrls,
   Vcl.Dialogs,
+  Vcl.Menus,
   uLLM,
   MCP.Client,
   Intelligence.Connection,
@@ -43,6 +44,9 @@ type
     IntelligenceChat1: TIntelligenceChat;
     IntelligenceMCPServer1: TIntelligenceMCPServer;
     dlgMCPServer: TOpenDialog;
+    pmMCPServer: TPopupMenu;
+    miMCPProgram: TMenuItem;
+    miMCPWeb: TMenuItem;
     procedure FormCreate(Sender: TObject);
     procedure cboProviderChange(Sender: TObject);
     procedure chkStreamingClick(Sender: TObject);
@@ -54,12 +58,15 @@ type
     procedure IntelligenceChat1Error(Sender: TObject; AException: Exception);
     procedure IntelligenceChat1BusyChanged(Sender: TObject);
     procedure btnMCPClick(Sender: TObject);
+    procedure miMCPProgramClick(Sender: TObject);
+    procedure miMCPWebClick(Sender: TObject);
     procedure IntelligenceMCPServer1Opened(Sender: TObject);
     procedure IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);
     procedure IntelligenceMCPServer1ApproveCall(Sender: TObject; const ATool: TMCPTool;
       const AArguments: string; var AAllow: Boolean);
   private
     procedure AppendText(const AText: string);
+    procedure OpenMCPServer;
   end;
 
 var
@@ -81,9 +88,9 @@ begin
   IntelligenceChat1.RegisterFunctions(IntelligenceMCPServer1);
 end;
 
-// The tools of any MCP server that is a program on this computer, such as
-// WeatherMCPService in the MCP folder
 procedure TfrmIntelligenceDemo.btnMCPClick(Sender: TObject);
+var
+  LPoint: TPoint;
 begin
   if IntelligenceMCPServer1.Active then
   begin
@@ -92,9 +99,36 @@ begin
     statBar.SimpleText := 'The MCP server is closed';
     Exit;
   end;
+  LPoint := btnMCP.ClientToScreen(Point(0, btnMCP.Height));
+  pmMCPServer.Popup(LPoint.X, LPoint.Y);
+end;
+
+// Such as WeatherMCPService in the MCP folder
+procedure TfrmIntelligenceDemo.miMCPProgramClick(Sender: TObject);
+begin
   if not dlgMCPServer.Execute then
     Exit;
+  IntelligenceMCPServer1.URL := '';
   IntelligenceMCPServer1.Command := dlgMCPServer.FileName;
+  OpenMCPServer;
+end;
+
+// The one of Microsoft Learn searches their documentation, and needs no key
+procedure TfrmIntelligenceDemo.miMCPWebClick(Sender: TObject);
+var
+  LValues: TArray<string>;
+begin
+  LValues := ['https://learn.microsoft.com/api/mcp', ''];
+  if not InputQuery('MCP server on the web', ['Address:', 'Name of its key under Keys (may be empty):'], LValues) then
+    Exit;
+  IntelligenceMCPServer1.Command := '';
+  IntelligenceMCPServer1.URL := LValues[0];
+  IntelligenceMCPServer1.TokenKey := LValues[1];
+  OpenMCPServer;
+end;
+
+procedure TfrmIntelligenceDemo.OpenMCPServer;
+begin
   statBar.SimpleText := 'Starting the MCP server...';
   btnMCP.Enabled := False;
   try

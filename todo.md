@@ -81,8 +81,10 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **MCP tool arguments are checked** (2027-01-02) — a missing or wrong argument gives an error that the AI can correct; the tool used to run with an empty value or 0
 - [x] **MCP client** (2027-01-02) — `TIntelligenceMCPServer` gives a chat the tools of an MCP server, old or new revision, with any provider; `MCP.Client.pas` is the class below it. Tested with the weather server and a made-up key, and with servers written for the tests
 - [x] **MCP client live** (2027-01-02) — works in IntelligenceDemo with OpenAI and the weather server. One 403 from the weather service did not come back
-- [ ] **Try the MCP client with a server that somebody else wrote** (needs Node.js or uv)
-- [ ] **MCP client: what is left** — resources and prompts, macOS and Linux, servers over HTTP
+- [x] **MCP servers on the web** (2027-01-02) — set `URL` of `TIntelligenceMCPServer`. Tested live with Microsoft Learn, DeepWiki, Cloudflare and Hugging Face in both revisions, from Windows; the first two also from a Mac, DeepWiki also from Ubuntu. Android and iOS only compile
+- [ ] **Try the MCP client with a program that somebody else wrote** (needs Node.js or uv)
+- [ ] **Sign in to MCP servers through the browser (OAuth)** — many hosted services accept nothing else
+- [ ] **MCP client: what is left** — resources and prompts, starting a program on macOS and Linux
 - [ ] **Try the MCP server with an AI application** that uses revision 2026-07-28 — so far only requests written for the tests
 - [x] **Live speech to text component** (2027-01-01) — `TIntelligenceLiveSpeechToText` with Deepgram, AssemblyAI and Rev AI, in the voice chat package, and `LiveSpeechDemo`. The recognition classes share one socket class (`uWebSocketSpeechRecognition.pas`) and report partial text. Their queue has no limit any more: a slow connection could block the microphone and hang the program when it closed
 - [x] **Live speech to text with the real services** (2027-01-01) — the user talked to Deepgram, AssemblyAI and Rev AI in `LiveSpeechDemo`, and all three worked

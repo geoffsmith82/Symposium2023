@@ -94,6 +94,7 @@
         <DCCReference Include="..\Intelligence.MCP.pas"/>
         <DCCReference Include="..\..\MCP\MCP.Client.pas"/>
         <DCCReference Include="..\..\MCP\MCP.Client.Process.pas"/>
+        <DCCReference Include="..\..\MCP\MCP.Client.Http.pas"/>
         <DCCReference Include="..\..\Audio\uAudioPlayer.pas"/>
         <DCCReference Include="..\..\TextToSpeech\uTTS.pas"/>
         <DCCReference Include="..\..\TextToSpeech\uTTS.OpenAI.pas"/>

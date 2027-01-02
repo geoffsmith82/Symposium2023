@@ -164,8 +164,10 @@ uses
   Test.MCP in 'Test.MCP.pas',
   MCP.Client in '..\Libs\MCP\MCP.Client.pas',
   MCP.Client.Process in '..\Libs\MCP\MCP.Client.Process.pas',
+  MCP.Client.Http in '..\Libs\MCP\MCP.Client.Http.pas',
   Intelligence.MCP in '..\Libs\Intelligence\Intelligence.MCP.pas',
   Test.MCP.Client in 'Test.MCP.Client.pas',
+  Test.MCP.Http in 'Test.MCP.Http.pas',
   Test.StructuredOutput in 'Test.StructuredOutput.pas',
   uSchemaModels in '..\StructuredOutputDemo\uSchemaModels.pas';
 

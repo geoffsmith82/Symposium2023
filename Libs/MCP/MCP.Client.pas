@@ -5,7 +5,8 @@ unit MCP.Client;
 // Understands revision 2026-07-28, in which each request stands on its own, and
 // the older ones, which open with a handshake. Open finds out which of them the
 // server speaks. How the messages travel is up to the transport; see
-// MCP.Client.Process for a server that is a program on this computer.
+// MCP.Client.Process for a server that is a program on this computer, and
+// MCP.Client.Http for one at a web address.
 //
 // For a component that gives the tools to a chat, see Intelligence.MCP.
 
@@ -29,7 +30,19 @@ type
     property Code: Integer read FCode;
   end;
 
-  // Carries messages to and from a server. Each is one JSON text.
+  TMCPTool = record
+    Name: string;
+    Title: string; // for people; may be empty
+    Description: string;
+    InputSchema: string; // JSON Schema of the arguments
+    // What the server says about the tool. Nothing makes it tell the truth.
+    ReadOnlyHint: Boolean;
+    DestructiveHint: Boolean;
+  end;
+
+  // Carries messages to and from a server. Each is one JSON text. When a
+  // request cannot be delivered, a transport may answer it itself, with one of
+  // the error codes below.
   TMCPTransport = class abstract
   private
     FOnMessage: TProc<string>;
@@ -46,21 +59,20 @@ type
     procedure Close; virtual; abstract;
     // Does not wait for the server. May be called from any thread.
     procedure Send(const AMessage: string); virtual; abstract;
+    // The revision that the messages after this one are in
+    procedure UseVersion(const AVersion: string); virtual;
+    // The server has forgotten us, and a new handshake follows. Requests that
+    // are still under way go on.
+    procedure ForgetSession; virtual;
+    // False when the tool cannot be used over this connection
+    function AcceptTool(const ATool: TMCPTool; out AReason: string): Boolean; virtual;
+    // True when silence only means that the server is slow
+    function AlwaysAnswers: Boolean; virtual;
     // These fire in a thread of the transport
     property OnMessage: TProc<string> read FOnMessage write FOnMessage;
     // The server ended the connection; not after Close
     property OnClosed: TProc<string> read FOnClosed write FOnClosed;
     property OnLog: TProc<string> read FOnLog write FOnLog;
-  end;
-
-  TMCPTool = record
-    Name: string;
-    Title: string; // for people; may be empty
-    Description: string;
-    InputSchema: string; // JSON Schema of the arguments
-    // What the server says about the tool. Nothing makes it tell the truth.
-    ReadOnlyHint: Boolean;
-    DestructiveHint: Boolean;
   end;
 
   TMCPToolResult = record
@@ -87,6 +99,7 @@ type
     FPending: TObjectDictionary<Integer, TPending>;
     FLastId: Integer;
     FOpen: Boolean;      // the server is ready for requests
+    FOpenCount: Integer;
     FConnected: Boolean; // the transport is open
     FClosing: Boolean;
     FCloseReason: string;
@@ -104,6 +117,7 @@ type
     procedure ConnectionEnded(AReason: string);
     procedure Connect;
     procedure Disconnect;
+    procedure DoOpen(ANewSession: Boolean);
     procedure OpenWithHandshake(AProbe: TPending);
     procedure UseDiscovered(AResult: TJSONObject);
     function GetIsOpen: Boolean;
@@ -114,7 +128,11 @@ type
     procedure RaiseEnded;
     // The result of AReply, which stays the owner. Raises what it says is wrong.
     function ResultOf(AReply: TJSONObject): TJSONObject;
+    // False when it takes too long. Raises when this thread's work has to stop.
+    function WaitForReply(APending: TPending; AMilliseconds: Cardinal): Boolean;
     // Owns AParams. The caller owns the reply.
+    function RequestOnce(const AMethod: string; AParams: TJSONObject): TJSONObject;
+    // The same, in a new session when the server has ended the old one
     function Request(const AMethod: string; AParams: TJSONObject): TJSONObject;
   public
     // Owns ATransport. The name and version are those of your program; the
@@ -149,6 +167,12 @@ type
     property OnToolsChanged: TProc read FOnToolsChanged write FOnToolsChanged;
   end;
 
+const
+  // From a transport: the request did not get an answer from the server
+  ERROR_NO_ANSWER = 1;
+  // From a transport: the server no longer knows us, and did not do the request
+  ERROR_SESSION_ENDED = 2;
+
 implementation
 
 const
@@ -156,6 +180,9 @@ const
   // Newest first
   HANDSHAKE_VERSIONS: array[0..3] of string = ('2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05');
 
+  // Only servers of the new revision have these
+  ERROR_HEADER_MISMATCH = -32020;
+  ERROR_MISSING_CAPABILITY = -32021;
   ERROR_UNSUPPORTED_VERSION = -32022;
   // A server that keeps handing out pages must not keep us busy for ever
   MAX_PAGES = 1000;
@@ -186,6 +213,27 @@ procedure TMCPTransport.DoLog(const AMessage: string);
 begin
   if Assigned(FOnLog) then
     FOnLog(AMessage);
+end;
+
+procedure TMCPTransport.UseVersion(const AVersion: string);
+begin
+  // Most do not care
+end;
+
+procedure TMCPTransport.ForgetSession;
+begin
+  // Only for those that have sessions
+end;
+
+function TMCPTransport.AcceptTool(const ATool: TMCPTool; out AReason: string): Boolean;
+begin
+  AReason := '';
+  Result := True;
+end;
+
+function TMCPTransport.AlwaysAnswers: Boolean;
+begin
+  Result := False;
 end;
 
 { TMCPClient.TPending }
@@ -461,6 +509,54 @@ end;
 
 function TMCPClient.Request(const AMethod: string; AParams: TJSONObject): TJSONObject;
 var
+  LCopy: TJSONObject;
+  LCount: Integer;
+begin
+  LCopy := AParams.Clone as TJSONObject;
+  try
+    FLock.Enter;
+    LCount := FOpenCount;
+    FLock.Leave;
+    try
+      Result := RequestOnce(AMethod, AParams);
+      Exit;
+    except
+      on E: EMCPError do
+        if E.Code <> ERROR_SESSION_ENDED then
+          raise;
+    end;
+    FLock.Enter;
+    try
+      if FClosing then
+        RaiseEnded;
+      if FOpenCount = LCount then // no other thread was first
+        FOpen := False;
+    finally
+      FLock.Leave;
+    end;
+    DoOpen(True);
+    Result := LCopy;
+    LCopy := nil;
+    Result := RequestOnce(AMethod, Result);
+  finally
+    LCopy.Free;
+  end;
+end;
+
+function TMCPClient.WaitForReply(APending: TPending; AMilliseconds: Cardinal): Boolean;
+var
+  LEnd: UInt64;
+begin
+  LEnd := TThread.GetTickCount64 + AMilliseconds;
+  repeat
+    Result := APending.Event.WaitFor(50) = wrSignaled;
+    if not Result then
+      FRequests.CheckStopped;
+  until Result or (TThread.GetTickCount64 >= LEnd);
+end;
+
+function TMCPClient.RequestOnce(const AMethod: string; AParams: TJSONObject): TJSONObject;
+var
   LPending: TPending;
   LId: Integer;
   LOwned: TJSONObject;
@@ -536,18 +632,29 @@ begin
 end;
 
 procedure TMCPClient.Disconnect;
+var
+  LPending: TPending;
 begin
   FTransport.Close;
   FLock.Enter;
   try
     FOpen := False;
     FConnected := False;
+    // Nobody is going to answer these any more
+    for LPending in FPending.Values do
+      LPending.Event.SetEvent;
   finally
     FLock.Leave;
   end;
 end;
 
 procedure TMCPClient.Open;
+begin
+  DoOpen(False);
+end;
+
+// ANewSession: over the connection that there is
+procedure TMCPClient.DoOpen(ANewSession: Boolean);
 var
   LProbe: TPending;
   LId: Integer;
@@ -556,14 +663,20 @@ var
   LItem: TJSONValue;
   LVersion: string;
   LKnown, LEnded: Boolean;
+  LCode: Integer;
 begin
   FOpenLock.Enter;
   try
     if IsOpen then
       Exit;
-    FClosing := False;
-    FTransport.Close; // what is left of a server that has ended
-    Connect;
+    if ANewSession then
+      FTransport.ForgetSession
+    else
+    begin
+      FClosing := False;
+      FTransport.Close; // what is left of a server that has ended
+      Connect;
+    end;
     try
       FStateless := False;
       FServerName := '';
@@ -573,7 +686,13 @@ begin
       LProbe := NewPending(LId);
       try
         SendRequest(LId, 'server/discover', TJSONObject.Create, True);
-        LProbe.Event.WaitFor(FProbeMilliseconds);
+        if FTransport.AlwaysAnswers then
+        begin
+          if not WaitForReply(LProbe, Cardinal(FOpenSeconds) * 1000) then
+            raise EMCPError.CreateFmt('The MCP server did not answer within %d seconds', [FOpenSeconds]);
+        end
+        else
+          WaitForReply(LProbe, FProbeMilliseconds);
         FLock.Enter;
         try
           LEnded := not FConnected;
@@ -594,9 +713,13 @@ begin
           UseDiscovered(ResultOf(LProbe.Reply))
         else
         begin
-          // Any error but one means that it is an old server
-          if Assigned(LProbe.Reply) and LProbe.Reply.TryGetValue<TJSONObject>('error', LError) and
-            (LError.GetValue<Integer>('code', 0) = ERROR_UNSUPPORTED_VERSION) then
+          // An old server answers with an error of any other kind
+          LCode := 0;
+          if Assigned(LProbe.Reply) and LProbe.Reply.TryGetValue<TJSONObject>('error', LError) then
+            LCode := LError.GetValue<Integer>('code', 0);
+          if (LCode = ERROR_NO_ANSWER) or (LCode = ERROR_HEADER_MISMATCH) or (LCode = ERROR_MISSING_CAPABILITY) then
+            ResultOf(LProbe.Reply) // raises it
+          else if LCode = ERROR_UNSUPPORTED_VERSION then
           begin
             LKnown := False;
             if LError.TryGetValue<TJSONArray>('data.supported', LSupported) then
@@ -617,6 +740,7 @@ begin
         if FClosing or not FConnected then
           RaiseEnded;
         FOpen := True;
+        Inc(FOpenCount);
       finally
         FLock.Leave;
       end;
@@ -650,6 +774,7 @@ begin
 
   FStateless := True;
   FProtocolVersion := STATELESS_VERSION;
+  FTransport.UseVersion(FProtocolVersion);
   FHasTools := Assigned(AResult.FindValue('capabilities.tools'));
   FInstructions := AResult.GetValue<string>('instructions', '');
   if AResult.GetValue('_meta') is TJSONObject then
@@ -682,7 +807,7 @@ begin
     LParams.AddPair('clientInfo',
       TJSONObject.Create.AddPair('name', FClientName).AddPair('version', FClientVersion));
     SendRequest(LId, 'initialize', LParams, False);
-    if LPending.Event.WaitFor(Cardinal(FOpenSeconds) * 1000) <> wrSignaled then
+    if not WaitForReply(LPending, Cardinal(FOpenSeconds) * 1000) then
       raise EMCPError.CreateFmt('The MCP server did not answer within %d seconds', [FOpenSeconds]);
 
     if Assigned(AProbe) and Assigned(AProbe.Reply) and (AProbe.Reply.GetValue('result') is TJSONObject) then
@@ -706,6 +831,7 @@ begin
   finally
     RemovePending(LId);
   end;
+  FTransport.UseVersion(FProtocolVersion);
   Notify('notifications/initialized', nil);
 end;
 
@@ -741,7 +867,7 @@ var
   LTool: TMCPTool;
   LList: TList<TMCPTool>;
   LPage: Integer;
-  LNext: string;
+  LNext, LReason: string;
   LMore: Boolean;
 begin
   if not IsOpen then
@@ -781,7 +907,10 @@ begin
             LTool.ReadOnlyHint := LItem.GetValue<Boolean>('annotations.readOnlyHint', False);
             LTool.DestructiveHint := not LTool.ReadOnlyHint and
               LItem.GetValue<Boolean>('annotations.destructiveHint', True);
-            LList.Add(LTool);
+            if FTransport.AcceptTool(LTool, LReason) then
+              LList.Add(LTool)
+            else if Assigned(OnLog) then
+              OnLog(Format('The tool %s of the MCP server is left out: %s', [LTool.Name, LReason]));
           end;
         // An empty cursor is one too
         LCursor := LResult.GetValue('nextCursor');
@@ -823,6 +952,7 @@ var
   LParams, LReply, LResult: TJSONObject;
   LArguments, LBlock: TJSONValue;
   LContent: TJSONArray;
+  LCopy: TJSONObject;
 begin
   LArguments := nil;
   if AArguments.Trim <> '' then
@@ -839,7 +969,28 @@ begin
   LParams := TJSONObject.Create;
   LParams.AddPair('name', AName);
   LParams.AddPair('arguments', LArguments);
-  LReply := Request('tools/call', LParams);
+  LReply := nil;
+  LCopy := LParams.Clone as TJSONObject;
+  try
+    try
+      LReply := Request('tools/call', LParams);
+    except
+      on E: EMCPError do
+        if E.Code <> ERROR_HEADER_MISMATCH then
+          raise;
+    end;
+    if not Assigned(LReply) then
+    begin
+      // The server wants an argument in a header. The list says which, and it
+      // may have changed since we got it.
+      ListTools;
+      LParams := LCopy;
+      LCopy := nil;
+      LReply := Request('tools/call', LParams);
+    end;
+  finally
+    LCopy.Free;
+  end;
   try
     LResult := ResultOf(LReply);
     Result.Text := '';

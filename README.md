@@ -111,7 +111,7 @@ The [Intelligence components](./Libs/Intelligence) let you add AI features to an
 | **TIntelligenceSpeechToText** | Transcribes an audio file. | `Transcribe`, `TranscribeSync`, `Cancel` | `OnTranscription`, `OnCancelled` |
 | **TIntelligenceLiveSpeechToText** | Writes down what is said into the microphone, while it is being said. | `Start`, `Stop`, `SendAudio` | `OnPartialText`, `OnText`, `OnStopped` |
 | **TIntelligenceVoiceChat** | Holds a spoken conversation, using the microphone and speakers. Can call Delphi functions. | `Start`, `Stop`, `SendText`, `Interrupt` | `OnStarted`, `OnStopped`, `OnTranscript` |
-| **TIntelligenceMCPServer** | Lets a chat use the tools of an MCP server. Windows only so far. | `Open`, `OpenInBackground`, `Close`, `CallTool` | `OnApproveCall`, `OnOpened`, `OnError` |
+| **TIntelligenceMCPServer** | Lets a chat use the tools of an MCP server, on the web or on this computer. | `Open`, `OpenInBackground`, `Close`, `CallTool` | `OnApproveCall`, `OnOpened`, `OnError` |
 
 The components are non-visual and work in VCL, FMX and console applications. TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText work on Windows, macOS and iOS, but not yet on Android or Linux. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
 
@@ -232,7 +232,7 @@ A `Temperature` of -1, the default, leaves the choice to the provider. 0 asks fo
 
 #### Tools of MCP servers
 
-TIntelligenceMCPServer gives a chat the tools of any [MCP](https://modelcontextprotocol.io) server that runs as a program on this computer. It works with every chat provider that supports functions, and with TIntelligenceVoiceChat.
+TIntelligenceMCPServer gives a chat the tools of any [MCP](https://modelcontextprotocol.io) server, on the web or as a program on this computer. It works with every chat provider that supports functions, and with TIntelligenceVoiceChat.
 
 ```delphi
 MCPServer.Command := 'C:\Servers\WeatherMCPService.exe';
@@ -241,11 +241,21 @@ MCPServer.Open;
 Chat.RegisterFunctions(MCPServer);
 ```
 
+For a server on the web, set `URL` instead of `Command`. This one searches the documentation of Microsoft and needs no key:
+
+```delphi
+MCPServer.URL := 'https://learn.microsoft.com/api/mcp';
+```
+
+If a server needs a key, put it in the ApiKeyStore and its name in `TokenKey`. Keys are not sent to an address without encryption, unless it is on this computer. Signing in to a server through the browser (OAuth) is not supported yet.
+
+A server on the web can be used from Windows, macOS and Linux. The code also compiles for iOS and Android, but has not been tried there. Starting a server on this computer works on Windows only so far.
+
 For a server that npm or uv installs, set `Command` to `npx` or `uvx` and put the rest in `Arguments`, one on each line. `OpenInBackground` does not hold up the program while such a server is downloaded.
 
 The model decides which tools to call, and text that it reads may mislead it. Each call therefore needs the approval of `OnApproveCall`, which gets the tool and its arguments. `Approval` can leave out tools that only read, but it is the server that says which those are. `AllowedTools` limits the tools that the chat gets.
 
-The server does not get all environment variables of your program, as there may be secrets among them. Add what it needs to `Environment`. For keys, use `StoredKeys`: `WEATHER_API_KEY=name` passes on the key with that name in the ApiKeyStore.
+A server that is started does not get all environment variables of your program, as there may be secrets among them. Add what it needs to `Environment`. For keys, use `StoredKeys`: `WEATHER_API_KEY=name` passes on the key with that name in the ApiKeyStore.
 
 In a voice chat a tool runs in the main thread, so the program does not respond until it is done. Set `TimeLimit` to keep that short.
 
@@ -405,7 +415,7 @@ For a file that has to work on more than one computer, set `TLinuxApiKeyStore.Sh
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
   - Agents and tools
-    - Use MCP servers on macOS and Linux, and those on other computers
+    - Sign in to MCP servers through the browser, and start them on macOS and Linux
     - Run MCP servers over HTTP, so they can be used from another computer
     - Have agents work together, by letting the [Agent](./Agent) example hand tasks to other agents
   - Language models
