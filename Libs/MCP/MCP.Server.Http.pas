@@ -22,6 +22,11 @@ unit MCP.Server.Http;
 // Each request that is at work has a service object of its own, so a service
 // does not have to care about threads, unless it uses something that all of its
 // objects share. It must not rely on remembering the client either.
+//
+// A tool is told when its client gives up: see IsCancelled in MCP.BaseService.
+// In the newest revision a client does so by closing the connection. The older
+// ones send a message, and there a lost connection does not mean anything. Their
+// clients get a session id, but only to tell whose request it is.
 
 interface
 
@@ -43,12 +48,18 @@ type
   TNewMCPService = reference to function: TMCPBaseService;
 
   TMCPHttpServer = class
+  private type
+    TJob = record
+      Session: string;
+      Service: TMCPBaseService;
+    end;
   private
     FNewService: TNewMCPService;
     FServer: TIdHTTPServer;
-    FLock: TCriticalSection; // for FIdle and FBusy
+    FLock: TCriticalSection; // for FIdle, FBusy and FJobs
     FIdle: TObjectList<TMCPBaseService>; // not at work
     FBusy: Integer;
+    FJobs: TList<TJob>; // requests that a message can cancel
     FStopping: Boolean;
     FAddress: string;
     FPort: Word;
@@ -68,9 +79,12 @@ type
       var VResponseText, VContentText: string);
     procedure CreatePostStream(AContext: TIdContext; AHeaders: TIdHeaderList; var VPostStream: TStream);
     procedure Handle(AContext: TIdContext; ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
-    procedure DoHandle(ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
-    procedure HandleMessage(const AText: string; ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
-    procedure Answer(const AMessage, AVersion: string; ANew: Boolean; AReply: TIdHTTPResponseInfo);
+    procedure DoHandle(AContext: TIdContext; ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
+    procedure HandleMessage(AContext: TIdContext; const AText: string; ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
+    procedure Answer(AContext: TIdContext; const AMessage, AVersion, AMethod, ASession: string; AReply: TIdHTTPResponseInfo);
+    function AnswerWhileConnected(AContext: TIdContext; AService: TMCPBaseService; const AMessage: string): string;
+    function AnswerInSession(const ASession: string; AService: TMCPBaseService; const AMessage, AVersion: string): string;
+    procedure CancelInSession(const ASession: string; AId: TJSONValue);
     procedure SetAllowedOrigins(AValue: TStrings);
     function IsAllowedOrigin(const AOrigin: string): Boolean;
     function HasKey(AHeaders: TIdHeaderList): Boolean;
@@ -140,6 +154,9 @@ const
   // From somebody without a key
   MAX_STRANGER_BYTES = 64 * 1024;
   IDLE_MILLISECONDS = 120000;
+  // How often to look whether a client is still there
+  WATCH_MILLISECONDS = 50;
+  SESSION_HEADER = 'Mcp-Session-Id';
 
   ERROR_PARSE = -32700;
   ERROR_INVALID_REQUEST = -32600;
@@ -297,6 +314,7 @@ begin
   FNewService := ANewService;
   FLock := TCriticalSection.Create;
   FIdle := TObjectList<TMCPBaseService>.Create;
+  FJobs := TList<TJob>.Create;
   FAllowedOrigins := TStringList.Create;
   FAddress := '127.0.0.1';
   FPath := '/mcp';
@@ -310,6 +328,7 @@ begin
     Stop;
   FAllowedOrigins.Free;
   FIdle.Free;
+  FJobs.Free;
   FLock.Free;
   inherited;
 end;
@@ -531,7 +550,7 @@ end;
 procedure TMCPHttpServer.Handle(AContext: TIdContext; ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
 begin
   try
-    DoHandle(ARequest, AReply);
+    DoHandle(AContext, ARequest, AReply);
   except
     on E: Exception do
     begin
@@ -542,7 +561,7 @@ begin
   end;
 end;
 
-procedure TMCPHttpServer.DoHandle(ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
+procedure TMCPHttpServer.DoHandle(AContext: TIdContext; ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
 var
   LOrigin, LText: string;
   LBytes: TBytes;
@@ -560,6 +579,7 @@ begin
     end;
     AReply.CustomHeaders.Values['Access-Control-Allow-Origin'] := LOrigin;
     AReply.CustomHeaders.Values['Vary'] := 'Origin';
+    AReply.CustomHeaders.Values['Access-Control-Expose-Headers'] := SESSION_HEADER;
   end;
 
   if ARequest.Document <> FPath then
@@ -614,7 +634,7 @@ begin
         LText := ''; // is not valid JSON either
     end;
   end;
-  HandleMessage(LText, ARequest, AReply);
+  HandleMessage(AContext, LText, ARequest, AReply);
 end;
 
 // The newest revision repeats parts of the message in headers, for programs in
@@ -651,14 +671,14 @@ begin
   Result := DecodeHeaderValue(AHeaders.Values['Mcp-Name'], LGiven) and (LGiven = LExpected);
 end;
 
-procedure TMCPHttpServer.HandleMessage(const AText: string; ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
+procedure TMCPHttpServer.HandleMessage(AContext: TIdContext; const AText: string; ARequest: TIdHTTPRequestInfo; AReply: TIdHTTPResponseInfo);
 const
   // What a client speaks that does not say
   UNSAID_VERSION = '2025-03-26';
 var
   LMessage: TJSONValue;
   LObject, LMeta: TJSONObject;
-  LVersion, LKnown, LProblem, LMethod: string;
+  LVersion, LKnown, LProblem, LMethod, LSession: string;
   LNew, LFound: Boolean;
 begin
   LVersion := ARequest.RawHeaders.Values['MCP-Protocol-Version'];
@@ -691,7 +711,7 @@ begin
         ReplyError(AReply, 400, ERROR_HEADER_MISMATCH, 'The header ' + LProblem + ' is missing or does not agree with the message',
           LObject.GetValue('id'))
       else
-        Answer(AText, MCP_LATEST_PROTOCOL_VERSION, True, AReply);
+        Answer(AContext, AText, MCP_LATEST_PROTOCOL_VERSION, LMethod, '', AReply);
       Exit;
     end;
 
@@ -710,19 +730,141 @@ begin
     else if not Assigned(LObject) and (LVersion <> UNSAID_VERSION) then // the only one that allows several at once
       ReplyError(AReply, 400, ERROR_INVALID_REQUEST, 'Invalid Request: a single message is expected')
     else
-      Answer(AText, LVersion, False, AReply);
+    begin
+      LSession := ARequest.RawHeaders.Values[SESSION_HEADER];
+      if LMethod = 'notifications/cancelled' then
+      begin
+        CancelInSession(LSession, LObject.FindValue('params.requestId'));
+        Reply(AReply, 202);
+        Exit;
+      end;
+      if LMethod = 'initialize' then
+        AReply.CustomHeaders.Values[SESSION_HEADER] := TGUID.NewGuid.ToString.Trim(['{', '}']).ToLower;
+      Answer(AContext, AText, LVersion, LMethod, LSession, AReply);
+    end;
   finally
     LMessage.Free;
   end;
 end;
 
-procedure TMCPHttpServer.Answer(const AMessage, AVersion: string; ANew: Boolean; AReply: TIdHTTPResponseInfo);
+function HasLeft(AContext: TIdContext): Boolean;
+begin
+  try
+    // Only when there is nothing to read, or a client could fill our memory
+    if AContext.Connection.IOHandler.InputBufferIsEmpty then
+      AContext.Connection.IOHandler.CheckForDataOnSource(1);
+    Result := not AContext.Connection.IOHandler.Connected;
+  except
+    on E: Exception do
+      Result := True;
+  end;
+end;
+
+// The service works in another thread, while this one watches the connection
+function TMCPHttpServer.AnswerWhileConnected(AContext: TIdContext; AService: TMCPBaseService;
+  const AMessage: string): string;
+var
+  LThread: TThread;
+  LDone: TEvent;
+  LAnswer, LProblem: string;
+begin
+  LDone := TEvent.Create(nil, True, False, '');
+  try
+    LThread := TThread.CreateAnonymousThread(
+      procedure
+      begin
+        try
+          try
+            LAnswer := AService.AnswerMessage(AMessage, MCP_LATEST_PROTOCOL_VERSION);
+          except
+            on E: Exception do
+              LProblem := E.ClassName + ': ' + E.Message;
+          end;
+        finally
+          LDone.SetEvent;
+        end;
+      end);
+    LThread.FreeOnTerminate := False;
+    try
+      LThread.Start;
+      while LDone.WaitFor(WATCH_MILLISECONDS) <> wrSignaled do
+        if HasLeft(AContext) then
+        begin
+          Log('A client left before it had its answer');
+          AService.CancelAll;
+          LDone.WaitFor(INFINITE);
+        end;
+      LThread.WaitFor;
+    finally
+      LThread.Free;
+    end;
+    AService.ForgetCancel; // it may have left just when the answer was ready
+  finally
+    LDone.Free;
+  end;
+  if LProblem <> '' then
+    raise EMCPServerError.Create(LProblem);
+  Result := LAnswer;
+end;
+
+function TMCPHttpServer.AnswerInSession(const ASession: string; AService: TMCPBaseService;
+  const AMessage, AVersion: string): string;
+var
+  LJob: TJob;
+  I: Integer;
+begin
+  if ASession = '' then
+    Exit(AService.AnswerMessage(AMessage, AVersion));
+  LJob.Session := ASession;
+  LJob.Service := AService;
+  FLock.Enter;
+  try
+    FJobs.Add(LJob);
+  finally
+    FLock.Leave;
+  end;
+  try
+    Result := AService.AnswerMessage(AMessage, AVersion);
+  finally
+    FLock.Enter;
+    try
+      for I := FJobs.Count - 1 downto 0 do
+        if FJobs[I].Service = AService then
+          FJobs.Delete(I);
+    finally
+      FLock.Leave;
+    end;
+  end;
+end;
+
+// Without a session it is not known whose request it is: every client has one
+// with the id 1. Then it is ignored, which is allowed.
+procedure TMCPHttpServer.CancelInSession(const ASession: string; AId: TJSONValue);
+var
+  LJob: TJob;
+begin
+  if (ASession = '') or not Assigned(AId) then
+    Exit;
+  FLock.Enter;
+  try
+    for LJob in FJobs do
+      if LJob.Session = ASession then
+        LJob.Service.CancelRequest(AId.ToJSON);
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TMCPHttpServer.Answer(AContext: TIdContext; const AMessage, AVersion, AMethod, ASession: string;
+  AReply: TIdHTTPResponseInfo);
 var
   LService: TMCPBaseService;
   LAnswer: string;
   LValue: TJSONValue;
   LStatus: Integer;
+  LNew: Boolean;
 begin
+  LNew := AVersion = MCP_LATEST_PROTOCOL_VERSION;
   LService := TakeService;
   try
     if FStopping then
@@ -730,7 +872,12 @@ begin
       ReplyError(AReply, 503, ERROR_INTERNAL, 'The server is stopping');
       Exit;
     end;
-    LAnswer := LService.AnswerMessage(AMessage, AVersion);
+    if not LNew then
+      LAnswer := AnswerInSession(ASession, LService, AMessage, AVersion)
+    else if (AMethod = 'tools/call') or (AMethod = 'resources/read') or (AMethod = 'prompts/get') then
+      LAnswer := AnswerWhileConnected(AContext, LService, AMessage)
+    else
+      LAnswer := LService.AnswerMessage(AMessage, AVersion); // takes no time
   finally
     ReturnService(LService);
   end;
@@ -740,7 +887,7 @@ begin
     Exit;
   end;
   LStatus := 200;
-  if ANew then // the older revisions tell it in the message only
+  if LNew then // the older revisions tell it in the message only
   begin
     LValue := TJSONObject.ParseJSONValue(LAnswer);
     try

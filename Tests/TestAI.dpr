@@ -177,6 +177,7 @@ uses
   Test.MCP.Content in 'Test.MCP.Content.pas',
   Test.MCP.Http in 'Test.MCP.Http.pas',
   Test.Bedrock in 'Test.Bedrock.pas',
+  Test.MCP.Cancel in 'Test.MCP.Cancel.pas',
   Test.MCP.Server.Http in 'Test.MCP.Server.Http.pas',
   Test.MCP.OAuth in 'Test.MCP.OAuth.pas',
   Test.StructuredOutput in 'Test.StructuredOutput.pas',

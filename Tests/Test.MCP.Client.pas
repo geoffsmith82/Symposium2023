@@ -61,6 +61,8 @@ type
     function Stop: string;
     [MCPTool('sleep', 'Takes ten seconds')]
     function Sleep: string;
+    [MCPTool('patient', 'Waits for ten seconds, or until nobody wants it any more')]
+    function Patient: string;
   end;
 
   [TestFixture]
@@ -111,6 +113,7 @@ type
     [Test] procedure Environment_Is_Limited;
     [Test] procedure Crash_Is_Reported_And_It_Can_Be_Opened_Again;
     [Test] procedure Close_Does_Not_Wait_For_A_Stuck_Server;
+    [Test] procedure Cancelled_Tool_Makes_Room_For_The_Next;
     [Test] procedure Large_Messages_Arrive;
     [Test] procedure Messages_That_Are_Not_UTF8_Arrive;
     [Test] procedure Last_Words_Are_In_The_Error;
@@ -248,6 +251,11 @@ end;
 function TToolService.Sleep: string;
 begin
   TThread.Sleep(10000);
+end;
+
+function TToolService.Patient: string;
+begin
+  Pause(10000);
 end;
 
 { TScriptTransport }
@@ -876,7 +884,7 @@ var
 begin
   Start;
   Assert.AreEqual('2026-07-28', FClient.ProtocolVersion);
-  Assert.AreEqual(6, Integer(Length(FClient.ListTools)));
+  Assert.AreEqual(7, Integer(Length(FClient.ListTools)));
   LText := 'Z' + #$00FC + 'rich ' + #$6771 + #$4EAC + ' "' + #13#10 + '\';
   Assert.AreEqual(LText + 'x', FClient.CallTool('join',
     '{"one":' + Quoted(LText) + ',"two":"x"}').Text);
@@ -923,6 +931,19 @@ begin
 end;
 
 // Larger than a pipe, in both directions
+procedure TMCPProcessTests.Cancelled_Tool_Makes_Room_For_The_Next;
+var
+  LWatch: TStopwatch;
+begin
+  Start;
+  FClient.TimeLimit := 1;
+  Assert.WillRaise(procedure begin FClient.CallTool('patient') end, ELLMTimeLimit);
+  FClient.TimeLimit := 20;
+  LWatch := TStopwatch.StartNew;
+  Assert.AreEqual('answer-P', FClient.CallTool('ping').Text);
+  Assert.IsTrue(LWatch.ElapsedMilliseconds < 3000, 'the tool went on');
+end;
+
 procedure TMCPProcessTests.Large_Messages_Arrive;
 var
   LText: string;
@@ -1308,7 +1329,7 @@ procedure TMCPChatTests.Only_Allowed_Tools_Are_Offered;
 begin
   FServer.AllowedTools.Text := 'ping';
   FServer.Open;
-  Assert.AreEqual(6, Integer(Length(FServer.Tools)));
+  Assert.AreEqual(7, Integer(Length(FServer.Tools)));
   FChat.RegisterFunctions(FServer);
   FChat.Ask('go');
   Assert.IsTrue(Offered('ping'));
@@ -1496,7 +1517,7 @@ begin
   Assert.IsTrue(FServer.Active);
   Assert.IsFalse(FServer.Opening);
   Assert.AreEqual('Tools', FServer.ServerName);
-  Assert.AreEqual(6, Integer(Length(FServer.Tools)));
+  Assert.AreEqual(7, Integer(Length(FServer.Tools)));
 end;
 
 procedure TMCPChatTests.Failure_In_The_Background_Is_Reported;

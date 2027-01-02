@@ -7,6 +7,7 @@ uses
   System.Classes,
   System.JSON,
   System.IOUtils,
+  System.SyncObjs,
   System.Generics.Collections,
   System.RTTI,
   System.TypInfo,
@@ -27,10 +28,25 @@ const
   MCP_META_SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 
 type
+  // The client no longer wants the answer
+  EMCPCancelled = class(Exception);
+
   /// <summary>
   /// Base MCP Service implementation with core protocol handling
   /// </summary>
   TMCPBaseService = class(TInterfacedObject)
+  private
+    FCancelLock: TCriticalSection; // for the fields below
+    FCancelEvent: TEvent;
+    FCancelled: Boolean;
+    FCancelAll: Boolean;
+    FCurrentId: string;            // all ids are JSON: 1 is not "1"
+    FExpected: TList<string>;      // requests that are not answered yet
+    FUnwanted: TList<string>;      // those of them that were cancelled
+    FEndWait: Cardinal;
+    procedure Expect(AMessage: TJSONValue);
+    function BeginWork(const AId: string): Boolean;
+    function EndWork(const AId: string): Boolean;
   protected
     // Protocol-related properties
     FProtocolVersion: string;
@@ -103,6 +119,25 @@ type
     function AnswerMessage(const AMessage, AProtocolVersion: string): string;
     // Answers the messages in AInput, one per line, until it ends
     procedure Serve(var AInput, AOutput: TextFile);
+
+    // For tools that take long. A client can give up on a request. Its answer is
+    // then not sent, but the tool has to stop by itself: these tell it. They may
+    // be called in any thread.
+    function IsCancelled: Boolean;
+    // Raises EMCPCancelled when the request has been cancelled
+    procedure CheckCancelled;
+    // Sleeps, but not any longer than the client waits. False when it gave up.
+    function Pause(AMilliseconds: Cardinal): Boolean;
+
+    // For servers: cancels one request, with its id as JSON, if it is being
+    // answered or waits for that. May be called in any thread.
+    procedure CancelRequest(const AId: string);
+    // Cancels whatever it is at work on, and what comes, until ForgetCancel
+    procedure CancelAll;
+    procedure ForgetCancel;
+    // How long Serve goes on after the input has ended, in milliseconds. Then
+    // what is not done is cancelled: the client may be gone. 30 seconds.
+    property EndWait: Cardinal read FEndWait write FEndWait;
   end;
 
 implementation
@@ -110,6 +145,152 @@ implementation
 uses
   MCP.MethodProcessor,
   MCP.ServiceInterface;
+
+type
+  // Reads what the client sends while the service is at work, so that it can
+  // cancel that
+  TMCPReader = class(TThread)
+  private type
+    PTextFile = ^TextFile;
+  private
+    FLock: TCriticalSection;
+    FService: TMCPBaseService; // nil when abandoned
+    FInput: PTextFile;
+    FEndWait: Cardinal;
+    FLines: TQueue<string>;
+    FArrived: TEvent;
+    FOver: Boolean;            // nothing more will arrive
+    FDone: TEvent;             // everything is answered
+    procedure Take(const ALine: string);
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AService: TMCPBaseService; AInput: PTextFile);
+    destructor Destroy; override;
+    // Waits for the next message. False when there are no more.
+    function Next(out ALine: string): Boolean;
+    // Frees it
+    procedure Finish;
+    // Leaves it alone, as it may be waiting for a client that says nothing
+    procedure Abandon;
+  end;
+
+constructor TMCPReader.Create(AService: TMCPBaseService; AInput: PTextFile);
+begin
+  inherited Create(False); // starts when all of this is done
+  FLock := TCriticalSection.Create;
+  FService := AService;
+  FInput := AInput;
+  FEndWait := AService.EndWait;
+  FLines := TQueue<string>.Create;
+  FArrived := TEvent.Create(nil, False, False, '');
+  FDone := TEvent.Create(nil, True, False, '');
+end;
+
+destructor TMCPReader.Destroy;
+begin
+  inherited;
+  FDone.Free;
+  FArrived.Free;
+  FLines.Free;
+  FLock.Free;
+end;
+
+procedure TMCPReader.Execute;
+var
+  LLine: string;
+begin
+  try
+    while not Eof(FInput^) do
+    begin
+      ReadLn(FInput^, LLine);
+      if not LLine.Trim.IsEmpty then
+        Take(LLine);
+    end;
+  except
+    on E: Exception do
+      DebugLog('The input ended: ' + E.Message);
+  end;
+  FLock.Enter;
+  FOver := True;
+  FLock.Leave;
+  FArrived.SetEvent;
+  if FDone.WaitFor(FEndWait) = wrSignaled then
+    Exit;
+  FLock.Enter;
+  try
+    if Assigned(FService) then
+      FService.CancelAll;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TMCPReader.Take(const ALine: string);
+var
+  LMessage, LId: TJSONValue;
+  LMethod: string;
+begin
+  LMessage := TJSONObject.ParseJSONValue(ALine);
+  FLock.Enter;
+  try
+    if not Assigned(FService) then
+      Exit;
+    LMethod := '';
+    if LMessage is TJSONObject then
+      LMessage.TryGetValue<string>('method', LMethod);
+    if LMethod = 'notifications/cancelled' then
+    begin
+      DebugLog('Input: ' + ALine);
+      LId := LMessage.FindValue('params.requestId');
+      if Assigned(LId) then
+        FService.CancelRequest(LId.ToJSON);
+      Exit;
+    end;
+    FService.Expect(LMessage);
+    FLines.Enqueue(ALine);
+  finally
+    FLock.Leave;
+    LMessage.Free;
+  end;
+  FArrived.SetEvent;
+end;
+
+function TMCPReader.Next(out ALine: string): Boolean;
+begin
+  while True do
+  begin
+    FLock.Enter;
+    try
+      if FLines.Count > 0 then
+      begin
+        ALine := FLines.Dequeue;
+        Exit(True);
+      end;
+      if FOver then
+        Exit(False);
+    finally
+      FLock.Leave;
+    end;
+    FArrived.WaitFor(INFINITE);
+  end;
+end;
+
+procedure TMCPReader.Finish;
+begin
+  FDone.SetEvent;
+  WaitFor;
+  Free;
+end;
+
+procedure TMCPReader.Abandon;
+begin
+  FLock.Enter;
+  FService := nil;
+  FLock.Leave;
+  FreeOnTerminate := True;
+  FDone.SetEvent;
+end;
 
 { TMCPBaseService }
 
@@ -121,6 +302,12 @@ begin
   FServiceName := ServiceName;
   FServiceVersion := ServiceVersion;
   FServiceInstructions := ServiceInstructions;
+
+  FCancelLock := TCriticalSection.Create;
+  FCancelEvent := TEvent.Create(nil, True, False, '');
+  FExpected := TList<string>.Create;
+  FUnwanted := TList<string>.Create;
+  FEndWait := 30000;
 
   // Set default protocol version
   FProtocolVersion := MCP_LATEST_HANDSHAKE_VERSION;
@@ -145,8 +332,134 @@ begin
   if Assigned(FPrompts) then
     FPrompts.Free;
 
+  FUnwanted.Free;
+  FExpected.Free;
+  FCancelEvent.Free;
+  FCancelLock.Free;
+
   inherited;
 end;
+
+{ --- Cancelling --- }
+
+// Before the messages are answered, so that they can be cancelled while they
+// wait
+procedure TMCPBaseService.Expect(AMessage: TJSONValue);
+var
+  LItem, LId: TJSONValue;
+begin
+  if AMessage is TJSONArray then
+    for LItem in TJSONArray(AMessage) do
+      Expect(LItem);
+  if not (AMessage is TJSONObject) then
+    Exit;
+  LId := TJSONObject(AMessage).GetValue('id');
+  // The specification does not let a client cancel initialize
+  if not Assigned(LId) or (AMessage.GetValue<string>('method', '') = 'initialize') then
+    Exit;
+  FCancelLock.Enter;
+  try
+    FExpected.Add(LId.ToJSON);
+  finally
+    FCancelLock.Leave;
+  end;
+end;
+
+// False when the answer is not wanted any more
+function TMCPBaseService.BeginWork(const AId: string): Boolean;
+begin
+  FCancelLock.Enter;
+  try
+    FCurrentId := AId;
+    FCancelled := FCancelAll or (AId <> '') and FUnwanted.Contains(AId);
+    if FCancelled then
+      FCancelEvent.SetEvent
+    else
+      FCancelEvent.ResetEvent;
+    Result := not FCancelled;
+  finally
+    FCancelLock.Leave;
+  end;
+end;
+
+// The same. It cannot be cancelled after this.
+function TMCPBaseService.EndWork(const AId: string): Boolean;
+begin
+  FCancelLock.Enter;
+  try
+    Result := not FCancelled;
+    FCurrentId := '';
+    FCancelled := False;
+    FCancelEvent.ResetEvent;
+    FExpected.Remove(AId);
+    FUnwanted.Remove(AId);
+  finally
+    FCancelLock.Leave;
+  end;
+end;
+
+procedure TMCPBaseService.CancelRequest(const AId: string);
+begin
+  FCancelLock.Enter;
+  try
+    // One that is not known has been answered, or never came
+    if not FExpected.Contains(AId) then
+      Exit;
+    if AId = FCurrentId then
+    begin
+      FCancelled := True;
+      FCancelEvent.SetEvent;
+    end
+    else if not FUnwanted.Contains(AId) then
+      FUnwanted.Add(AId);
+  finally
+    FCancelLock.Leave;
+  end;
+end;
+
+procedure TMCPBaseService.CancelAll;
+begin
+  FCancelLock.Enter;
+  try
+    FCancelAll := True;
+    FCancelled := True;
+    FCancelEvent.SetEvent;
+  finally
+    FCancelLock.Leave;
+  end;
+end;
+
+procedure TMCPBaseService.ForgetCancel;
+begin
+  FCancelLock.Enter;
+  try
+    FCancelAll := False;
+    FCancelled := False;
+    FCancelEvent.ResetEvent;
+    FExpected.Clear;
+    FUnwanted.Clear;
+  finally
+    FCancelLock.Leave;
+  end;
+end;
+
+function TMCPBaseService.IsCancelled: Boolean;
+begin
+  Result := FCancelled;
+end;
+
+procedure TMCPBaseService.CheckCancelled;
+begin
+  if IsCancelled then
+    raise EMCPCancelled.Create('The request was cancelled');
+end;
+
+function TMCPBaseService.Pause(AMilliseconds: Cardinal): Boolean;
+begin
+  Result := FCancelEvent.WaitFor(AMilliseconds) <> wrSignaled;
+end;
+
+{ --- Answers --- }
 
 function TMCPBaseService.CreateServerInfo: TJSONObject;
 begin
@@ -1006,17 +1319,29 @@ end;
 function TMCPBaseService.ProcessMessage(AMessage: TJSONValue): TJSONObject;
 var
   LId: TJSONValue;
+  LIdText: string;
+  LWanted: Boolean;
 begin
   if not (AMessage is TJSONObject) then
     Exit(CreateJSONRPCErrorResponse('', -32600, 'Invalid Request: not an object'));
 
   LId := TJSONObject(AMessage).GetValue('id');
+  LIdText := '';
+  if Assigned(LId) then
+    LIdText := LId.ToJSON;
   Result := nil;
+  LWanted := BeginWork(LIdText);
   try
-    ProcessJSONRPCRequest(TJSONObject(AMessage), Result);
+    if LWanted then
+      ProcessJSONRPCRequest(TJSONObject(AMessage), Result);
   except
     on E: Exception do
       Result := CreateJSONRPCErrorResponse('', -32603, 'Internal error: ' + E.Message);
+  end;
+  if not EndWork(LIdText) then
+  begin
+    DebugLog('Cancelled: ' + LIdText);
+    FreeAndNil(Result);
   end;
   if not Assigned(Result) then
     Exit;
@@ -1072,12 +1397,24 @@ begin
 end;
 
 function TMCPBaseService.AnswerMessage(const AMessage, AProtocolVersion: string): string;
+var
+  LMessage: TJSONValue;
 begin
+  LMessage := TJSONObject.ParseJSONValue(AMessage);
+  try
+    Expect(LMessage);
+  finally
+    LMessage.Free;
+  end;
   FreeAndNil(FClientInfo);
   FreeAndNil(FClientCapabilities);
   FProtocolVersion := AProtocolVersion;
   FIsInitialized := True;
-  ProcessRequest(AMessage, Result);
+  try
+    ProcessRequest(AMessage, Result);
+  finally
+    ForgetCancel;
+  end;
 end;
 
 procedure TMCPBaseService.Run;
@@ -1088,47 +1425,50 @@ end;
 procedure TMCPBaseService.Serve(var AInput, AOutput: TextFile);
 var
   InputLine, OutputLine: string;
+  LReader: TMCPReader;
 begin
   // Messages must be UTF-8; redirected handles default to the ANSI code page
   SetTextCodePage(AInput, CP_UTF8);
   SetTextCodePage(AOutput, CP_UTF8);
-  // The client ends the session by closing our input
-  while not Eof(AInput) do
-  begin
-    try
-      // Read request from stdin
-      ReadLn(AInput, InputLine);
+  // Another thread reads, and this one answers: one message at a time, in order.
+  // The client ends the session by closing our input.
+  LReader := TMCPReader.Create(Self, @AInput);
+  try
+    while LReader.Next(InputLine) do
+    begin
+      try
+        DebugLog('Input: ' + InputLine);
 
-      // Skip empty lines
-      if InputLine.Trim.IsEmpty then
-        Continue;
+        // Process request and generate response
+        ProcessRequest(InputLine, OutputLine);
 
-      DebugLog('Input: ' + InputLine);
-
-      // Process request and generate response
-      ProcessRequest(InputLine, OutputLine);
-
-      // If there's a response, write it to stdout
-      if not OutputLine.IsEmpty then
-      begin
-        DebugLog('Output: ' + OutputLine);
-        WriteLn(AOutput, OutputLine);
-        Flush(AOutput);
-      end;
-    except
-      on E: Exception do
-      begin
-        // Handle unexpected errors
-        var ErrorResponse := CreateJSONRPCErrorResponse('', -32603, 'Internal error: ' + E.Message);
-        try
-          WriteLn(AOutput, ErrorResponse.ToString);
+        // If there's a response, write it to stdout
+        if not OutputLine.IsEmpty then
+        begin
+          DebugLog('Output: ' + OutputLine);
+          WriteLn(AOutput, OutputLine);
           Flush(AOutput);
-        finally
-          ErrorResponse.Free;
+        end;
+      except
+        on E: Exception do
+        begin
+          // Handle unexpected errors
+          var ErrorResponse := CreateJSONRPCErrorResponse('', -32603, 'Internal error: ' + E.Message);
+          try
+            WriteLn(AOutput, ErrorResponse.ToString);
+            Flush(AOutput);
+          finally
+            ErrorResponse.Free;
+          end;
         end;
       end;
     end;
+  except
+    LReader.Abandon; // nobody takes our answers
+    raise;
   end;
+  LReader.Finish;
+  ForgetCancel;
 end;
 
 end.

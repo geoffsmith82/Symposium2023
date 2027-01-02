@@ -205,6 +205,7 @@
         <DCCReference Include="Test.MCP.Content.pas"/>
         <DCCReference Include="Test.MCP.Http.pas"/>
         <DCCReference Include="Test.Bedrock.pas"/>
+        <DCCReference Include="Test.MCP.Cancel.pas"/>
         <DCCReference Include="Test.MCP.Server.Http.pas"/>
         <DCCReference Include="Test.MCP.OAuth.pas"/>
         <DCCReference Include="Test.ImageRequests.pas"/>

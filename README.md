@@ -317,7 +317,32 @@ Server.Start;
 - Web pages are refused, as a page that a user happens to visit could otherwise use the tools. Put the sites that may use the server in `AllowedOrigins`.
 - The connection is not encrypted. Outside a network that you trust, put a web server such as Caddy or nginx in front of it for https. TIntelligenceMCPServer does not send a key to another computer without encryption.
 
-It works with clients of every revision from 2025-03-26 on. The older way of MCP over HTTP, with a separate address for events, is not supported. Signing in through the browser is not either, and a tool goes on when its client has closed the connection.
+It works with clients of every revision from 2025-03-26 on. The older way of MCP over HTTP, with a separate address for events, is not supported. Signing in through the browser is not either.
+
+A client can give up on a tool, by cancelling the request or by closing the connection. The tool gets no answer across then, but it only stops if it looks. In one that takes long, call `CheckCancelled` now and then, which raises an exception, or look at `IsCancelled`. `Pause` sleeps, and returns False as soon as the client gives up:
+
+```delphi
+function TReportService.MakeReport(const Name: string): string;
+begin
+  while not ReportIsReady(Name) do
+    if not Pause(500) then
+      Exit;
+  Result := ReadReport(Name);
+end;
+```
+
+A tool that uses the AI classes of this project can have their requests stopped too, with `SetRequestCancelled` of [uAIRequest](./Libs/LLM/uAIRequest.pas):
+
+```delphi
+Old := SetRequestCancelled(IsCancelled);
+try
+  Result := LLM.ChatCompletion(Settings, Messages).Content;
+finally
+  SetRequestCancelled(Old);
+end;
+```
+
+A program whose client has gone finishes what it was asked, but not for longer than 30 seconds (`EndWait`).
 
 #### When a provider is busy
 A request of any component except TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every provider of the components, and for chat streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `MaxRetries` of `TBaseLLM`, `TBaseImageGeneration`, `TBaseTextToSpeech`, `TBaseSpeechToText` or `TEmbeddingService`) to change the number, or to 0 to turn it off.

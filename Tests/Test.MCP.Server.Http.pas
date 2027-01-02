@@ -333,7 +333,7 @@ begin
     Assert.Contains(Post('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"' + LVersion +
       '","capabilities":{},"clientInfo":{"name":"Old","version":"1"}}}', []), '"protocolVersion":"' + LVersion + '"');
     Assert.AreEqual(200, FReply.StatusCode);
-    Assert.AreEqual('', FReply.HeaderValue['Mcp-Session-Id']);
+    Assert.AreNotEqual('', FReply.HeaderValue['Mcp-Session-Id']);
     Assert.AreEqual('', Post('{"jsonrpc":"2.0","method":"notifications/initialized"}', ['MCP-Protocol-Version=' + LVersion]));
     Assert.AreEqual(202, FReply.StatusCode);
     Assert.Contains(Post(CALL, ['MCP-Protocol-Version=' + LVersion, 'Accept=application/json, text/event-stream']),

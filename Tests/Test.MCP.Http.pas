@@ -428,7 +428,7 @@ begin
     end), ['X-Own=a b=c'], ['X-API-Key=secret']);
   FClient.Open;
   Assert.AreEqual('2026-07-28', FClient.ProtocolVersion);
-  Assert.AreEqual(6, Integer(Length(FClient.ListTools)));
+  Assert.AreEqual(7, Integer(Length(FClient.ListTools)));
   Assert.AreEqual('Z' + #$00FC + 'x', FClient.CallTool('join', '{"one":"Z\u00fc","two":"x"}').Text);
   Assert.AreEqual('application/json, text/event-stream', LAccept);
   Assert.StartsWith('application/json', LType);
@@ -1132,7 +1132,7 @@ begin
     LServer.Headers.Text := 'X-Team=blue';
     LServer.OnResolveApiKey := ResolveKey;
     LServer.Open;
-    Assert.AreEqual(6, Integer(Length(LServer.Tools)));
+    Assert.AreEqual(7, Integer(Length(LServer.Tools)));
     Assert.AreEqual('answer-P', LServer.CallTool('ping').Text);
     Assert.AreEqual('Bearer key-mcp_test_token|key-mcp_test_other|blue', FKey);
     LServer.Close;
