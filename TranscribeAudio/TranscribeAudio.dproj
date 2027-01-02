@@ -103,6 +103,8 @@
         <DCCReference Include="..\Libs\SpeechToText\uSTT.Amazon.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uSTT.Google.DTO.pas"/>
         <DCCReference Include="..\Libs\REST.Authenticator.EnhancedOAuth.pas"/>
+        <DCCReference Include="..\Libs\uBrowserSignIn.pas"/>
+        <DCCReference Include="..\Libs\uGoogleSignIn.pas"/>
         <DCCReference Include="..\Libs\uEngineManager.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas"/>

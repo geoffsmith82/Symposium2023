@@ -135,68 +135,22 @@ procedure OpenSystemBrowser(const AURL: string);
 implementation
 
 uses
-  {$IFDEF MSWINDOWS}
-  Winapi.Windows,
-  Winapi.ShellAPI,
-  {$ENDIF}
-  {$IF defined(LINUX) or (defined(MACOS) and not defined(IOS))}
-  Posix.Stdlib,
-  {$ENDIF}
-  {$IFDEF POSIX}
-  Posix.SysSocket,
-  {$ENDIF}
   System.DateUtils,
   System.Hash,
   System.Math,
   System.NetEncoding,
   System.Generics.Collections,
   System.Net.Socket,
-  MCP.OAuth.Common; // last, as Winapi.Windows has a type Short
+  uBrowserSignIn,
+  MCP.OAuth.Common;
 
 const
   CALLBACK_PATH = '/callback';
   REQUEST_SECONDS = 30;
   // Renew a token this long before its end, in seconds
   EARLY = 60;
-  MAX_HEADER = 32768;
-  MAX_CONNECTIONS = 30;
-
-  PAGE = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>%0:s</title></head>' +
-    '<body style="font-family:sans-serif;margin:4em auto;max-width:32em;text-align:center">' +
-    '<h2>%0:s</h2><p>%1:s</p></body></html>';
 
 type
-  TListenSocket = class(TSocket)
-  {$IFDEF POSIX}
-  protected
-    function CreateSocket: TSocketHandle; override;
-  {$ENDIF}
-  end;
-
-  // Waits on this computer for the browser to come back
-  TCallbackListener = class
-  private type
-    TVisitor = class
-      Socket: TSocket;
-      Text: string;
-      destructor Destroy; override;
-    end;
-  private
-    FSocket: TSocket;
-    FVisitors: TObjectList<TVisitor>;
-    FPort: Word;
-    procedure Reply(ASocket: TSocket; const AStatus, ATitle, AText: string);
-    function Take(AVisitor: TVisitor; const AState: string; const AIssuerProblem: TFunc<TStrings, string>;
-      AFields: TStrings): Boolean;
-  public
-    // 0: any port that is free. Raises when it is taken.
-    constructor Create(APort: Word);
-    destructor Destroy; override;
-    // Looks for visitors, for a moment. True when AFields has the answer.
-    function Poll(const AState: string; const AIssuerProblem: TFunc<TStrings, string>; AFields: TStrings): Boolean;
-    property Port: Word read FPort;
-  end;
-
   // The authorization server said no. The code is one of OAuth, such as
   // invalid_grant.
   EOAuthRefused = class(EMCPError)
@@ -205,19 +159,6 @@ type
   end;
 
 { --- Small helpers --- }
-
-// 256 bits that nobody can guess. The system makes GUIDs at random, 122 bits
-// in each.
-function RandomText: string;
-var
-  I: Integer;
-  LText: string;
-begin
-  LText := '';
-  for I := 1 to 4 do
-    LText := LText + TGUID.NewGuid.ToString;
-  Result := Base64URL(THashSHA2.GetHashBytes(LText, THashSHA2.TSHA2Version.SHA256));
-end;
 
 // The scopes of both, each once
 function UnionOf(const A, B: string): string;
@@ -256,33 +197,13 @@ begin
 end;
 
 procedure OpenSystemBrowser(const AURL: string);
-var
-  LChar: Char;
-  {$IF defined(LINUX) or (defined(MACOS) and not defined(IOS))}
-  LCommand: string;
-  {$ENDIF}
 begin
-  // It comes from the server, and goes to a shell
-  if not AURL.StartsWith('https://', True) and not AURL.StartsWith('http://', True) then
-    raise EMCPError.Create('The address for signing in is not a web address');
-  for LChar in AURL do
-    if not CharInSet(LChar, ['A'..'Z', 'a'..'z', '0'..'9', '-', '.', '_', '~', ':', '/', '?', '#', '[', ']',
-      '@', '!', '$', '&', '(', ')', '*', '+', ',', ';', '=', '%']) then
-      raise EMCPError.Create('The address for signing in has characters that are not allowed');
-  {$IF defined(MSWINDOWS)}
-  if ShellExecute(0, 'open', PChar(AURL), nil, nil, SW_SHOWNORMAL) <= 32 then
-    raise EMCPError.Create('The browser could not be opened');
-  {$ELSEIF defined(LINUX) or (defined(MACOS) and not defined(IOS))}
-  LCommand := {$IFDEF LINUX} 'xdg-open' {$ELSE} '/usr/bin/open' {$ENDIF} + ' ''' + AURL + ''' >/dev/null 2>&1';
-  {$IFDEF LINUX}
-  // It may stay until the browser is closed
-  LCommand := 'command -v xdg-open >/dev/null 2>&1 && (' + LCommand + ' &)';
-  {$ENDIF}
-  if _system(MarshaledAString(UTF8String(LCommand))) <> 0 then
-    raise EMCPError.Create('The browser could not be opened');
-  {$ELSE}
-  raise EMCPError.Create('This platform needs OnOpenBrowser to open a browser');
-  {$ENDIF}
+  try
+    uBrowserSignIn.OpenSystemBrowser(AURL);
+  except
+    on E: EBrowserSignInError do
+      raise EMCPError.Create(E.Message);
+  end;
 end;
 
 { TMCPChallenge }
@@ -358,170 +279,6 @@ begin
     else if SameText(LName, 'resource_metadata') then
       Put(Result.ResourceMetadata);
   end;
-end;
-
-{ TListenSocket }
-
-{$IFDEF POSIX}
-// Otherwise a port stays taken for a minute after a sign-in. Windows does not
-// do that, and there the same option would let other programs in.
-function TListenSocket.CreateSocket: TSocketHandle;
-var
-  LOn: Integer;
-begin
-  Result := inherited;
-  LOn := 1;
-  setsockopt(Result, SOL_SOCKET, SO_REUSEADDR, LOn, SizeOf(LOn));
-end;
-{$ENDIF}
-
-{ TCallbackListener.TVisitor }
-
-destructor TCallbackListener.TVisitor.Destroy;
-begin
-  try
-    Socket.Close;
-  except
-    on ESocketError do
-      Socket.Close(True); // the browser was first
-  end;
-  Socket.Free;
-  inherited;
-end;
-
-{ TCallbackListener }
-
-constructor TCallbackListener.Create(APort: Word);
-begin
-  inherited Create;
-  FVisitors := TObjectList<TVisitor>.Create;
-  FSocket := TListenSocket.Create(TSocketType.TCP);
-  // Not for other computers to reach
-  FSocket.Listen('127.0.0.1', '', APort);
-  FPort := FSocket.LocalEndpoint.Port;
-end;
-
-destructor TCallbackListener.Destroy;
-begin
-  FVisitors.Free;
-  // Only forced: the other way is for a socket that is connected
-  if Assigned(FSocket) and (TSocketState.Connected in FSocket.State) then
-    FSocket.Close(True);
-  FSocket.Free;
-  inherited;
-end;
-
-procedure TCallbackListener.Reply(ASocket: TSocket; const AStatus, ATitle, AText: string);
-var
-  LBody, LAll: TBytes;
-begin
-  LBody := TEncoding.UTF8.GetBytes(Format(PAGE, [ATitle, AText]));
-  LAll := TEncoding.ASCII.GetBytes('HTTP/1.1 ' + AStatus + #13#10 +
-    'Content-Type: text/html; charset=utf-8'#13#10 +
-    'Content-Length: ' + Length(LBody).ToString + #13#10 +
-    'Cache-Control: no-store'#13#10'Referrer-Policy: no-referrer'#13#10'Connection: close'#13#10#13#10) + LBody;
-  try
-    {$IFDEF LINUX}
-    // Writing to a browser that has left would end the program otherwise
-    Posix.SysSocket.send(ASocket.Handle, LAll[0], Length(LAll), MSG_NOSIGNAL);
-    {$ELSE}
-    ASocket.Send(LAll);
-    {$ENDIF}
-  except
-    // The answer counts, not the page
-  end;
-end;
-
-// True when it was the answer that is waited for. Anything else on this
-// computer may visit as well, so one without the right state is ignored.
-function TCallbackListener.Take(AVisitor: TVisitor; const AState: string;
-  const AIssuerProblem: TFunc<TStrings, string>; AFields: TStrings): Boolean;
-var
-  LParts: TArray<string>;
-  LTarget, LPair, LProblem: string;
-  LQuery: Integer;
-begin
-  Result := False;
-  LParts := AVisitor.Text.Split([#13])[0].Split([' ']);
-  if (Length(LParts) < 2) or (LParts[0] <> 'GET') then
-  begin
-    Reply(AVisitor.Socket, '405 Method Not Allowed', 'Not available', '');
-    Exit;
-  end;
-  LTarget := LParts[1];
-  LQuery := LTarget.IndexOf('?');
-  if (LQuery < 0) or (LTarget.Substring(0, LQuery) <> CALLBACK_PATH) then
-  begin
-    Reply(AVisitor.Socket, '404 Not Found', 'Not found', '');
-    Exit;
-  end;
-  AFields.Clear;
-  for LPair in LTarget.Substring(LQuery + 1).Split(['&']) do
-    if LPair.IndexOf('=') > 0 then
-      AFields.Add(Decoded(LPair.Substring(0, LPair.IndexOf('='))) + '=' +
-        Decoded(LPair.Substring(LPair.IndexOf('=') + 1)));
-  if AFields.Values['state'] <> AState then
-  begin
-    Reply(AVisitor.Socket, '400 Bad Request', 'This is not the sign-in that the program waits for',
-      'Go back to the program and start again.');
-    Exit;
-  end;
-  // Before anything else in it is believed
-  LProblem := AIssuerProblem(AFields);
-  if LProblem <> '' then
-  begin
-    AFields.Clear;
-    AFields.Values['problem'] := LProblem;
-    Reply(AVisitor.Socket, '400 Bad Request', 'You are not signed in', 'The answer came from the wrong place.');
-  end
-  else if AFields.Values['code'] <> '' then
-    Reply(AVisitor.Socket, '200 OK', 'You can go back to the program', 'This window is no longer needed.')
-  else
-    Reply(AVisitor.Socket, '200 OK', 'You are not signed in', 'The program says more about it.');
-  Result := True;
-end;
-
-function TCallbackListener.Poll(const AState: string; const AIssuerProblem: TFunc<TStrings, string>;
-  AFields: TStrings): Boolean;
-var
-  LSocket: TSocket;
-  LVisitor: TVisitor;
-  LBytes: TBytes;
-  I: Integer;
-begin
-  LSocket := FSocket.Accept(50);
-  if Assigned(LSocket) then
-  begin
-    LVisitor := TVisitor.Create;
-    LVisitor.Socket := LSocket;
-    FVisitors.Add(LVisitor);
-    if FVisitors.Count > MAX_CONNECTIONS then
-      FVisitors.Delete(0);
-  end;
-  // Browsers open connections before they need them, and say nothing on them
-  for I := FVisitors.Count - 1 downto 0 do
-  begin
-    LVisitor := FVisitors[I];
-    try
-      if LVisitor.Socket.ReceiveLength <= 0 then
-        Continue;
-      LBytes := LVisitor.Socket.Receive(LVisitor.Socket.ReceiveLength);
-      LVisitor.Text := LVisitor.Text + TEncoding.ANSI.GetString(LBytes);
-      if LVisitor.Text.Contains(#13#10#13#10) then
-      begin
-        Result := Take(LVisitor, AState, AIssuerProblem, AFields);
-        FVisitors.Delete(I);
-        if Result then
-          Exit;
-      end
-      else if LVisitor.Text.Length > MAX_HEADER then
-        FVisitors.Delete(I);
-    except
-      on ESocketError do
-        FVisitors.Delete(I);
-    end;
-  end;
-  Result := False;
 end;
 
 { TMCPSignIn.TState }
@@ -1089,7 +846,7 @@ var
   LChallenge: TMCPChallenge;
   LMetadata: TMetadata;
   LState, LOld: TState;
-  LListener: TCallbackListener;
+  LListener: TBrowserListener;
   LFields: TStringList;
   LRedirect, LScope, LVerifier, LSecret, LURL: string;
   LPort: Word;
@@ -1139,13 +896,13 @@ begin
     if (LPort = 0) and (LState.ClientId <> '') then
       LPort := TURI.Create(LState.RedirectURI).Port; // not every server allows another
     try
-      LListener := TCallbackListener.Create(LPort);
+      LListener := TBrowserListener.Create(LPort, CALLBACK_PATH);
     except
       on E: ESocketError do
       begin
         if FRedirectPort <> 0 then
           raise EMCPError.CreateFmt('Port %d is needed for signing in, and another program has it', [FRedirectPort]);
-        LListener := TCallbackListener.Create(0);
+        LListener := TBrowserListener.Create(0, CALLBACK_PATH);
       end;
     end;
     LRedirect := Format('http://127.0.0.1:%d%s', [LListener.Port, CALLBACK_PATH]);

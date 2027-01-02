@@ -66,6 +66,8 @@ uses
   Intelligence.Chat in '..\Libs\Intelligence\Intelligence.Chat.pas',
   Intelligence.Speech in '..\Libs\Intelligence\Intelligence.Speech.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
+  uBrowserSignIn in '..\Libs\uBrowserSignIn.pas',
+  uGoogleSignIn in '..\Libs\uGoogleSignIn.pas',
   {$IFDEF MSWINDOWS}
   SpeechLib_TLB in '..\Libs\TextToSpeech\SpeechLib_TLB.pas', // SAPI type library
   {$ENDIF}

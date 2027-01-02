@@ -6,10 +6,7 @@ uses
   REST.Client,
   REST.Types,
   REST.Authenticator.EnhancedOAuth,
-  IdHTTPServer,
-  IdContext,
-  IdHTTPHeaderInfo,
-  IdCustomHTTPServer,
+  uGoogleSignIn,
   System.Generics.Collections,
   System.Classes,
   System.SysUtils,
@@ -24,12 +21,9 @@ uses
 type
   TGoogleSpeechService = class(TBaseTextToSpeech)
   private
-    FOAuth2 : TEnhancedOAuth2Authenticator;
-    FHTTPServer : TIdHttpServer;
+    FSignIn : TGoogleSignIn;
     FSecretKey : string;
-    FSettings : TIniFile;
-    procedure IdHTTPServer1CommandGet(AContext: TIdContext;
-      ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    function GetOAuth2: TEnhancedOAuth2Authenticator;
   protected
     function GetVoices: TObjectList<TVoiceInfo>; override;
     function GetVoiceList: TGoogleVoicesListClass;
@@ -37,38 +31,25 @@ type
     constructor Create(const AResourceKey: string; const ASecretKey: string; const AApplicationName: string; const AHost: string; Settings : TIniFile);
     destructor Destroy; override;
     function TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream; override;
+    // Opens the browser for the user to sign in, and returns
     procedure Authenticate;
-    property OAuth2: TEnhancedOAuth2Authenticator read FOAuth2;
+    property OAuth2: TEnhancedOAuth2Authenticator read GetOAuth2;
+    // For what happens when the user signs in, see uGoogleSignIn
+    property SignIn: TGoogleSignIn read FSignIn;
   end;
 
 implementation
 
-uses
-{$IF Defined(MSWINDOWS)}
-  Winapi.ShellAPI
-{$ELSE}
-  Posix.Stdlib
-{$ENDIF}
-  ;
-
 { TGoogleSpeechService }
-
-// Hands a URL to the desktop's default browser.
-procedure OpenURLInBrowser(const AURL: string);
-begin
-{$IF Defined(MSWINDOWS)}
-  ShellExecute(0, 'OPEN', PChar(AURL), nil, nil, 0);
-{$ELSEIF Defined(MACOS)}
-  _system(PAnsiChar(AnsiString('open "' + AURL + '"')));
-{$ELSE}
-  _system(PAnsiChar(AnsiString('xdg-open "' + AURL + '"')));
-{$ENDIF}
-end;
 
 procedure TGoogleSpeechService.Authenticate;
 begin
-  FHTTPServer.Active := True;
-  OpenURLInBrowser(FOAuth2.AuthorizationRequestURI);
+  FSignIn.Start;
+end;
+
+function TGoogleSpeechService.GetOAuth2: TEnhancedOAuth2Authenticator;
+begin
+  Result := FSignIn.OAuth2;
 end;
 
 constructor TGoogleSpeechService.Create(const AResourceKey: string; const ASecretKey: string; const AApplicationName: string; const AHost: string; Settings : TIniFile);
@@ -78,46 +59,12 @@ begin
     FHost := 'https://texttospeech.googleapis.com';
   FSecretKey := ASecretKey;
   FDefaultVoice := 'en-US-Wavenet-C';
-  FOAuth2 := TEnhancedOAuth2Authenticator.Create(nil);
-  FOAuth2.Scope := 'https://www.googleapis.com/auth/cloud-platform';
-  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline';
-  FOAuth2.AccessTokenEndpoint := 'https://oauth2.googleapis.com/token';
-  FOAuth2.RedirectionEndpoint := 'http://localhost:7779/';
-  FOAuth2.ClientID := FResourceKey;
-  FOAuth2.ClientSecret := FSecretKey;
-  FHTTPServer := TIdHttpServer.Create;
-  FHTTPServer.DefaultPort := 7779;
-  //FHTTPServer.
-  FHTTPServer.OnCommandGet := IdHTTPServer1CommandGet;
- // FHTTPServer.On
-  FSettings := Settings;
-  FOAuth2.RefreshToken := FSettings.ReadString('GoogleAuthentication', 'RefreshToken', '');
+  FSignIn := TGoogleSignIn.Create(FResourceKey, FSecretKey, Settings, 7779);
 end;
-
-procedure TGoogleSpeechService.IdHTTPServer1CommandGet(AContext: TIdContext; ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
-var
-  LCode: string;
-  LURL : TURI;
-begin
-  if ARequestInfo.QueryParams = '' then
-    Exit;
-  LURL := TURI.Create('https://localhost/?' + ARequestInfo.QueryParams);
-  try
-    LCode := LURL.ParameterByName['code'];
-  except
-    Exit;
-  end;
-  FOAuth2.AuthCode := LCode;
-  FOAuth2.ChangeAuthCodeToAccesToken;
-
-  FSettings.WriteString('GoogleAuthentication', 'RefreshToken', FOAuth2.RefreshToken);
-end;
-
 
 destructor TGoogleSpeechService.Destroy;
 begin
-  FreeAndNil(FOAuth2);
-  FreeAndNil(FHTTPServer);
+  FreeAndNil(FSignIn);
   inherited;
 end;
 
@@ -161,8 +108,8 @@ begin
     LRESTRequest.Method := rmGET;
     LRESTRequest.Resource := '/v1/voices';
     LRESTRequest.Response := LRESTResponse;
-    FOAuth2.RefreshAccessTokenIfRequired;
-    LRESTClient.Authenticator := FOAuth2;
+    FSignIn.Prepare;
+    LRESTClient.Authenticator := FSignIn.OAuth2;
     LRESTRequest.AddParameter('Content-Type', 'application/json',
       TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
 
@@ -212,8 +159,8 @@ begin
     LRESTRequest.Method := rmPOST;
     LRESTRequest.Resource := '';
     LRESTRequest.Response := LRESTResponse;
-    LRESTClient.Authenticator := FOAuth2;
-    FOAuth2.RefreshAccessTokenIfRequired;
+    LRESTClient.Authenticator := FSignIn.OAuth2;
+    FSignIn.Prepare;
     LRESTRequest.AddParameter('Content-Type', 'application/json',
       TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
 

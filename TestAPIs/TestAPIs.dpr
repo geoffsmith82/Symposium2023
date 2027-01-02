@@ -22,6 +22,8 @@ uses
   uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
+  uBrowserSignIn in '..\Libs\uBrowserSignIn.pas',
+  uGoogleSignIn in '..\Libs\uGoogleSignIn.pas',
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',

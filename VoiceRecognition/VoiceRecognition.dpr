@@ -23,6 +23,8 @@ uses
   uDeepGram.SpeechToText in '..\Libs\SpeechToText\uDeepGram.SpeechToText.pas',
   uBaseSpeechRecognition in '..\Libs\SpeechToText\uBaseSpeechRecognition.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
+  uBrowserSignIn in '..\Libs\uBrowserSignIn.pas',
+  uGoogleSignIn in '..\Libs\uGoogleSignIn.pas',
   ufrmChatSession in 'ufrmChatSession.pas' {frmNewChatSession},
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',

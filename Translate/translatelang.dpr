@@ -8,6 +8,8 @@ uses
   uTranslate.Google in '..\Libs\Translate\uTranslate.Google.pas',
   uTranslatedfn in 'uTranslatedfn.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
+  uBrowserSignIn in '..\Libs\uBrowserSignIn.pas',
+  uGoogleSignIn in '..\Libs\uGoogleSignIn.pas',
   uOutputChangedLanguageTokens in 'uOutputChangedLanguageTokens.pas',
   uTranslate.Microsoft in '..\Libs\Translate\uTranslate.Microsoft.pas',
   uEngineManager in '..\Libs\uEngineManager.pas',

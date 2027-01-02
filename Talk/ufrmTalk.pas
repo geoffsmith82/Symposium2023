@@ -40,6 +40,7 @@ uses
   FMX.ImgList,
   uTTS,
   uTTS.GoogleSpeech,
+  uGoogleSignIn,
   FMX.frmApiKeyStore,
   ApiKeyStore,
   Intelligence.Types,
@@ -82,8 +83,10 @@ type
     FConnection: TIntelligenceConnection;
     FTTS: TIntelligenceTextToSpeech;
     FEntries: TList<TVoiceEntry>;
+    FGoogleSignIn: TGoogleSignIn;
     procedure RegisterLocalProviders;
-    procedure LoadVoices;
+    procedure LoadVoices(const AProviders: TArray<string>);
+    procedure HandleGoogleSignIn(const AProblem: string);
     function ImageIndexForProvider(const AProvider: string): Integer;
     procedure HandleFinishedPlaying(Sender: TObject);
     procedure HandleError(Sender: TObject; AException: Exception);
@@ -125,7 +128,12 @@ begin
   FTTS.OnError := HandleError;
   FTTS.OnBusyChanged := HandleBusyChanged;
 
-  TTask.Run(LoadVoices);
+  // Every provider that can speak - built-in or registered by this app.
+  TTask.Run(
+    procedure
+    begin
+      LoadVoices(TIntelligenceProviders.TextToSpeechProviderNames);
+    end);
 end;
 
 procedure TfrmTalk.RegisterLocalProviders;
@@ -208,7 +216,7 @@ begin
     Result := -1;
 end;
 
-procedure TfrmTalk.LoadVoices;
+procedure TfrmTalk.LoadVoices(const AProviders: TArray<string>);
 var
   LProvider: string;
   LConnection: TIntelligenceConnection;
@@ -236,8 +244,7 @@ var
   end;
 
 begin
-  // Every provider that can speak - built-in or registered by this app.
-  for LProvider in TIntelligenceProviders.TextToSpeechProviderNames do
+  for LProvider in AProviders do
   begin
     LConnection := TIntelligenceConnection.Create(nil);
     LTTS := TIntelligenceTextToSpeech.Create(nil);
@@ -302,6 +309,7 @@ end;
 procedure TfrmTalk.FormDestroy(Sender: TObject);
 begin
   // FConnection/FTTS are owned by the form
+  FreeAndNil(FGoogleSignIn);
   FreeAndNil(FEntries);
   FreeAndNil(FSettings);
 end;
@@ -331,19 +339,42 @@ begin
 end;
 
 procedure TfrmTalk.miGoogleAuthenticateClick(Sender: TObject);
-var
-  LGoogle: TGoogleSpeechService;
 begin
-  if FKeyStore.LoadApiKey('google_refreshtoken').IsEmpty then
-  begin
-    LGoogle := TGoogleSpeechService.Create(FKeyStore.LoadApiKey('google_clientid'),
-      FKeyStore.LoadApiKey('google_clientsecret'), 'ADUG Demo', '', FSettings);
-    try
-      LGoogle.Authenticate;
-    finally
-      LGoogle.Free;
+  // It has to stay until the user comes back from the browser
+  FreeAndNil(FGoogleSignIn);
+  FGoogleSignIn := TGoogleSignIn.Create(FKeyStore.LoadApiKey('google_clientid'),
+    FKeyStore.LoadApiKey('google_clientsecret'), FSettings, 7779);
+  FGoogleSignIn.OnFinished :=
+    procedure(AProblem: string)
+    begin
+      TThread.Queue(nil,
+        procedure
+        begin
+          HandleGoogleSignIn(AProblem);
+        end);
     end;
+  FGoogleSignIn.Start;
+  FlblStatus.Text := 'Sign in to Google in the browser.';
+end;
+
+procedure TfrmTalk.HandleGoogleSignIn(const AProblem: string);
+var
+  LEntry: TVoiceEntry;
+begin
+  if AProblem <> '' then
+  begin
+    FlblStatus.Text := AProblem;
+    Exit;
   end;
+  FlblStatus.Text := 'You are signed in to Google.';
+  for LEntry in FEntries do
+    if SameText(LEntry.Provider, 'GoogleSpeech') then
+      Exit; // its voices are there already
+  TTask.Run(
+    procedure
+    begin
+      LoadVoices(['GoogleSpeech']);
+    end);
 end;
 
 end.

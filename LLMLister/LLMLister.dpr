@@ -9,6 +9,7 @@ uses
   ApiKeyStore.Windows in '..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas',
   ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
+  uBrowserSignIn in '..\Libs\uBrowserSignIn.pas',
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.X.Ai in '..\Libs\LLM\uLLM.X.Ai.pas',
   uLLM.Replicate in '..\Libs\LLM\uLLM.Replicate.pas',

@@ -31,13 +31,15 @@ These are built and pass the offline tests.
 - [ ] **Try our server with an AI application** that uses revision 2026-07-28: so far only our own client and requests written for the tests
 - [ ] **Resources and prompts with a real AI provider**: only tried with servers and providers in the tests. IntelligenceDemo has them under the MCP server button
 - [ ] **Try the sign-in of our own servers for real**: with an AI application of somebody else, behind a web server with https, and with a service such as Keycloak (`--issuer`). So far our own client, a browser on the same computer, and tokens made for the tests
-- [ ] **Sign-in on the other platforms**: opening the browser on macOS and Linux, and iOS and Android as a whole
+- [ ] **Sign-in on the other platforms**: a real browser on macOS (not possible over SSH) and on a Linux desktop (only tried with a stand-in for the browser), and iOS and Android as a whole
 - [ ] Not built in the server: change notifications, tasks, sampling, and questions to the user during a tool
 
 ## Features
 
 - [ ] **Android for live speech and voice chat**: needs a WebSocket client and sound units. Start says that it is not supported yet
-- [ ] **Google sign-in on other platforms**: speech recognition, text to speech, translation and face recognition open the browser with `ShellExecute`, so they only compile for Windows. `OpenSystemBrowser` in `MCP.Client.OAuth.pas` does this on macOS and Linux too
+- [ ] **Google sign-in with a real account**: since it changed on 2027-01-03, it has only run against a server in the tests
+- [ ] **Google's refresh token is not encrypted**: it is in the `.ini` file of the program, and not in the ApiKeyStore
+- [ ] **VoiceRecognition has no Google sign-in**: its Google voices only work with a refresh token in its `.ini` file
 - [ ] **Amazon Transcribe**: `uSTT.Amazon.pas` was never written, and says so
 - [ ] **Sound in the chat classes**: a chat cannot send or receive any, and nothing joins the speech classes to `TBaseLLM`
 - [ ] Gemini: no Files API for large media
@@ -92,6 +94,7 @@ Each note describes the state on its date. Later work may have changed it.
 
 ### Since the check of 2027-01-02
 
+- [x] **Google sign-in on macOS and Linux** (2027-01-03): `uGoogleSignIn.pas` signs in for speech recognition, text to speech, translation and face recognition, and `uBrowserSignIn.pas` has what it shares with MCP. It checks that the answer is for its own request, listens on this computer only, and says in the browser what went wrong. Talk freed its service before the user could sign in
 - [x] **Sign-in through the browser for our own MCP servers** (2027-01-03): with users of the server itself (`MCP.Server.SignIn.pas`) or the tokens of an existing service (`MCP.Server.Tokens.pas`); `UserName` tells a tool who is asking. Also fixed: on Linux a program could crash when it stopped its web server, as Indy does not wait for its last threads
 - [x] **Tools stop when their client gives up** (2027-01-02): our MCP servers read on while a tool works, so `notifications/cancelled` arrives, and over HTTP in revision 2026-07-28 a closed connection counts too. A tool asks with `IsCancelled`, `CheckCancelled` or `Pause`. Requests are still answered one at a time by each service object
 - [x] **Functions that were called** (2027-01-02): `TChatResponse.Tool_Calls` lists them in order, over all rounds, with every provider that calls functions, streamed or not. `RunWithTools` of the Responses providers has them in `ToolCalls`

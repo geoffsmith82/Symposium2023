@@ -9,25 +9,18 @@ uses
   System.JSON,
   System.IniFiles,
   System.Net.URLClient,
-  ShellApi,
   REST.Types,
   REST.Client,
   REST.Authenticator.EnhancedOAuth,
-  IdHTTPServer,
-  IdCustomHTTPServer,
-  IdHTTPHeaderInfo,
-  IdContext,
+  uGoogleSignIn,
   uTranslate
   ;
 
 type
   TGoogleTranslate = class(TBaseTranslate)
   strict private
-    FOAuth2 : TEnhancedOAuth2Authenticator;
-    FHTTPServer : TIdHttpServer;
-    FSettings : TIniFile;
-    procedure IdHTTPServer1CommandGet(AContext: TIdContext;
-      ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    FSignIn : TGoogleSignIn;
+    function GetOAuth2: TEnhancedOAuth2Authenticator;
   private
     FRESTClient: TRESTClient;
     FRESTRequest: TRESTRequest;
@@ -42,9 +35,12 @@ type
     function Translate(const SourceText: string; const toLang: string; const fromLang: string): string; override;
     function FromLanguages: TObjectList<TLanguageInfo>; override;
     function ToLanguages: TObjectList<TLanguageInfo>; override;
+    // Opens the browser for the user to sign in, and returns
     procedure Authenticate;
     property BaseURL: string read GetBaseURL write SetBaseURL;
-    property OAuth2: TEnhancedOAuth2Authenticator read FOAuth2;
+    property OAuth2: TEnhancedOAuth2Authenticator read GetOAuth2;
+    // For what happens when the user signs in, see uGoogleSignIn
+    property SignIn: TGoogleSignIn read FSignIn;
   end;
 
 implementation
@@ -65,8 +61,12 @@ end;
 
 procedure TGoogleTranslate.Authenticate;
 begin
-  FHTTPServer.Active := True;
-  ShellExecute(0, 'OPEN', PChar(FOAuth2.AuthorizationRequestURI), nil, nil, 0);
+  FSignIn.Start;
+end;
+
+function TGoogleTranslate.GetOAuth2: TEnhancedOAuth2Authenticator;
+begin
+  Result := FSignIn.OAuth2;
 end;
 
 constructor TGoogleTranslate.Create(const APIKey: string; const APISecret: string; Settings: TiniFile);
@@ -88,25 +88,12 @@ begin
   FRESTResponse := TRESTResponse.Create(nil);
   FRESTResponse.ContentType := 'application/json';
 
-  FOAuth2 := TEnhancedOAuth2Authenticator.Create(nil);
-  FOAuth2.Scope := 'https://www.googleapis.com/auth/cloud-platform';
-  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline';
-  FOAuth2.AccessTokenEndpoint := 'https://oauth2.googleapis.com/token';
-  FOAuth2.RedirectionEndpoint := 'http://localhost:7777/';
-  FOAuth2.ClientID := FAPIKey;
-  FOAuth2.ClientSecret := FAPISecret;
-  FSettings := Settings;
-  FOAuth2.RefreshToken := FSettings.ReadString('GoogleAuthentication', 'RefreshToken', '');
-  FHTTPServer := TIdHttpServer.Create;
-  FHTTPServer.DefaultPort := 7777;
-  FHTTPServer.OnCommandGet := IdHTTPServer1CommandGet;
-  FHTTPServer.Active := False;
+  FSignIn := TGoogleSignIn.Create(FAPIKey, FAPISecret, Settings);
 end;
 
 destructor TGoogleTranslate.Destroy;
 begin
-  FreeAndNil(FOAuth2);
-  FreeAndNil(FHTTPServer);
+  FreeAndNil(FSignIn);
   FreeAndNil(FRESTResponse);
   FreeAndNil(FRESTRequest);
   FreeAndNil(FRESTClient);
@@ -124,8 +111,8 @@ begin
   FRESTRequest.ResetToDefaults;
   FRESTRequest.Resource := '/language/translate/v2/languages';
 
-  FRESTClient.Authenticator := FOAuth2;
-  FOAuth2.RefreshAccessTokenIfRequired;
+  FRESTClient.Authenticator := FSignIn.OAuth2;
+  FSignIn.Prepare;
 
   FRESTRequest.Client := FRESTClient;
   FRESTRequest.Response := FRESTResponse;
@@ -152,26 +139,6 @@ begin
   Result := FFromLanguages;
 end;
 
-procedure TGoogleTranslate.IdHTTPServer1CommandGet(AContext: TIdContext;
-  ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
-var
-  LCode: string;
-  LURL : TURI;
-begin
-  if ARequestInfo.QueryParams = '' then
-    Exit;
-  LURL := TURI.Create('https://localhost/?' + ARequestInfo.QueryParams);
-  try
-    LCode := LURL.ParameterByName['code'];
-  except
-    Exit;
-  end;
-  FOAuth2.AuthCode := LCode;
-  FOAuth2.ChangeAuthCodeToAccesToken;
-
-  FSettings.WriteString('GoogleAuthentication', 'RefreshToken', FOAuth2.RefreshToken);
-end;
-
 function TGoogleTranslate.ToLanguages: TObjectList<TLanguageInfo>;
 var
   LResponseJson: TJSONObject;
@@ -183,8 +150,8 @@ begin
   FRESTRequest.ResetToDefaults;
   FRESTRequest.Resource := '/language/translate/v2/languages';
 
-  FRESTClient.Authenticator := FOAuth2;
-  FOAuth2.RefreshAccessTokenIfRequired;
+  FRESTClient.Authenticator := FSignIn.OAuth2;
+  FSignIn.Prepare;
 
   FRESTRequest.Client := FRESTClient;
   FRESTRequest.Response := FRESTResponse;
@@ -211,8 +178,8 @@ var
   LJsonRequest : TJSONObject;
   LReply : TJSONValue;
 begin
-  FRESTClient.Authenticator := FOAuth2;
-  FOAuth2.RefreshAccessTokenIfRequired;
+  FRESTClient.Authenticator := FSignIn.OAuth2;
+  FSignIn.Prepare;
 
   FRESTRequest.Params.Clear;
   FRESTRequest.ClearBody;

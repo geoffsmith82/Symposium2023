@@ -54,6 +54,8 @@ uses
   Intelligence.Connection in '..\Libs\Intelligence\Intelligence.Connection.pas',
   Intelligence.Chat in '..\Libs\Intelligence\Intelligence.Chat.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
+  uBrowserSignIn in '..\Libs\uBrowserSignIn.pas',
+  uGoogleSignIn in '..\Libs\uGoogleSignIn.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
   uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   uAttributes in '..\Libs\LLM\uAttributes.pas',

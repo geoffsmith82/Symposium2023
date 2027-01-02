@@ -155,6 +155,8 @@
         <DCCReference Include="..\Libs\TextToSpeech\uTTS.Windows.Engine.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.OpenAI.pas"/>
         <DCCReference Include="..\Libs\REST.Authenticator.EnhancedOAuth.pas"/>
+        <DCCReference Include="..\Libs\uBrowserSignIn.pas"/>
+        <DCCReference Include="..\Libs\uGoogleSignIn.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.pas"/>
         <DCCReference Include="..\Libs\LLM\uAIRequest.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>

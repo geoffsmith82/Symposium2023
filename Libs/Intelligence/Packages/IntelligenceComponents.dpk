@@ -49,6 +49,7 @@ contains
   MCP.Client.Process in '..\..\MCP\MCP.Client.Process.pas',
   MCP.Client.Http in '..\..\MCP\MCP.Client.Http.pas',
   MCP.Client.OAuth in '..\..\MCP\MCP.Client.OAuth.pas',
+  uBrowserSignIn in '..\..\uBrowserSignIn.pas',
   MCP.OAuth.Common in '..\..\MCP\MCP.OAuth.Common.pas',
   uAudioPlayer in '..\..\Audio\uAudioPlayer.pas',
   uTTS in '..\..\TextToSpeech\uTTS.pas',

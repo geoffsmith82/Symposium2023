@@ -141,6 +141,8 @@
         <DCCReference Include="..\Libs\Translate\uTranslate.Google.pas"/>
         <DCCReference Include="uTranslatedfn.pas"/>
         <DCCReference Include="..\Libs\REST.Authenticator.EnhancedOAuth.pas"/>
+        <DCCReference Include="..\Libs\uBrowserSignIn.pas"/>
+        <DCCReference Include="..\Libs\uGoogleSignIn.pas"/>
         <DCCReference Include="uOutputChangedLanguageTokens.pas"/>
         <DCCReference Include="..\Libs\Translate\uTranslate.Microsoft.pas"/>
         <DCCReference Include="..\Libs\uEngineManager.pas"/>

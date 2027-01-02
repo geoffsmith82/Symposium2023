@@ -11,6 +11,8 @@ uses
   uSTT.Amazon in '..\Libs\SpeechToText\uSTT.Amazon.pas',
   uSTT.Google.DTO in '..\Libs\SpeechToText\uSTT.Google.DTO.pas',
   REST.Authenticator.EnhancedOAuth in '..\Libs\REST.Authenticator.EnhancedOAuth.pas',
+  uBrowserSignIn in '..\Libs\uBrowserSignIn.pas',
+  uGoogleSignIn in '..\Libs\uGoogleSignIn.pas',
   uEngineManager in '..\Libs\uEngineManager.pas',
   ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
   ApiKeyStore.Windows in '..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas',

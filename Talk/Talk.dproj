@@ -320,6 +320,8 @@
         <DCCReference Include="..\Libs\TextToSpeech\uTTS.pas"/>
         <DCCReference Include="..\Libs\TextToSpeech\uTTS.Windows.Engine.pas"/>
         <DCCReference Include="..\Libs\REST.Authenticator.EnhancedOAuth.pas"/>
+        <DCCReference Include="..\Libs\uBrowserSignIn.pas"/>
+        <DCCReference Include="..\Libs\uGoogleSignIn.pas"/>
         <DCCReference Include="..\Libs\TextToSpeech\SpeechLib_TLB.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.pas"/>
         <DCCReference Include="..\Libs\ApiKeyStore\FMX.frmApiKeyStore.pas">

@@ -13,11 +13,7 @@ uses
   REST.Types,
   uBaseFaceRecognition,
   REST.Authenticator.EnhancedOAuth,
-  IdHTTPServer,
-  IdCustomHTTPServer,
-  IdHTTPHeaderInfo,
-  Winapi.ShellAPI,
-  IdContext
+  uGoogleSignIn
   ;
 
 type
@@ -25,12 +21,9 @@ type
   strict private
     function Base64EncodedStream(stream: TStream): string;
   strict private
-    FOAuth2 : TEnhancedOAuth2Authenticator;
-    FHTTPServer : TIdHttpServer;
-    FSettings : TIniFile;
+    FSignIn : TGoogleSignIn;
     FSecretKey : string;
-    procedure IdHTTPServer1CommandGet(AContext: TIdContext;
-      ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    function GetOAuth2: TEnhancedOAuth2Authenticator;
   private
     // Finds faces in the image that AImage describes, and frees AImage
     function Annotate(AImage: TJSONObject): string;
@@ -38,10 +31,13 @@ type
     function DetectFacesFromURL(imageUrl: string): string; override;
     function DetectFacesFromStream(imageStream: TStream): string; override;
     function DetectFacesFromFile(imageFilename: string): string; override;
+    // Opens the browser for the user to sign in, and returns
     procedure Authenticate;
     constructor Create(const AClientID, AClientSecret: string; const AHost: string; ASettings : TIniFile);
     destructor Destroy; override;
-    property OAuth2: TEnhancedOAuth2Authenticator read FOAuth2;
+    property OAuth2: TEnhancedOAuth2Authenticator read GetOAuth2;
+    // For what happens when the user signs in, see uGoogleSignIn
+    property SignIn: TGoogleSignIn read FSignIn;
   end;
 
 implementation
@@ -56,50 +52,23 @@ begin
   if FHost = '' then
     FHost := 'https://vision.googleapis.com';
   FSecretKey := AClientSecret;
-  FSettings := ASettings;
-  FOAuth2 := TEnhancedOAuth2Authenticator.Create(nil);
-  FOAuth2.Scope := 'https://www.googleapis.com/auth/cloud-platform';
-  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline';
-  FOAuth2.AccessTokenEndpoint := 'https://oauth2.googleapis.com/token';
-  FOAuth2.RedirectionEndpoint := 'http://localhost:7777/';
-  FOAuth2.ClientID := AClientID;
-  FOAuth2.ClientSecret := AClientSecret;
-  FOAuth2.RefreshToken := FSettings.ReadString('GoogleAuthentication', 'RefreshToken', '');
-  FHTTPServer := TIdHttpServer.Create;
-  FHTTPServer.DefaultPort := 7777;
-  FHTTPServer.OnCommandGet := IdHTTPServer1CommandGet;
+  FSignIn := TGoogleSignIn.Create(AClientID, AClientSecret, ASettings);
 end;
 
 destructor TGoogleFaceRecognition.Destroy;
 begin
-  FOAuth2.Free;
-  FHTTPServer.Free;
+  FreeAndNil(FSignIn);
   inherited;
-end;
-
-procedure TGoogleFaceRecognition.IdHTTPServer1CommandGet(AContext: TIdContext; ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
-var
-  LCode: string;
-  LURL : TURI;
-begin
-  if ARequestInfo.QueryParams = '' then
-    Exit;
-  LURL := TURI.Create('https://localhost/?' + ARequestInfo.QueryParams);
-  try
-    LCode := LURL.ParameterByName['code'];
-  except
-    Exit;
-  end;
-  FOAuth2.AuthCode := LCode;
-  FOAuth2.ChangeAuthCodeToAccesToken;
-
-  FSettings.WriteString('GoogleAuthentication', 'RefreshToken', FOAuth2.RefreshToken);
 end;
 
 procedure TGoogleFaceRecognition.Authenticate;
 begin
-  FHTTPServer.Active := True;
-  ShellExecute(0, 'OPEN', PChar(FOAuth2.AuthorizationRequestURI), nil, nil, 0);
+  FSignIn.Start;
+end;
+
+function TGoogleFaceRecognition.GetOAuth2: TEnhancedOAuth2Authenticator;
+begin
+  Result := FSignIn.OAuth2;
 end;
 
 function TGoogleFaceRecognition.Base64EncodedStream(stream: TStream):string;
@@ -168,8 +137,8 @@ begin
     LRequest.Response := LResponse;
     LRequest.Method := rmPOST;
     LRequest.Resource := '/v1/images:annotate';
-    FOAuth2.RefreshAccessTokenIfRequired;
-    LClient.Authenticator := FOAuth2;
+    FSignIn.Prepare;
+    LClient.Authenticator := FSignIn.OAuth2;
     LRequest.AddBody(LBody.ToJSON, TRESTContentType.ctAPPLICATION_JSON);
     LRequest.Execute;
     Result := LResponse.Content;

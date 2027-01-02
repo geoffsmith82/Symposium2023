@@ -315,7 +315,9 @@ begin
   begin
     ARequestInfo.PostStream.Position := 0;
     LBody := ReadStringFromStream(ARequestInfo.PostStream, -1, IndyTextEncoding_UTF8);
-  end;
+  end
+  else
+    LBody := ARequestInfo.FormParams; // Indy has read a form already
   LStatus := 200;
   FLock.Enter;
   try

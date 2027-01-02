@@ -11,9 +11,14 @@ type
   TEnhancedOAuth2Authenticator = class (TOAuth2Authenticator)
   private
     procedure RequestAccessToken;
+    procedure GetTokens(const AFields: TArray<string>);
   public
     IDToken : string;
+    // When it is set, signing in uses PKCE
+    CodeVerifier : string;
     procedure ChangeAuthCodeToAccesToken;
+    // Whether there is no access token, or its time is up
+    function NeedsToken: Boolean;
     procedure RefreshAccessTokenIfRequired;
     function AuthorizationRequestURI: string;
   end;
@@ -27,12 +32,15 @@ uses
   , REST.Client
   , REST.Consts
   , REST.Types
+  , uBrowserSignIn
   ;
 
 
 const
   SClientIDNeeded = 'An ClientID is needed before a token can be requested';
   SRefreshTokenNeeded = 'An Refresh Token is needed before an Access Token can be requested';
+  SSignInAgain = 'The sign-in is not valid any more. Please sign in again.';
+  SNoToken = 'There was no token in the reply (%d). %s %s';
 
 function TEnhancedOAuth2Authenticator.AuthorizationRequestURI: string;
 var
@@ -48,162 +56,110 @@ begin
     uri.AddParameter('scope', Scope);
   if LocalState <> '' then
     uri.AddParameter('state', LocalState);
+  if CodeVerifier <> '' then
+  begin
+    uri.AddParameter('code_challenge', CodeChallenge(CodeVerifier));
+    uri.AddParameter('code_challenge_method', 'S256');
+  end;
 
   Result := uri.ToString;
 end;
 
+function TEnhancedOAuth2Authenticator.NeedsToken: Boolean;
+begin
+  Result := AccessTokenExpiry < IncMinute(Now); // it has to last for the request
+end;
+
 procedure TEnhancedOAuth2Authenticator.RefreshAccessTokenIfRequired;
 begin
-  if AccessTokenExpiry < now then
-  begin
+  if NeedsToken then
     RequestAccessToken;
+end;
+
+// AFields is name, value, name, value... Those that are empty are left out.
+procedure TEnhancedOAuth2Authenticator.GetTokens(const AFields: TArray<string>);
+var
+  LClient: TRestClient;
+  LRequest: TRESTRequest;
+  LBody: TRESTRequestParameter;
+  LToken, LError: string;
+  LSeconds: Integer;
+  LForm: string;
+  I: Integer;
+begin
+  LClient := TRestClient.Create(AccessTokenEndpoint);
+  try
+    LRequest := TRESTRequest.Create(LClient); // The LClient now "owns" the Request and will free it.
+    LRequest.Method := TRESTRequestMethod.rmPOST;
+
+    LForm := '';
+    for I := 0 to Length(AFields) div 2 - 1 do
+      if AFields[I * 2 + 1] <> '' then // TURI would leave a + as it is, which means a space
+        LForm := LForm + '&' + AFields[I * 2] + '=' + TNetEncoding.URL.Encode(AFields[I * 2 + 1],
+          [Ord('+'), Ord('&'), Ord('='), Ord('/'), Ord('#'), Ord('?')], [TURLEncoding.TEncodeOption.EncodePercent]);
+    LBody := LRequest.Params.AddItem;
+    LBody.Value := LForm.Substring(1);
+    LBody.Kind := pkREQUESTBODY;
+    LBody.Options := [poDoNotEncode];
+    LBody.ContentType := TRESTContentType.ctAPPLICATION_X_WWW_FORM_URLENCODED;
+
+    LRequest.Execute;
+
+    if not LRequest.Response.GetSimpleValue('access_token', LToken) or (LToken = '') then
+    begin
+      if not LRequest.Response.GetSimpleValue('error', LError) then
+        LError := '';
+      if LError = 'invalid_grant' then
+        raise EOAuth2Exception.Create(SSignInAgain);
+      if not LRequest.Response.GetSimpleValue('error_description', LToken) then
+        LToken := '';
+      raise EOAuth2Exception.Create(Trim(Format(SNoToken, [LRequest.Response.StatusCode, LError, LToken])));
+    end;
+    AccessToken := LToken;
+    if LRequest.Response.GetSimpleValue('refresh_token', LToken) then
+      RefreshToken := LToken;
+    // The ancestor does not have this one
+    if LRequest.Response.GetSimpleValue('id_token', LToken) then
+      IDToken := LToken;
+
+    // detect token-type. this is important for how using it later
+    if LRequest.Response.GetSimpleValue('token_type', LToken) then
+      TokenType := OAuth2TokenTypeFromString(LToken);
+
+    // if provided by the service, the field "expires_in" contains
+    // the number of seconds an access-token will be valid
+    if LRequest.Response.GetSimpleValue('expires_in', LToken) then
+    begin
+      LSeconds := StrToIntDef(LToken, -1);
+      if LSeconds > -1 then
+        AccessTokenExpiry := IncSecond(Now, LSeconds)
+      else
+        AccessTokenExpiry := 0.0;
+    end;
+
+    // An authentication-code may only be used once
+    AuthCode := '';
+  finally
+    LClient.Free;
   end;
 end;
 
 procedure TEnhancedOAuth2Authenticator.RequestAccessToken;
-var
-  LClient: TRestClient;
-  LRequest: TRESTRequest;
-  paramBody: TRESTRequestParameter;
-  LToken: string;
-  LIntValue: int64;
-  url : TURI;
 begin
-
-  // we do need an clientid here, because we want
-  // to send it to the servce and exchange the code into an
-  // access-token.
   if ClientID = '' then
     raise EOAuth2Exception.Create(SClientIDNeeded);
-
   if RefreshToken = '' then
     raise EOAuth2Exception.Create(SRefreshTokenNeeded);
-
-  LClient := TRestClient.Create(AccessTokenEndpoint);
-  try
-    LRequest := TRESTRequest.Create(LClient); // The LClient now "owns" the Request and will free it.
-    LRequest.Method := TRESTRequestMethod.rmPOST;
-
-    url := TURI.Create('http://localhost');
-    url.AddParameter('grant_type', 'refresh_token');
-    url.AddParameter('refresh_token', RefreshToken);
-    url.AddParameter('client_id', ClientID);
-    if not ClientSecret.IsEmpty then
-      url.AddParameter('client_secret', ClientSecret);
-    paramBody := LRequest.Params.AddItem;
-    paramBody.Value := url.Query;
-    paramBody.Kind := pkREQUESTBODY;
-    paramBody.Options := [poDoNotEncode];
-    paramBody.ContentType := TRESTContentType.ctAPPLICATION_X_WWW_FORM_URLENCODED;
-
-    LRequest.Execute;
-
-    if LRequest.Response.GetSimpleValue('access_token', LToken) then
-      AccessToken := LToken;
-    if LRequest.Response.GetSimpleValue('refresh_token', LToken) then
-      RefreshToken := LToken;
-    if LRequest.Response.GetSimpleValue('id_token', LToken) then
-      IDToken := LToken;
-
-    // detect token-type. this is important for how using it later
-    if LRequest.Response.GetSimpleValue('token_type', LToken) then
-      TokenType := OAuth2TokenTypeFromString(LToken);
-
-    // if provided by the service, the field "expires_in" contains
-    // the number of seconds an access-token will be valid
-    if LRequest.Response.GetSimpleValue('expires_in', LToken) then
-    begin
-      LIntValue := StrToIntdef(LToken, -1);
-      if (LIntValue > -1) then
-        AccessTokenExpiry := IncSecond(Now, LIntValue)
-      else
-        AccessTokenExpiry := 0.0;
-    end;
-
-    // an authentication-code may only be used once.
-    // if we succeeded here and got an access-token, then
-    // we do clear the auth-code as is is not valid anymore
-    // and also not needed anymore.
-    if (AccessToken <> '') then
-    begin
-      AuthCode := '';
-    end;
-  finally
-    LClient.Free;
-  end;
+  GetTokens(['grant_type', 'refresh_token', 'refresh_token', RefreshToken, 'client_id', ClientID,
+    'client_secret', ClientSecret]);
 end;
 
-
-// This function is basically a copy of the ancestor... but is need so we can also get the id_token value.
 procedure TEnhancedOAuth2Authenticator.ChangeAuthCodeToAccesToken;
-var
-  LClient: TRestClient;
-  LRequest: TRESTRequest;
-  paramBody : TRESTRequestParameter;
-  LToken: string;
-  LIntValue: int64;
-  url : TURI;
 begin
-
-  // we do need an authorization-code here, because we want
-  // to send it to the servce and exchange the code into an
-  // access-token.
   if AuthCode = '' then
     raise EOAuth2Exception.Create(SAuthorizationCodeNeeded);
-
-  LClient := TRestClient.Create(AccessTokenEndpoint);
-  try
-    LRequest := TRESTRequest.Create(LClient); // The LClient now "owns" the Request and will free it.
-    LRequest.Method := TRESTRequestMethod.rmPOST;
-    url := TURI.Create('http://localhost');
-    url.AddParameter('grant_type', 'authorization_code');
-    url.AddParameter('code', AuthCode);
-    url.AddParameter('client_id', ClientID);
-    url.AddParameter('client_secret', ClientSecret);
-    url.AddParameter('redirect_uri', RedirectionEndpoint);
-
-    paramBody := LRequest.Params.AddItem;
-    paramBody.Value := url.Query;
-    paramBody.Kind := pkREQUESTBODY;
-    paramBody.Options := [poDoNotEncode];
-    paramBody.ContentType := TRESTContentType.ctAPPLICATION_X_WWW_FORM_URLENCODED;
-
-
-    LRequest.Execute;
-
-    if LRequest.Response.GetSimpleValue('access_token', LToken) then
-      AccessToken := LToken;
-    if LRequest.Response.GetSimpleValue('refresh_token', LToken) then
-      RefreshToken := LToken;
-    if LRequest.Response.GetSimpleValue('id_token', LToken) then
-      IDToken := LToken;
-
-
-    // detect token-type. this is important for how using it later
-    if LRequest.Response.GetSimpleValue('token_type', LToken) then
-      TokenType := OAuth2TokenTypeFromString(LToken);
-
-    // if provided by the service, the field "expires_in" contains
-    // the number of seconds an access-token will be valid
-    if LRequest.Response.GetSimpleValue('expires_in', LToken) then
-    begin
-      LIntValue := StrToIntdef(LToken, -1);
-      if (LIntValue > -1) then
-        AccessTokenExpiry := IncSecond(Now, LIntValue)
-      else
-        AccessTokenExpiry := 0.0;
-    end;
-
-    // an authentication-code may only be used once.
-    // if we succeeded here and got an access-token, then
-    // we do clear the auth-code as is is not valid anymore
-    // and also not needed anymore.
-    if (AccessToken <> '') then
-      AuthCode := '';
-  finally
-    LClient.Free;
-  end;
-
+  GetTokens(['grant_type', 'authorization_code', 'code', AuthCode, 'client_id', ClientID,
+    'client_secret', ClientSecret, 'redirect_uri', RedirectionEndpoint, 'code_verifier', CodeVerifier]);
 end;
 
 end.

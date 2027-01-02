@@ -505,6 +505,17 @@ A blank means the feature is not implemented in this project. The provider itsel
   - Run the TestAPIs project and select the Settings->API Keys... menu item.  Add the api for the providers you want to use.
   - If you're not using a particular provider you don't need a key for it. Just leave the key blank in the API Keys dialog.
 
+#### Signing in to Google
+
+Google's speech recognition, text to speech, translation and face recognition take no API key. They need an OAuth client, and a user who signs in through the browser. This works on Windows, macOS and Linux.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), turn on the services that you want, and create an OAuth client ID.
+2. If it is a client of the type Web application, add `http://localhost:7777/` and `http://localhost:7779/` to its authorized redirect URIs.
+3. Enter its ID and secret as `google_clientid` and `google_clientsecret` in the API Keys dialog.
+4. Choose the Google sign-in in the menu of the example program.
+
+After that the program renews the sign-in by itself. What it needs for that is in its `.ini` file, which is not encrypted, so keep it to yourself. In your own code, `Authenticate` opens the browser, and `SignIn.OnFinished` says when the user is done. Do not free the service before that.
+
 #### Where the API keys are kept
 
 | Platform | Where | Notes |

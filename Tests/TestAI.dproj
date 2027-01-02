@@ -208,6 +208,7 @@
         <DCCReference Include="Test.Bedrock.pas"/>
         <DCCReference Include="Test.MCP.Cancel.pas"/>
         <DCCReference Include="Test.MCP.Server.Http.pas"/>
+        <DCCReference Include="Test.GoogleSignIn.pas"/>
         <DCCReference Include="Test.MCP.SignIn.pas"/>
         <DCCReference Include="Test.MCP.OAuth.pas"/>
         <DCCReference Include="Test.ImageRequests.pas"/>
@@ -244,6 +245,8 @@
         <DCCReference Include="..\Libs\SpeechToText\uSTT.Google.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uSTT.Google.DTO.pas"/>
         <DCCReference Include="..\Libs\REST.Authenticator.EnhancedOAuth.pas"/>
+        <DCCReference Include="..\Libs\uBrowserSignIn.pas"/>
+        <DCCReference Include="..\Libs\uGoogleSignIn.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uBaseSpeechRecognition.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uDeepGram.SpeechToText.pas"/>
         <DCCReference Include="..\Libs\SpeechToText\uAssemblyAI.SpeechToText.pas"/>

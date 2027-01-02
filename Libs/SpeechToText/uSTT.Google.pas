@@ -9,35 +9,31 @@ uses uSTT,
   System.IniFiles,
   System.IOUtils,
   System.Net.URLClient,
-  Winapi.ShellAPI,
   REST.Client,
   REST.Types,
   System.NetEncoding,
   REST.Authenticator.EnhancedOAuth,
-  IdHTTPServer,
-  IdCustomHTTPServer,
-  IdHTTPHeaderInfo,
-  IdContext
+  uGoogleSignIn
   ;
 
 type
   TGoogleSpeechToText = class(TBaseSpeechToText)
   strict private
-    FOAuth2 : TEnhancedOAuth2Authenticator;
-    FHTTPServer : TIdHttpServer;
-    FSettings : TIniFile;
+    FSignIn : TGoogleSignIn;
     FSecretKey : string;
-    procedure IdHTTPServer1CommandGet(AContext: TIdContext;
-      ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    function GetOAuth2: TEnhancedOAuth2Authenticator;
     function Base64EncodedFile(const filename:string): string;
     function CreateRequestJSON(const FilePath, ModelName: string): TJSONObject;
   public
     function SupportedFormats: TArray<string>; override;
     function TranscribeAudio(const FilePath, ModelName: string): string; override;
+    // Opens the browser for the user to sign in, and returns
     procedure Authenticate;
     constructor Create(const AResourceKey: string; const ASecretKey: string; const AApplicationName: string; AHost: string; Settings: TIniFile);
     destructor Destroy; override;
-    property OAuth2: TEnhancedOAuth2Authenticator read FOAuth2;
+    property OAuth2: TEnhancedOAuth2Authenticator read GetOAuth2;
+    // For what happens when the user signs in, see uGoogleSignIn
+    property SignIn: TGoogleSignIn read FSignIn;
   end;
 
 implementation
@@ -50,43 +46,17 @@ begin
   if FHost = '' then
     FHost := 'https://speech.googleapis.com';
   FSecretKey := ASecretKey;
-  FOAuth2 := TEnhancedOAuth2Authenticator.Create(nil);
-  FOAuth2.Scope := 'https://www.googleapis.com/auth/cloud-platform';
-  FOAuth2.AuthorizationEndpoint := 'https://accounts.google.com/o/oauth2/v2/auth?access_type=offline';
-  FOAuth2.AccessTokenEndpoint := 'https://oauth2.googleapis.com/token';
-  FOAuth2.RedirectionEndpoint := 'http://localhost:7777/';
-  FOAuth2.ClientID := FResourceKey;
-  FOAuth2.ClientSecret := FSecretKey;
-  FSettings := Settings;
-  FOAuth2.RefreshToken := FSettings.ReadString('GoogleAuthentication', 'RefreshToken', '');
-  FHTTPServer := TIdHttpServer.Create;
-  FHTTPServer.DefaultPort := 7777;
-  FHTTPServer.OnCommandGet := IdHTTPServer1CommandGet;
-end;
-
-procedure TGoogleSpeechToText.IdHTTPServer1CommandGet(AContext: TIdContext; ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
-var
-  LCode: string;
-  LURL : TURI;
-begin
-  if ARequestInfo.QueryParams = '' then
-    Exit;
-  LURL := TURI.Create('https://localhost/?' + ARequestInfo.QueryParams);
-  try
-    LCode := LURL.ParameterByName['code'];
-  except
-    Exit;
-  end;
-  FOAuth2.AuthCode := LCode;
-  FOAuth2.ChangeAuthCodeToAccesToken;
-
-  FSettings.WriteString('GoogleAuthentication', 'RefreshToken', FOAuth2.RefreshToken);
+  FSignIn := TGoogleSignIn.Create(FResourceKey, FSecretKey, Settings);
 end;
 
 procedure TGoogleSpeechToText.Authenticate;
 begin
-  FHTTPServer.Active := True;
-  ShellExecute(0, 'OPEN', PChar(FOAuth2.AuthorizationRequestURI), nil, nil, 0);
+  FSignIn.Start;
+end;
+
+function TGoogleSpeechToText.GetOAuth2: TEnhancedOAuth2Authenticator;
+begin
+  Result := FSignIn.OAuth2;
 end;
 
 
@@ -194,9 +164,7 @@ end;
 
 destructor TGoogleSpeechToText.Destroy;
 begin
-  FreeAndNil(FOAuth2);
-  FHTTPServer.Active := False;
-  FreeAndNil(FHTTPServer);
+  FreeAndNil(FSignIn);
   inherited;
 end;
 
@@ -221,8 +189,8 @@ begin
     LRequest.Response := LResponse;
     LRequest.Method := rmPOST;
     LRequest.Resource := '/v1p1beta1/speech:recognize'; // v1 has no MP3
-    FOAuth2.RefreshAccessTokenIfRequired;
-    LRestClient.Authenticator := FOAuth2;
+    FSignIn.Prepare;
+    LRestClient.Authenticator := FSignIn.OAuth2;
 
     LJsonBody := CreateRequestJSON(FilePath, ModelName);
     try
