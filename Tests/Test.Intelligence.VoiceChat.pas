@@ -10,6 +10,9 @@ uses
   System.Classes,
   DUnitX.TestFramework,
   Test.VoiceChat,
+  Test.MCP.Client,
+  MCP.Client,
+  Intelligence.MCP,
   Intelligence.Connection,
   Intelligence.VoiceChat,
   uAudioStream,
@@ -28,6 +31,12 @@ type
     FStartAgain: Boolean;
     FStopOnTranscript: Boolean;
     FUnhandled: string;
+    FTools: TIntelligenceMCPServer;
+    FToolService: TToolService;
+    FTransport: TScriptTransport;
+    FAllow: Boolean;
+    procedure StartWithTools;
+    procedure Approve(Sender: TObject; const ATool: TMCPTool; const AArguments: string; var AAllow: Boolean);
     procedure WaitFor(const ACondition: TFunc<Boolean>; const AWhat: string);
     procedure WaitForLog(const ALine: string);
     procedure Start;
@@ -49,6 +58,10 @@ type
     [Test] procedure Provider_Decides_The_Protocol;
     [Test] procedure Azure_Settings_Come_From_The_Connection;
     [Test] procedure Functions_Survive_A_Change_Of_Provider;
+    [Test] procedure MCP_Tools_Run_In_The_Background;
+    [Test] procedure MCP_Tools_Need_Approval;
+    [Test] procedure Stop_Does_Not_Wait_For_An_MCP_Tool;
+    [Test] procedure Closing_The_MCP_Server_Answers_The_Model;
     [Test] procedure Events_Come_From_The_Component;
     [Test] procedure Output_Replaces_The_Speakers;
     [Test] procedure Busy_While_The_Conversation_Lasts;
@@ -106,10 +119,13 @@ end;
 procedure TIntelligenceVoiceChatTests.TearDown;
 begin
   FreeAndNil(FChat);
+  FreeAndNil(FTools);
   FreeAndNil(FConnection);
   FOutputRef := nil;
   FreeAndNil(FLog);
   FreeAndNil(FServer);
+  CheckSynchronize; // what was still on its way must do no harm
+  FreeAndNil(FToolService);
 end;
 
 // Replaces a key that this PC may really have
@@ -276,6 +292,98 @@ begin
   Start;
   FServer.SayBinary('{"toolCall":{"functionCalls":[{"id":"c1","name":"current_time","args":{}}]}}');
   WaitForLog('called current_time: noon');
+end;
+
+procedure TIntelligenceVoiceChatTests.Approve(Sender: TObject; const ATool: TMCPTool; const AArguments: string;
+  var AAllow: Boolean);
+begin
+  Assert.AreEqual(MainThreadID, TThread.CurrentThread.ThreadID);
+  FLog.Add('asked ' + ATool.Name);
+  AAllow := FAllow;
+end;
+
+// The server does not answer a call of 'ping' by itself. The model calls it.
+procedure TIntelligenceVoiceChatTests.StartWithTools;
+begin
+  FToolService := TToolService.Create;
+  FTools := TIntelligenceMCPServer.Create(nil);
+  FTools.OnApproveCall := Approve;
+  FTools.OnCreateTransport :=
+    function: TMCPTransport
+    begin
+      FTransport := TScriptTransport.Create(
+        function(const AMethod: string; AMessage: TJSONObject; const AId: string): string
+        begin
+          if AMethod = 'tools/call' then
+            Exit('');
+          Result := FToolService.Process(AMessage.ToJSON);
+        end);
+      Result := FTransport;
+    end;
+  FTools.Open;
+  FChat.OnFunctionCall := NoteFunction;
+  FChat.RegisterFunctions(FTools);
+  Start;
+  FServer.Say('{"type":"response.done","response":{"id":"r1","status":"completed","output":[' +
+    '{"type":"function_call","call_id":"c1","name":"ping","arguments":"{}"}]}}');
+  WaitForLog('asked ping');
+  if FAllow then
+    WaitFor(function: Boolean
+      begin
+        Result := FTransport.Log.Contains('tools/call');
+      end, 'the call');
+end;
+
+procedure TIntelligenceVoiceChatTests.MCP_Tools_Run_In_The_Background;
+var
+  LId: Integer;
+begin
+  FAllow := True;
+  StartWithTools;
+  Settle; // gets here while the tool is at work
+  Assert.AreEqual(0, FServer.CountOf('conversation.item.create'));
+  for LId := 1 to 9 do // whichever it is; the others are ignored
+    FTransport.Say(Format('{"jsonrpc":"2.0","id":%d,"result":{"resultType":"complete","content":[{"type":"text","text":"pong"}]}}', [LId]));
+  WaitForLog('called ping: pong');
+  WaitFor(function: Boolean
+    begin
+      Result := FServer.CountOf('response.create') = 1;
+    end, 'the answer');
+  Assert.AreEqual('pong', FServer.Message('conversation.item.create').GetValue<string>('item.output'));
+end;
+
+procedure TIntelligenceVoiceChatTests.MCP_Tools_Need_Approval;
+begin
+  FAllow := False;
+  StartWithTools;
+  WaitForLog('called ping: Error: the user did not allow this call');
+  Assert.DoesNotContain(FTransport.Log, 'tools/call');
+end;
+
+procedure TIntelligenceVoiceChatTests.Stop_Does_Not_Wait_For_An_MCP_Tool;
+var
+  LWatch: TStopwatch;
+begin
+  FAllow := True;
+  StartWithTools;
+  LWatch := TStopwatch.StartNew;
+  FChat.Stop;
+  Assert.IsTrue(LWatch.ElapsedMilliseconds < 2000, 'took ' + LWatch.ElapsedMilliseconds.ToString + ' ms');
+  Settle;
+  Assert.AreEqual('started,"asked ping",stopped', FLog.CommaText);
+  Assert.IsTrue(FTools.Active, 'the server is still there for the next one');
+end;
+
+procedure TIntelligenceVoiceChatTests.Closing_The_MCP_Server_Answers_The_Model;
+begin
+  FAllow := True;
+  StartWithTools;
+  FreeAndNil(FTools);
+  WaitFor(function: Boolean
+    begin
+      Result := FServer.CountOf('response.create') = 1;
+    end, 'the answer');
+  Assert.StartsWith('Error: ', FServer.Message('conversation.item.create').GetValue<string>('item.output'));
 end;
 
 procedure TIntelligenceVoiceChatTests.Events_Come_From_The_Component;

@@ -10,6 +10,11 @@
         <ProjectName Condition="'$(ProjectName)'==''">VoiceChatDemo</ProjectName>
         <ProjectVersion>20.3</ProjectVersion>
         <TargetedPlatforms>3</TargetedPlatforms>
+            <DPMCompiler>delphi13.0</DPMCompiler>
+        <DPMCache Condition="'$(DPMCache)' == ''">$(APPDATA)\.dpm\package_cache</DPMCache>
+        <DPM>$(DPMCache)\$(DPMCompiler)</DPM>
+        <DPMSearch Condition="'$(Platform)'=='Win32'">$(DPM)\VSoft.CancellationToken\0.1.8\lib\Win32;$(DPM)\VSoft.Process\1.0.4\lib\Win32;</DPMSearch>
+        <DPMSearch Condition="'$(Platform)'=='Win64'">$(DPM)\VSoft.CancellationToken\0.1.8\lib\Win64;$(DPM)\VSoft.Process\1.0.4\lib\Win64;</DPMSearch>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Config)'=='Base' or '$(Base)'!=''">
         <Base>true</Base>
@@ -27,7 +32,7 @@
     <PropertyGroup Condition="'$(Base)'!=''">
         <SanitizedProjectName>VoiceChatDemo</SanitizedProjectName>
         <DCC_DcuOutput>.\$(Platform)\$(Config)</DCC_DcuOutput>
-        <DCC_UnitSearchPath>C:\Programming\Components\PasDantic\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_UnitSearchPath>$(DPMSearch);C:\Programming\Components\PasDantic\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DCC_ExeOutput>..\bin\$(Platform)\$(Config)</DCC_ExeOutput>
         <DCC_GenerateStackFrames>true</DCC_GenerateStackFrames>
         <DCC_Namespace>Winapi;System.Win;Data.Win;Web.Win;System;Xml;Data;Datasnap;Web;Soap;Vcl;Vcl.Imaging;Vcl.Touch;Vcl.Samples;Vcl.Shell;$(DCC_Namespace)</DCC_Namespace>
@@ -63,6 +68,11 @@
             <FormType>dfm</FormType>
         </DCCReference>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.VoiceChat.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.MCP.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.Process.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.Http.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.OAuth.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Types.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Providers.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Providers.Builtin.pas"/>
@@ -152,6 +162,13 @@
             </Platforms>
         </BorlandProject>
         <ProjectFileVersion>12</ProjectFileVersion>
+        <DPM>
+            <Packages>
+                <PackageReference id="VSoft.Process" version="1.0.4" manifestHash="sha256:d94baa626857b3b5a4da1397d94e9c545e2ff3133801dc0ba000ba1176434f5c">
+                    <PackageReference id="VSoft.CancellationToken" version="0.1.8" range="[0.1.8,]"/>
+                </PackageReference>
+            </Packages>
+        </DPM>
     </ProjectExtensions>
     <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Delphi.Targets')"/>
     <Import Project="$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj" Condition="Exists('$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj')"/>

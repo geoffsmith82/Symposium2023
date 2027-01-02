@@ -15,16 +15,15 @@ uses
 
 type
   TRealtimeVoiceChat = class(TBaseVoiceChat)
-  private type
-    TCall = record
-      Id, Name, Arguments: string;
-    end;
   private
     FReply: string; // the id of the last response
     FReplying: Boolean; // it is still being made
-    FCalls: TList<TCall>;
+    FCalls: TList<TVoiceCall>;
+    FUserSpeaking: Boolean;
+    FAnswerDue: Boolean; // functions have output that no answer has used yet
     FTranscriptionFailed: Boolean;
     procedure SendObject(AObject: TJSONObject);
+    procedure AskForAnswer;
     procedure NoteCall(ACall: TJSONObject);
     procedure ReplyDone(AMessage: TJSONObject);
     procedure ErrorReceived(AMessage: TJSONObject);
@@ -39,6 +38,7 @@ type
     function CurrentReply: string; override;
     procedure Truncate(const AItemId: string; AHeardMs: Integer); override;
     procedure ResetConversation; override;
+    procedure FunctionsDone(const ACalls: TArray<TVoiceCall>); override;
 
     // Each provider adds what is its own. AInput and AOutput are audio.input
     // and audio.output, which already have the format.
@@ -57,7 +57,7 @@ uses
 constructor TRealtimeVoiceChat.Create(const AApiKey: string);
 begin
   inherited;
-  FCalls := TList<TCall>.Create;
+  FCalls := TList<TVoiceCall>.Create;
 end;
 
 destructor TRealtimeVoiceChat.Destroy;
@@ -72,6 +72,8 @@ begin
   FTranscriptionFailed := False;
   FReply := '';
   FReplying := False;
+  FUserSpeaking := False;
+  FAnswerDue := False;
   FCalls.Clear;
 end;
 
@@ -184,6 +186,7 @@ begin
   LMessage.AddPair('item', LItem);
   SendObject(LMessage);
   Send('{"type":"response.create"}');
+  FAnswerDue := False; // this one will do
 end;
 
 procedure TRealtimeVoiceChat.CancelReply;
@@ -213,8 +216,9 @@ end;
 // done; not every provider need do both
 procedure TRealtimeVoiceChat.NoteCall(ACall: TJSONObject);
 var
-  LCall, LKnown: TCall;
+  LCall, LKnown: TVoiceCall;
 begin
+  LCall := Default(TVoiceCall);
   LCall.Id := ACall.GetValue<string>('call_id', '');
   LCall.Name := ACall.GetValue<string>('name', '');
   LCall.Arguments := ACall.GetValue<string>('arguments', '');
@@ -228,12 +232,11 @@ end;
 
 procedure TRealtimeVoiceChat.ReplyDone(AMessage: TJSONObject);
 var
-  LResponse, LMessage, LItem: TJSONObject;
+  LResponse: TJSONObject;
   LOutput: TJSONArray;
   LValue: TJSONValue;
   LStatus, LReason: string;
-  LCalls: TArray<TCall>;
-  LCall: TCall;
+  LCalls: TArray<TVoiceCall>;
 begin
   FReplying := False;
   LStatus := 'completed';
@@ -255,21 +258,38 @@ begin
     ReportError(Format('%s could not answer: %s', [ProviderName, LReason]));
   end;
   // An answer that was cut off may hold half a call
-  if (LStatus <> 'completed') or (Length(LCalls) = 0) then
-    Exit;
+  if (LStatus = 'completed') and (Length(LCalls) > 0) then
+    RunFunctions(LCalls);
+  AskForAnswer; // functions may have finished during this one
+end;
 
-  for LCall in LCalls do
+procedure TRealtimeVoiceChat.FunctionsDone(const ACalls: TArray<TVoiceCall>);
+var
+  LMessage, LItem: TJSONObject;
+  LCall: TVoiceCall;
+begin
+  for LCall in ACalls do
   begin
     LItem := TJSONObject.Create;
     LItem.AddPair('type', 'function_call_output');
     LItem.AddPair('call_id', LCall.Id);
-    LItem.AddPair('output', RunFunction(LCall.Name, LCall.Arguments));
+    LItem.AddPair('output', LCall.Output);
     LMessage := TJSONObject.Create;
     LMessage.AddPair('type', 'conversation.item.create');
     LMessage.AddPair('item', LItem);
     SendObject(LMessage);
   end;
-  // Once for all of them
+  FAnswerDue := True; // one for all of them
+  AskForAnswer;
+end;
+
+// Only one answer can be made at a time. When the user is talking, the answer to
+// that will have the output as well.
+procedure TRealtimeVoiceChat.AskForAnswer;
+begin
+  if (State <> vcsConnected) or not FAnswerDue or FReplying or FUserSpeaking then
+    Exit;
+  FAnswerDue := False;
   Send('{"type":"response.create"}');
 end;
 
@@ -280,6 +300,12 @@ begin
   // The answer ended just as it was being stopped
   if AMessage.GetValue<string>('error.code', '') = 'response_cancel_not_active' then
     Exit;
+  // The provider had just begun one of its own. Ask again after that.
+  if AMessage.GetValue<string>('error.code', '') = 'conversation_already_has_active_response' then
+  begin
+    FAnswerDue := True;
+    Exit;
+  end;
   LText := AMessage.GetValue<string>('error.message', '');
   if LText = '' then
     LText := AMessage.GetValue<string>('message', '');
@@ -321,9 +347,15 @@ begin
       SetTranscript(vsAssistant, LItem, LMessage.GetValue<string>('transcript', ''), True)
 
     else if LType = 'input_audio_buffer.speech_started' then
-      UserSpeaking(True)
+    begin
+      FUserSpeaking := True;
+      UserSpeaking(True);
+    end
     else if LType = 'input_audio_buffer.speech_stopped' then
-      UserSpeaking(False)
+    begin
+      FUserSpeaking := False;
+      UserSpeaking(False);
+    end
     else if LType = 'input_audio_buffer.committed' then
       AddTranscript(vsUser, LItem, '')
     else if LType = 'conversation.item.input_audio_transcription.delta' then
@@ -342,6 +374,7 @@ begin
     begin
       FReply := LMessage.GetValue<string>('response.id', '');
       FReplying := True;
+      FAnswerDue := False; // it has the output that was sent before it
       FCalls.Clear;
     end
     else if LType = 'response.function_call_arguments.done' then

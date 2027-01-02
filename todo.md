@@ -88,6 +88,9 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] **MCP sign-in on the other platforms** — opening the browser on macOS and Linux, and iOS and Android as a whole
 - [x] **Cancelling on Linux** (2027-01-02) — Delphi's `IHTTPRequest.Cancel` frees the curl handle while it is in use, and chats, images, speech and embeddings hung. Curl now asks whether to stop (`uAIRequest`, and its own version in `MCP.Client.Http`), which takes up to a second. The cancel, image, speech, embedding and retry tests pass on Ubuntu
 - [ ] **Google speech recognition on other platforms** — `uSTT.Google` opens the browser with `ShellExecute`, so it only compiles for Windows
+- [x] **MCP tools in a voice chat** (2027-01-02) — they run in the background now; before, the window froze until a tool was done. Functions of the program itself still run in the main thread, as they may use the screen. An answer about the result waits for one that is being made, and for the user to finish talking. Gemini can take a call back, and that stops the tool. VoiceChatDemo has a button for an MCP server
+- [x] **MCP tools in a real voice chat** (2027-01-02) — the user tried it in VoiceChatDemo, and it worked
+- [ ] **Talk while an MCP tool is at work, with each provider** — not confirmed for OpenAI, Grok and Gemini separately
 - [ ] **MCP client: what is left** — resources and prompts
 - [x] **MCP servers as programs on macOS and Linux** (2027-01-02) — `MCP.Client.Process` uses the DPM package VSoft.Process on every system. The same tests pass on Windows, a Mac and Ubuntu. Its line output cuts lines at 1 MB, so ours splits the bytes itself
 - [x] **DosCommand replaced by VSoft.Process in ChatGPTAction** (2027-01-02) — the output of FixInsight was lost before, as its event was not connected

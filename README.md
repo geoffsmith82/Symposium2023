@@ -110,7 +110,7 @@ The [Intelligence components](./Libs/Intelligence) let you add AI features to an
 | **TIntelligenceTextToSpeech** | Speaks text or saves the speech to a file. | `Speak`, `SpeakSync`, `GetVoices`, `Cancel` | `OnSpeech`, `OnFinishedPlaying`, `OnCancelled` |
 | **TIntelligenceSpeechToText** | Transcribes an audio file. | `Transcribe`, `TranscribeSync`, `Cancel` | `OnTranscription`, `OnCancelled` |
 | **TIntelligenceLiveSpeechToText** | Writes down what is said into the microphone, while it is being said. | `Start`, `Stop`, `SendAudio` | `OnPartialText`, `OnText`, `OnStopped` |
-| **TIntelligenceVoiceChat** | Holds a spoken conversation, using the microphone and speakers. Can call Delphi functions. | `Start`, `Stop`, `SendText`, `Interrupt` | `OnStarted`, `OnStopped`, `OnTranscript` |
+| **TIntelligenceVoiceChat** | Holds a spoken conversation, using the microphone and speakers. Can call Delphi functions and the tools of MCP servers. | `Start`, `Stop`, `SendText`, `Interrupt` | `OnStarted`, `OnStopped`, `OnTranscript` |
 | **TIntelligenceMCPServer** | Lets a chat use the tools of an MCP server, on the web or on this computer. | `Open`, `OpenInBackground`, `Close`, `CallTool` | `OnApproveCall`, `OnOpened`, `OnError` |
 
 The components are non-visual and work in VCL, FMX and console applications. TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText work on Windows, macOS and iOS, but not yet on Android or Linux. Requests run in the background by default, with events on the main thread. `Ask` and the methods ending in `Sync` wait for the result instead.
@@ -179,7 +179,7 @@ TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText share packages of their
 
 For voice chat with Azure, `Model` is the name of your deployment, and the address comes from the `AzureOpenAIEndpoint` setting in the key store. `TranscriptionDeployment` in the `Params` of the connection names the deployment that writes down what the user says. **Testing needed:** this has not been tried with a real Azure resource yet.
 
-[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications. [VoiceChatDemo](./VoiceChatDemo) shows TIntelligenceVoiceChat, [LiveSpeechDemo](./LiveSpeechDemo) shows TIntelligenceLiveSpeechToText, and [VoiceDemoFMX](./VoiceDemoFMX) shows both in an FMX application.
+[IntelligenceDemo](./IntelligenceDemo) shows the components in VCL and FMX applications. [VoiceChatDemo](./VoiceChatDemo) shows TIntelligenceVoiceChat, also with the tools of an MCP server, [LiveSpeechDemo](./LiveSpeechDemo) shows TIntelligenceLiveSpeechToText, and [VoiceDemoFMX](./VoiceDemoFMX) shows both in an FMX application.
 
 On macOS and iOS, a program that uses the microphone must say why: set `NSMicrophoneUsageDescription` in the version information of the project, as VoiceDemoFMX does. The system asks the user for permission the first time. **Testing needed:** the connection and the speakers have been tested on a Mac and in the iOS simulator, but the microphone and the echo removal have not been tried on either, nor on a real iPhone.
 
@@ -269,7 +269,7 @@ The model decides which tools to call, and text that it reads may mislead it. Ea
 
 A server that is started does not get all environment variables of your program, as there may be secrets among them. Add what it needs to `Environment`. For keys, use `StoredKeys`: `WEATHER_API_KEY=name` passes on the key with that name in the ApiKeyStore.
 
-In a voice chat a tool runs in the main thread, so the program does not respond until it is done. Set `TimeLimit` to keep that short.
+In a voice chat the tools run in the background, and the conversation goes on meanwhile. The assistant talks about the result when it is there. The tools are those that the server had when the conversation started. `Stop` also stops a tool that is still at work. Delphi functions of your own run in the main thread in a voice chat, so keep those short.
 
 Only tools are supported, not the resources and prompts of a server. To use a server without a chat, see [TMCPClient](./Libs/MCP/MCP.Client.pas).
 

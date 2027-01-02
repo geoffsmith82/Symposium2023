@@ -53,13 +53,11 @@ object frmVoiceChat: TfrmVoiceChat
       Caption = 'Microphone'
     end
     object lblHint: TLabel
-      Left = 264
+      Left = 424
       Top = 84
-      Width = 480
+      Width = 320
       Height = 17
-      Caption = 
-        'Use headphones, or the assistant will hear itself and stop talki' +
-        'ng.'
+      Caption = 'Use headphones, or the assistant will hear itself.'
       Visible = False
     end
     object cbProvider: TComboBox
@@ -119,6 +117,15 @@ object frmVoiceChat: TfrmVoiceChat
       Caption = 'Mute'
       TabOrder = 5
       OnClick = chkMuteClick
+    end
+    object btnMCP: TButton
+      Left = 264
+      Top = 76
+      Width = 145
+      Height = 34
+      Caption = 'MCP server...'
+      TabOrder = 7
+      OnClick = btnMCPClick
     end
   end
   object mmoConversation: TMemo
@@ -189,6 +196,33 @@ object frmVoiceChat: TfrmVoiceChat
   object IntelligenceConnection1: TIntelligenceConnection
     Provider = 'OpenAI'
     Left = 144
+    Top = 160
+  end
+  object IntelligenceMCPServer1: TIntelligenceMCPServer
+    OnApproveCall = IntelligenceMCPServer1ApproveCall
+    OnOpenBrowser = IntelligenceMCPServer1OpenBrowser
+    OnOpened = IntelligenceMCPServer1Opened
+    OnError = IntelligenceMCPServer1Error
+    Left = 416
+    Top = 160
+  end
+  object pmMCPServer: TPopupMenu
+    Left = 536
+    Top = 160
+    object miMCPProgram: TMenuItem
+      Caption = 'A program on this computer...'
+      OnClick = miMCPProgramClick
+    end
+    object miMCPWeb: TMenuItem
+      Caption = 'A server on the web...'
+      OnClick = miMCPWebClick
+    end
+  end
+  object dlgMCPServer: TOpenDialog
+    Filter = 'Programs|*.exe;*.cmd;*.bat'
+    Options = [ofHideReadOnly, ofFileMustExist, ofEnableSizing]
+    Title = 'Which MCP server?'
+    Left = 632
     Top = 160
   end
   object IntelligenceVoiceChat1: TIntelligenceVoiceChat

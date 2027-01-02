@@ -27,6 +27,8 @@ type
     // The schema comes from elsewhere, and may use any part of JSON Schema.
     // Providers accept less than that in strict mode, or in their own dialect.
     FreeSchema: Boolean;
+    // It belongs to an IFunctionSource, and so may be called in any thread
+    AnyThread: Boolean;
     constructor Create(const AName, ADescription: string; const AParameters: TJSONObject);
     destructor Destroy; override;
   end;
@@ -36,7 +38,8 @@ type
   TFunctionRegistry = class;
 
   // An object that has functions of its own to add, such as those of an MCP
-  // server. Pass it to RegisterFunctions.
+  // server. Pass it to RegisterFunctions. Its functions must be safe to call in
+  // any thread, and stop soon when IsRequestCancelled (uAIRequest) returns True.
   IFunctionSource = interface
     ['{5B0C4D0E-7C5D-4B0B-9C56-5B3C8E0A3F21}']
     procedure AddFunctionsTo(ARegistry: TFunctionRegistry);
@@ -47,6 +50,7 @@ type
     FMethods: TObjectDictionary<string, TFunctionDescription>;
     FOnLog: TFunctionLogProc;
     FBeforeCall: TProc;
+    FAddingSource: Boolean;
     // Extracts the argument object from a provider's tool-call JSON. The base
     // handles the OpenAI dialect (arguments as a JSON-encoded string);
     // providers with a different shape override this one hook. Caller owns
@@ -78,6 +82,9 @@ type
     function GetAvailableFunctionsJSON(UseStrict: Boolean = True): TJSONArray; virtual;
     function Count: Integer;
     function Contains(const AName: string): Boolean;
+    // True for the functions of an IFunctionSource. Those of the program itself
+    // may count on the thread that they have always been called in.
+    function RunsInAnyThread(const AName: string): Boolean;
     property OnLog: TFunctionLogProc read FOnLog write FOnLog;
     // Runs before each function that the model calls. Raise an exception in it
     // to prevent the call.
@@ -122,6 +129,13 @@ begin
   Result := FMethods.ContainsKey(AName);
 end;
 
+function TFunctionRegistry.RunsInAnyThread(const AName: string): Boolean;
+var
+  LInfo: TFunctionDescription;
+begin
+  Result := FMethods.TryGetValue(AName, LInfo) and LInfo.AnyThread;
+end;
+
 function TFunctionRegistry.Count: Integer;
 begin
   Result := FMethods.Count;
@@ -146,6 +160,7 @@ begin
     ADescription.Free;
     raise ELLMFunctionError.CreateFmt('A function named "%s" is already registered', [LName]);
   end;
+  ADescription.AnyThread := FAddingSource;
   FMethods.Add(ADescription.Name, ADescription);
 end;
 
@@ -189,7 +204,12 @@ var
 begin
   if AInstance.GetInterface(IFunctionSource, LSource) then
   begin
-    LSource.AddFunctionsTo(Self);
+    FAddingSource := True;
+    try
+      LSource.AddFunctionsTo(Self);
+    finally
+      FAddingSource := False;
+    end;
     Exit;
   end;
   Context := TRttiContext.Create;

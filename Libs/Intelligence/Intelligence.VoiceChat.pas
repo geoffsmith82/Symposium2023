@@ -5,7 +5,8 @@ unit Intelligence.VoiceChat;
 // speakers itself: call Start, and talk.
 //
 // For VCL, FMX and console programs on Windows, and FMX programs on macOS and
-// iOS. All events and registered functions run in the main thread.
+// iOS. All events and registered functions run in the main thread, except
+// that the tools of an MCP server run in the background.
 
 interface
 

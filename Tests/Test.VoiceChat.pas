@@ -19,9 +19,20 @@ uses
   OverbyteIcsWebSocketSrv,
   DUnitX.TestFramework,
   uAudioStream,
+  uLLM.Functions,
   uVoiceChat;
 
 type
+  // Has one function, which takes until Release, or until it has to stop
+  TSlowSource = class(TInterfacedPersistent, IFunctionSource)
+  private
+    procedure AddFunctionsTo(ARegistry: TFunctionRegistry);
+  public
+    Started, Stopped: Integer;
+    Release: Boolean;
+    ThreadID: TThreadID;
+  end;
+
   TVoiceServer = class
   private
     FServer: THttpAppSrv;
@@ -71,6 +82,9 @@ type
     FOutputRef: IAudioStreamOutput;
     FLog: TStringList; // what the program was told, in order
     FErrors: TStringList;
+    FSource: TSlowSource;
+    procedure Call(const AId, AName: string);
+    procedure StartSlowTool(AClass: TVoiceChatClass);
     procedure Start(AClass: TVoiceChatClass; AConnect: Boolean = True);
     procedure WaitFor(const ACondition: TFunc<Boolean>; const AWhat: string);
     procedure WaitForSent(const AType: string; ACount: Integer = 1);
@@ -102,6 +116,13 @@ type
     [Test] procedure Functions_Are_Offered_And_Answered;
     [Test] procedure A_Failing_Function_Is_Reported_To_The_Model;
     [Test] procedure A_Cut_Off_Reply_Calls_Nothing;
+    [Test] procedure A_Tool_Does_Not_Hold_Up_The_Conversation;
+    [Test] procedure Own_Functions_Stay_In_The_Main_Thread;
+    [Test] procedure A_Tool_Waits_For_The_Reply_Before_Its_Own;
+    [Test] procedure A_Tool_Leaves_The_Answer_To_What_The_User_Says;
+    [Test] procedure A_Refused_Answer_Is_Asked_For_Again;
+    [Test] procedure Disconnect_Stops_A_Tool;
+    [Test] procedure Free_Stops_A_Tool;
     [Test] procedure Large_Messages_Arrive_Whole;
     [Test] procedure Refused_Connection_Is_Reported;
     [Test] procedure Unreachable_Server_Is_Reported;
@@ -117,6 +138,7 @@ type
     [Test] procedure Gemini_Interruption_Drops_The_Rest;
     [Test] procedure Gemini_Interruption_Needs_No_Voice_Activity;
     [Test] procedure Gemini_Functions_Are_Answered_Together;
+    [Test] procedure Gemini_Can_Cancel_A_Tool;
     [Test] procedure Gemini_Large_Messages_Arrive_Whole;
     [Test] procedure Gemini_Refusal_Is_Reported;
     [Test] procedure Quiet_Microphone_Is_Made_Louder;
@@ -128,14 +150,38 @@ implementation
 uses
   System.NetEncoding,
   System.Diagnostics,
+  System.SyncObjs,
   IdContext,
   IdTCPServer,
   IdSocketHandle,
+  uAIRequest,
   uAutoVolume,
   uVoiceChat.Azure,
   uVoiceChat.Gemini,
   uVoiceChat.OpenAI,
   uVoiceChat.XAI;
+
+{ TSlowSource }
+
+procedure TSlowSource.AddFunctionsTo(ARegistry: TFunctionRegistry);
+begin
+  ARegistry.RegisterFunction('look', 'Takes a while', TJSONObject.ParseJSONValue('{"type":"object","properties":{}}') as TJSONObject,
+    function(const AArguments: TJSONObject): string
+    begin
+      ThreadID := TThread.CurrentThread.ThreadID;
+      TInterlocked.Increment(Started);
+      while not Release do
+      begin
+        if IsRequestCancelled then
+        begin
+          TInterlocked.Increment(Stopped);
+          raise ELLMCancelled.Create('stopped');
+        end;
+        Sleep(2);
+      end;
+      Result := 'found';
+    end);
+end;
 
 { TVoiceServer }
 
@@ -307,6 +353,7 @@ end;
 procedure TVoiceChatTests.TearDown;
 begin
   FreeAndNil(FChat);
+  FreeAndNil(FSource);
   FOutputRef := nil;
   FreeAndNil(FErrors);
   FreeAndNil(FLog);
@@ -751,6 +798,157 @@ begin
   Assert.AreEqual(0, FErrors.Count);
 end;
 
+// A reply that does nothing but call a function
+procedure TVoiceChatTests.Call(const AId, AName: string);
+begin
+  Reply('r' + AId);
+  FServer.Say(Format('{"type":"response.done","response":{"id":"r%0:s","status":"completed","output":[' +
+    '{"type":"function_call","call_id":"%0:s","name":"%1:s","arguments":"{}"}]}}', [AId, AName]));
+end;
+
+procedure TVoiceChatTests.StartSlowTool(AClass: TVoiceChatClass);
+begin
+  Start(AClass, False);
+  FSource := TSlowSource.Create;
+  FChat.Functions.RegisterFunctions(FSource);
+  FChat.Connect;
+  WaitFor(function: Boolean
+    begin
+      Result := FChat.State = vcsConnected;
+    end, 'the connection');
+  if AClass = TGeminiVoiceChat then
+    FServer.SayBinary('{"toolCall":{"functionCalls":[{"id":"c1","name":"look"},{"id":"c2","name":"look"}]}}')
+  else
+    Call('c1', 'look');
+  WaitFor(function: Boolean
+    begin
+      Result := FSource.Started = 1;
+    end, 'the tool');
+end;
+
+procedure TVoiceChatTests.A_Tool_Does_Not_Hold_Up_The_Conversation;
+begin
+  StartSlowTool(TOpenAIVoiceChat);
+  Assert.AreNotEqual(MainThreadID, FSource.ThreadID);
+  Speak('r0', 'a0', 400);
+  WaitFor(function: Boolean
+    begin
+      Result := FOutput.Given = 400;
+    end, 'sound during the tool');
+  Settle;
+  Assert.AreEqual('session.update', FServer.Types, 'no output yet');
+
+  FSource.Release := True;
+  WaitForSent('response.create');
+  Settle;
+  Assert.AreEqual('session.update conversation.item.create response.create', FServer.Types);
+  Assert.AreEqual('c1', FServer.Message('conversation.item.create').GetValue<string>('item.call_id'));
+  Assert.AreEqual('found', FServer.Message('conversation.item.create').GetValue<string>('item.output'));
+end;
+
+// They may use the screen. All of one reply are still answered together.
+procedure TVoiceChatTests.Own_Functions_Stay_In_The_Main_Thread;
+var
+  LThread: TThreadID;
+begin
+  LThread := 0;
+  Start(TOpenAIVoiceChat, False);
+  FSource := TSlowSource.Create;
+  FChat.Functions.RegisterFunctions(FSource);
+  FChat.Functions.RegisterFunction('mine', '', TJSONObject.Create,
+    function(const AArguments: TJSONObject): string
+    begin
+      LThread := TThread.CurrentThread.ThreadID;
+      Result := 'own';
+    end);
+  FChat.Connect;
+  WaitForSent('session.update');
+  Reply('r1');
+  FServer.Say('{"type":"response.done","response":{"id":"r1","status":"completed","output":[' +
+    '{"type":"function_call","call_id":"c1","name":"look","arguments":"{}"},' +
+    '{"type":"function_call","call_id":"c2","name":"mine","arguments":"{}"}]}}');
+  WaitFor(function: Boolean
+    begin
+      Result := FSource.Started = 1;
+    end, 'the tool');
+  Assert.AreEqual(MainThreadID, LThread);
+  Settle;
+  Assert.AreEqual(0, FServer.CountOf('conversation.item.create'));
+  FSource.Release := True;
+  WaitForSent('response.create');
+  Settle;
+  Assert.AreEqual('session.update conversation.item.create conversation.item.create response.create', FServer.Types);
+  Assert.AreEqual('found', FServer.Message('conversation.item.create').GetValue<string>('item.output'));
+  Assert.AreEqual('own', FServer.Message('conversation.item.create', 1).GetValue<string>('item.output'));
+end;
+
+// The provider refuses to make two at a time
+procedure TVoiceChatTests.A_Tool_Waits_For_The_Reply_Before_Its_Own;
+begin
+  StartSlowTool(TOpenAIVoiceChat);
+  Reply('r2');
+  Settle;
+  FSource.Release := True;
+  WaitForSent('conversation.item.create');
+  Settle;
+  Assert.AreEqual(0, FServer.CountOf('response.create'));
+  FServer.Say('{"type":"response.done","response":{"id":"r2","status":"completed","output":[]}}');
+  WaitForSent('response.create');
+  Reply('r3');
+  FServer.Say('{"type":"response.done","response":{"id":"r3","status":"completed","output":[]}}');
+  Settle;
+  Assert.AreEqual(1, FServer.CountOf('response.create'), 'once is enough');
+end;
+
+procedure TVoiceChatTests.A_Tool_Leaves_The_Answer_To_What_The_User_Says;
+begin
+  StartSlowTool(TXAIVoiceChat);
+  FServer.Say('{"type":"input_audio_buffer.speech_started","item_id":"u1"}');
+  Settle;
+  FSource.Release := True;
+  WaitForSent('conversation.item.create');
+  FServer.Say('{"type":"input_audio_buffer.speech_stopped","item_id":"u1"}');
+  Reply('r2');
+  FServer.Say('{"type":"response.done","response":{"id":"r2","status":"completed","output":[]}}');
+  Settle;
+  Assert.AreEqual(0, FServer.CountOf('response.create'), 'the provider begins that answer itself');
+end;
+
+procedure TVoiceChatTests.A_Refused_Answer_Is_Asked_For_Again;
+begin
+  StartSlowTool(TOpenAIVoiceChat);
+  FSource.Release := True;
+  WaitForSent('response.create');
+  Reply('r2');
+  FServer.Say('{"type":"error","error":{"code":"conversation_already_has_active_response","message":"Busy"}}');
+  Settle;
+  Assert.AreEqual(1, FServer.CountOf('response.create'));
+  FServer.Say('{"type":"response.done","response":{"id":"r2","status":"completed","output":[]}}');
+  WaitForSent('response.create', 2);
+  Assert.AreEqual('', FErrors.CommaText);
+end;
+
+procedure TVoiceChatTests.Disconnect_Stops_A_Tool;
+begin
+  StartSlowTool(TOpenAIVoiceChat);
+  FChat.Disconnect;
+  Assert.AreEqual(1, FSource.Stopped);
+  FSource.Release := True;
+  FChat.Connect;
+  WaitForSent('session.update', 2);
+  Settle;
+  Assert.AreEqual('session.update session.update', FServer.Types, 'the next conversation does not get the output');
+end;
+
+procedure TVoiceChatTests.Free_Stops_A_Tool;
+begin
+  StartSlowTool(TOpenAIVoiceChat);
+  FreeAndNil(FChat);
+  Assert.AreEqual(1, FSource.Stopped);
+  Settle;
+  Assert.AreEqual('connected', FLog.CommaText, 'no events while being freed');
+end;
+
 procedure TVoiceChatTests.Large_Messages_Arrive_Whole;
 begin
   Start(TOpenAIVoiceChat);
@@ -1054,6 +1252,36 @@ begin
   Assert.AreEqual('{"id":"c1","name":"get_time","response":{"result":"noon in Perth"}}', LResponses[0].ToJSON);
   Assert.AreEqual('c2', LResponses[1].GetValue<string>('id'));
   Assert.StartsWith('Error: ', LResponses[1].GetValue<string>('response.result'));
+end;
+
+// It does so when the user interrupts
+procedure TVoiceChatTests.Gemini_Can_Cancel_A_Tool;
+begin
+  StartSlowTool(TGeminiVoiceChat);
+  FServer.SayBinary('{"toolCallCancellation":{"ids":["c1"]}}');
+  WaitFor(function: Boolean
+    begin
+      Result := FSource.Started = 2;
+    end, 'the other tool');
+  Assert.AreEqual(1, FSource.Stopped);
+  FSource.Release := True;
+  WaitForSent('toolResponse');
+  Assert.AreEqual('[{"id":"c2","name":"look","response":{"result":"found"}}]',
+    FServer.Message('toolResponse').GetValue<TJSONArray>('toolResponse.functionResponses').ToJSON);
+
+  FSource.Release := False;
+  FServer.SayBinary('{"toolCall":{"functionCalls":[{"id":"c3","name":"look"}]}}');
+  WaitFor(function: Boolean
+    begin
+      Result := FSource.Started = 3;
+    end, 'the third tool');
+  FServer.SayBinary('{"toolCallCancellation":{"ids":["c3"]}}');
+  WaitFor(function: Boolean
+    begin
+      Result := FSource.Stopped = 2;
+    end, 'the cancellation');
+  Settle;
+  Assert.AreEqual(1, FServer.CountOf('toolResponse'), 'there is nothing left to answer');
 end;
 
 procedure TVoiceChatTests.Gemini_Large_Messages_Arrive_Whole;

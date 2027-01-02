@@ -31,6 +31,7 @@ type
     procedure EndReply;
     procedure ContentReceived(AContent: TJSONObject);
     procedure CallReceived(ACall: TJSONObject);
+    procedure CallsCancelled(ACancellation: TJSONObject);
   protected
     function ConnectURL: string; override;
     procedure AddHeaders(AHeaders: TStrings); override;
@@ -42,6 +43,7 @@ type
     function CurrentReply: string; override;
     procedure Truncate(const AItemId: string; AHeardMs: Integer); override;
     procedure ResetConversation; override;
+    procedure FunctionsDone(const ACalls: TArray<TVoiceCall>); override;
   public
     class function ProviderName: string; override;
     class function DefaultBaseURL: string; override;
@@ -314,30 +316,56 @@ end;
 
 procedure TGeminiVoiceChat.CallReceived(ACall: TJSONObject);
 var
-  LCalls, LResponses: TJSONArray;
-  LCall: TJSONValue;
-  LArguments, LResponse: TJSONObject;
-  LName, LText: string;
+  LCalls: TJSONArray;
+  LValue: TJSONValue;
+  LArguments: TJSONObject;
+  LCall: TVoiceCall;
+  LAll: TArray<TVoiceCall>;
 begin
   if not ACall.TryGetValue<TJSONArray>('functionCalls', LCalls) then
     Exit;
+  LAll := [];
+  for LValue in LCalls do
+  begin
+    LCall := Default(TVoiceCall);
+    LCall.Id := LValue.GetValue<string>('id', '');
+    LCall.Name := LValue.GetValue<string>('name', '');
+    if LValue.TryGetValue<TJSONObject>('args', LArguments) then
+      LCall.Arguments := LArguments.ToJSON;
+    LAll := LAll + [LCall];
+  end;
+  RunFunctions(LAll);
+end;
+
+// The user said something else before the output was there
+procedure TGeminiVoiceChat.CallsCancelled(ACancellation: TJSONObject);
+var
+  LIds: TJSONArray;
+  LId: TJSONValue;
+  LAll: TArray<string>;
+begin
+  if not ACancellation.TryGetValue<TJSONArray>('ids', LIds) then
+    Exit;
+  LAll := [];
+  for LId in LIds do
+    LAll := LAll + [LId.Value];
+  CancelFunctions(LAll);
+end;
+
+procedure TGeminiVoiceChat.FunctionsDone(const ACalls: TArray<TVoiceCall>);
+var
+  LResponses: TJSONArray;
+  LResponse: TJSONObject;
+  LCall: TVoiceCall;
+begin
   LResponses := TJSONArray.Create;
-  try
-    for LCall in LCalls do
-    begin
-      LName := LCall.GetValue<string>('name', '');
-      LText := '';
-      if LCall.TryGetValue<TJSONObject>('args', LArguments) then
-        LText := LArguments.ToJSON;
-      LResponse := TJSONObject.Create;
-      LResponses.AddElement(LResponse);
-      LResponse.AddPair('id', LCall.GetValue<string>('id', ''));
-      LResponse.AddPair('name', LName);
-      LResponse.AddPair('response', Wrap('result', TJSONString.Create(RunFunction(LName, LText))));
-    end;
-  except
-    LResponses.Free;
-    raise;
+  for LCall in ACalls do
+  begin
+    LResponse := TJSONObject.Create;
+    LResponses.AddElement(LResponse);
+    LResponse.AddPair('id', LCall.Id);
+    LResponse.AddPair('name', LCall.Name);
+    LResponse.AddPair('response', Wrap('result', TJSONString.Create(LCall.Output)));
   end;
   SendObject(Wrap('toolResponse', Wrap('functionResponses', LResponses)));
 end;
@@ -373,6 +401,8 @@ begin
       ContentReceived(LPart);
     if LMessage.TryGetValue<TJSONObject>('toolCall', LPart) then
       CallReceived(LPart);
+    if LMessage.TryGetValue<TJSONObject>('toolCallCancellation', LPart) then
+      CallsCancelled(LPart);
 
     if LMessage.TryGetValue<TJSONObject>('goAway', LPart) then
       ReportError(Format('%s will end the conversation in %s',

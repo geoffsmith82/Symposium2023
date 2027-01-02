@@ -11,8 +11,10 @@ unit uVoiceChat;
 //   ...
 //   FChat.SendAudio(LBytes);   // from the microphone, once connected
 //
-// Events and registered functions run in the main thread. SendAudio may be
-// called from any thread; call everything else from the main thread.
+// Events and registered functions run in the main thread. Only the tools of an
+// IFunctionSource, such as an MCP server, run in the background: the
+// conversation goes on meanwhile. SendAudio may be called from any thread; call
+// everything else from the main thread.
 
 interface
 
@@ -43,6 +45,15 @@ type
   TVoiceAudioEvent = procedure(Sender: TObject; const AData: TBytes) of object;
   TVoiceFunctionEvent = procedure(Sender: TObject; const AName, AArguments, AResult: string) of object;
 
+  // A function that the model wants to use
+  TVoiceCall = record
+    Id: string;
+    Name: string;
+    Arguments: string;
+    Output: string;
+    Cancelled: Boolean; // the provider no longer waits for it
+  end;
+
   TBaseVoiceChat = class
   private type
     // Something the assistant said that may not have been heard in full
@@ -62,6 +73,8 @@ type
     FOutput: IAudioStreamOutput;
     FState: TVoiceChatState;
     FLink: TThread;
+    FWorks: TList<TThread>; // functions that run in the background
+    FConversation: Integer; // counts them
     FOutbox: TQueue<string>;
     FOutboxLock: TCriticalSection;
     FWake: TEvent;
@@ -82,6 +95,9 @@ type
     procedure LinkOpened;
     procedure LinkClosed(const AProblem: string);
     procedure CloseLink;
+    function Invoke(const AName, AArguments: string): string;
+    procedure WorkDone(AWork: TThread);
+    procedure FinishCalls(const ACalls: TArray<TVoiceCall>);
     procedure SetAccepting(AValue: Boolean);
     procedure SetSampleRate(AValue: Integer);
   protected
@@ -104,6 +120,9 @@ type
     // Tells the provider how much of an item was heard before it was cut short
     procedure Truncate(const AItemId: string; AHeardMs: Integer); virtual; abstract;
     procedure ResetConversation; virtual;
+    // All calls that were given to RunFunctions together have their output.
+    // Those that were cancelled are left out.
+    procedure FunctionsDone(const ACalls: TArray<TVoiceCall>); virtual; abstract;
 
     // --- What a provider reports ---
     procedure SessionReady;
@@ -113,8 +132,10 @@ type
     procedure AddTranscript(ASpeaker: TVoiceSpeaker; const AId, AMore: string);
     procedure SetTranscript(ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
     procedure UserSpeaking(ASpeaking: Boolean);
-    // A failure becomes the result, so that the model can talk about it
-    function RunFunction(const AName, AArguments: string): string;
+    // FunctionsDone follows, at once or later. A failure becomes the output, so
+    // that the model can talk about it.
+    procedure RunFunctions(const ACalls: TArray<TVoiceCall>);
+    procedure CancelFunctions(const AIds: TArray<string>);
 
     procedure Send(const AMessage: string);
     procedure StopTalking;
@@ -168,6 +189,7 @@ uses
   System.StrUtils,
   System.Math,
   System.Diagnostics,
+  uAIRequest,
   uWebSocketClient;
 
 const
@@ -196,6 +218,55 @@ type
     constructor Create(AChat: TBaseVoiceChat);
     destructor Destroy; override;
   end;
+
+  // Runs the functions of one message that may run in the background
+  TVoiceWork = class(TThread)
+  private
+    FChat: TBaseVoiceChat;
+    FCalls: TArray<TVoiceCall>; // Cancelled is set by the main thread
+    FCurrent: Integer;
+    function MustStop: Boolean;
+  protected
+    procedure Execute; override;
+  public
+    constructor Create(AChat: TBaseVoiceChat; const ACalls: TArray<TVoiceCall>);
+  end;
+
+{ TVoiceWork }
+
+constructor TVoiceWork.Create(AChat: TBaseVoiceChat; const ACalls: TArray<TVoiceCall>);
+begin
+  inherited Create(True);
+  FChat := AChat;
+  FCalls := Copy(ACalls); // the other thread must not share it
+end;
+
+function TVoiceWork.MustStop: Boolean;
+begin
+  Result := Terminated or FCalls[FCurrent].Cancelled;
+end;
+
+procedure TVoiceWork.Execute;
+var
+  I: Integer;
+begin
+  SetRequestCancelled(MustStop);
+  try
+    for I := 0 to High(FCalls) do
+    begin
+      FCurrent := I;
+      if not MustStop and FChat.FFunctions.RunsInAnyThread(FCalls[I].Name) then
+        FCalls[I].Output := FChat.Invoke(FCalls[I].Name, FCalls[I].Arguments);
+    end;
+  finally
+    SetRequestCancelled(nil);
+  end;
+  if not Terminated then
+    Queue(procedure
+      begin
+        FChat.WorkDone(Self);
+      end);
+end;
 
 { TVoiceLink }
 
@@ -347,16 +418,18 @@ begin
   FOutbox := TQueue<string>.Create;
   FOutboxLock := TCriticalSection.Create;
   FWake := TEvent.Create(nil, False, False, '');
+  FWorks := TList<TThread>.Create;
   FTexts := TDictionary<string, string>.Create;
   FSpoken := TList<TSpokenItem>.Create;
 end;
 
 destructor TBaseVoiceChat.Destroy;
 begin
-  if Assigned(FOutboxLock) then
+  if Assigned(FWorks) then
     CloseLink; // no events while being freed
   FSpoken.Free;
   FTexts.Free;
+  FWorks.Free;
   FWake.Free;
   FOutboxLock.Free;
   FOutbox.Free;
@@ -414,6 +487,7 @@ end;
 
 procedure TBaseVoiceChat.ResetConversation;
 begin
+  Inc(FConversation);
   FTexts.Clear;
   FSpoken.Clear;
   FHandedOver := 0;
@@ -443,9 +517,19 @@ begin
 end;
 
 procedure TBaseVoiceChat.CloseLink;
+var
+  LWork: TThread;
 begin
   SetAccepting(False);
   FState := vcsDisconnected;
+  for LWork in FWorks do
+    LWork.Terminate;
+  while FWorks.Count > 0 do
+  begin
+    LWork := FWorks.Last;
+    FWorks.Delete(FWorks.Count - 1);
+    LWork.Free; // waits for the function to stop
+  end;
   FreeAndNil(FLink);
   if Assigned(FOutput) then
     FOutput.Close;
@@ -636,7 +720,8 @@ begin
     FOnTranscript(Self, ASpeaker, AId, AText, AFinal);
 end;
 
-function TBaseVoiceChat.RunFunction(const AName, AArguments: string): string;
+// May be called in any thread
+function TBaseVoiceChat.Invoke(const AName, AArguments: string): string;
 var
   LCall: TJSONObject;
 begin
@@ -654,8 +739,85 @@ begin
   finally
     LCall.Free;
   end;
-  if Assigned(FOnFunctionCall) then
-    FOnFunctionCall(Self, AName, AArguments, Result);
+end;
+
+procedure TBaseVoiceChat.RunFunctions(const ACalls: TArray<TVoiceCall>);
+var
+  LCalls: TArray<TVoiceCall>;
+  LWork: TThread;
+  LConversation: Integer;
+  LBackground: Boolean;
+  I: Integer;
+begin
+  LConversation := FConversation;
+  LCalls := Copy(ACalls);
+  LBackground := False;
+  for I := 0 to High(LCalls) do
+    if FFunctions.RunsInAnyThread(LCalls[I].Name) then
+      LBackground := True
+    else
+    begin
+      LCalls[I].Output := Invoke(LCalls[I].Name, LCalls[I].Arguments);
+      // It may have ended the conversation
+      if (FState = vcsDisconnected) or (FConversation <> LConversation) then
+        Exit;
+    end;
+  if not LBackground then
+  begin
+    FinishCalls(LCalls);
+    Exit;
+  end;
+  LWork := TVoiceWork.Create(Self, LCalls);
+  FWorks.Add(LWork);
+  LWork.Start;
+end;
+
+procedure TBaseVoiceChat.CancelFunctions(const AIds: TArray<string>);
+var
+  LThread: TThread;
+  LWork: TVoiceWork;
+  I: Integer;
+begin
+  for LThread in FWorks do
+  begin
+    LWork := TVoiceWork(LThread);
+    for I := 0 to High(LWork.FCalls) do
+      if MatchStr(LWork.FCalls[I].Id, AIds) then
+        LWork.FCalls[I].Cancelled := True;
+  end;
+end;
+
+procedure TBaseVoiceChat.WorkDone(AWork: TThread);
+var
+  LCalls: TArray<TVoiceCall>;
+begin
+  // Not when the conversation is over: CloseLink frees it then
+  if FWorks.Remove(AWork) < 0 then
+    Exit;
+  LCalls := TVoiceWork(AWork).FCalls;
+  AWork.Free;
+  FinishCalls(LCalls);
+end;
+
+procedure TBaseVoiceChat.FinishCalls(const ACalls: TArray<TVoiceCall>);
+var
+  LCalls: TArray<TVoiceCall>;
+  LCall: TVoiceCall;
+  LConversation: Integer;
+begin
+  LConversation := FConversation;
+  LCalls := [];
+  for LCall in ACalls do
+    if not LCall.Cancelled then
+    begin
+      LCalls := LCalls + [LCall];
+      if Assigned(FOnFunctionCall) then
+        FOnFunctionCall(Self, LCall.Name, LCall.Arguments, LCall.Output);
+      if (FState = vcsDisconnected) or (FConversation <> LConversation) then
+        Exit;
+    end;
+  if Length(LCalls) > 0 then
+    FunctionsDone(LCalls);
 end;
 
 end.

@@ -17,7 +17,11 @@ uses
   Vcl.StdCtrls,
   Vcl.ExtCtrls,
   Vcl.ComCtrls,
+  Vcl.Dialogs,
+  Vcl.Menus,
+  MCP.Client,
   Intelligence.Connection,
+  Intelligence.MCP,
   Intelligence.VoiceChat,
   uVoiceChat;
 
@@ -50,6 +54,12 @@ type
     edtMessage: TEdit;
     btnSend: TButton;
     lblStatus: TLabel;
+    btnMCP: TButton;
+    IntelligenceMCPServer1: TIntelligenceMCPServer;
+    pmMCPServer: TPopupMenu;
+    miMCPProgram: TMenuItem;
+    miMCPWeb: TMenuItem;
+    dlgMCPServer: TOpenDialog;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
     procedure cbProviderChange(Sender: TObject);
@@ -64,8 +74,16 @@ type
     procedure IntelligenceVoiceChat1Transcript(Sender: TObject; ASpeaker: TVoiceSpeaker; const AId, AText: string; AFinal: Boolean);
     procedure IntelligenceVoiceChat1UserSpeaking(Sender: TObject; ASpeaking: Boolean);
     procedure IntelligenceVoiceChat1FunctionCall(Sender: TObject; const AName, AArguments, AResult: string);
+    procedure btnMCPClick(Sender: TObject);
+    procedure miMCPProgramClick(Sender: TObject);
+    procedure miMCPWebClick(Sender: TObject);
+    procedure IntelligenceMCPServer1Opened(Sender: TObject);
+    procedure IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);
+    procedure IntelligenceMCPServer1OpenBrowser(Sender: TObject; const AURL: string; var AHandled: Boolean);
+    procedure IntelligenceMCPServer1ApproveCall(Sender: TObject; const ATool: TMCPTool; const AArguments: string; var AAllow: Boolean);
   private
     FTurns: TList<TTurn>;
+    procedure OpenMCPServer;
     procedure UpdateControls;
     procedure ShowConversation;
     procedure ShowTurn(ASpeaker: TVoiceSpeaker; const AId, AText: string);
@@ -91,6 +109,8 @@ begin
     begin
       Result := FormatDateTime('dddd d mmmm yyyy, h:nn am/pm', Now);
     end);
+  // The assistant has its tools when the server is open as a conversation starts
+  IntelligenceVoiceChat1.RegisterFunctions(IntelligenceMCPServer1);
 
   TIntelligenceVoiceChat.GetProviderNames(cbProvider.Items);
   cbProvider.ItemIndex := cbProvider.Items.IndexOf(IntelligenceConnection1.Provider);
@@ -230,6 +250,87 @@ begin
   lblStatus.Caption := Format('Used %s: %s', [AName, AResult]);
 end;
 
+{ --- MCP server --- }
+
+procedure TfrmVoiceChat.btnMCPClick(Sender: TObject);
+var
+  LPoint: TPoint;
+begin
+  if IntelligenceMCPServer1.Active or IntelligenceMCPServer1.Opening then
+  begin
+    IntelligenceMCPServer1.Close;
+    lblStatus.Caption := 'The MCP server is closed.';
+    UpdateControls;
+    Exit;
+  end;
+  LPoint := btnMCP.ClientToScreen(Point(0, btnMCP.Height));
+  pmMCPServer.Popup(LPoint.X, LPoint.Y);
+end;
+
+// Such as WeatherMCPService in the MCP folder
+procedure TfrmVoiceChat.miMCPProgramClick(Sender: TObject);
+begin
+  if not dlgMCPServer.Execute then
+    Exit;
+  IntelligenceMCPServer1.URL := '';
+  IntelligenceMCPServer1.Command := dlgMCPServer.FileName;
+  OpenMCPServer;
+end;
+
+// The one of Microsoft Learn searches their documentation, and needs no key
+procedure TfrmVoiceChat.miMCPWebClick(Sender: TObject);
+var
+  LURL: string;
+begin
+  LURL := 'https://learn.microsoft.com/api/mcp';
+  if not InputQuery('MCP server on the web', 'Address:', LURL) then
+    Exit;
+  IntelligenceMCPServer1.Command := '';
+  IntelligenceMCPServer1.URL := LURL;
+  IntelligenceMCPServer1.SignIn := True;
+  OpenMCPServer;
+end;
+
+procedure TfrmVoiceChat.OpenMCPServer;
+begin
+  lblStatus.Caption := 'Opening the MCP server...';
+  IntelligenceMCPServer1.OpenInBackground;
+  UpdateControls;
+end;
+
+// The component opens the browser itself
+procedure TfrmVoiceChat.IntelligenceMCPServer1OpenBrowser(Sender: TObject; const AURL: string; var AHandled: Boolean);
+begin
+  lblStatus.Caption := 'Sign in to the MCP server in your browser...';
+end;
+
+procedure TfrmVoiceChat.IntelligenceMCPServer1Opened(Sender: TObject);
+begin
+  if IntelligenceVoiceChat1.State = vcsDisconnected then
+    lblStatus.Caption := Format('The assistant can use the tools of %s.', [IntelligenceMCPServer1.ServerName])
+  else
+    lblStatus.Caption := Format('The assistant can use the tools of %s from the next conversation.',
+      [IntelligenceMCPServer1.ServerName]);
+  UpdateControls;
+end;
+
+procedure TfrmVoiceChat.IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);
+begin
+  lblStatus.Caption := 'The MCP server was not opened: ' + AException.Message;
+  UpdateControls;
+end;
+
+// The conversation goes on while this is on the screen
+procedure TfrmVoiceChat.IntelligenceMCPServer1ApproveCall(Sender: TObject; const ATool: TMCPTool;
+  const AArguments: string; var AAllow: Boolean);
+begin
+  AAllow := MessageDlg(Format('The assistant wants to use a tool of %s:' + sLineBreak + sLineBreak +
+    '%s' + sLineBreak + '%s' + sLineBreak + sLineBreak + 'Allow it?',
+    [IntelligenceMCPServer1.ServerName, ATool.Name, AArguments]), mtConfirmation, [mbYes, mbNo], 0, mbNo) = mrYes;
+  if AAllow then
+    lblStatus.Caption := Format('Using %s...', [ATool.Name]);
+end;
+
 procedure TfrmVoiceChat.chkMuteClick(Sender: TObject);
 begin
   IntelligenceVoiceChat1.Muted := chkMute.Checked;
@@ -265,6 +366,12 @@ begin
     btnTalk.Caption := 'Start talking'
   else
     btnTalk.Caption := 'Stop';
+  if IntelligenceMCPServer1.Active then
+    btnMCP.Caption := 'Close MCP server'
+  else if IntelligenceMCPServer1.Opening then
+    btnMCP.Caption := 'Cancel'
+  else
+    btnMCP.Caption := 'MCP server...';
   edtMessage.Enabled := LConnected;
   btnSend.Enabled := LConnected and (Trim(edtMessage.Text) <> '');
 end;
