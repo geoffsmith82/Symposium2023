@@ -142,6 +142,7 @@
             <DesignClass>TDataModule</DesignClass>
         </DCCReference>
         <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Bedrock.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Google.PaLM.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Azure.pas"/>
         <DCCReference Include="..\Libs\Embeddings\uEmbeddings.pas"/>

@@ -71,6 +71,7 @@ contains
   uLLM.Azure.Responses in '..\..\LLM\Responses\uLLM.Azure.Responses.pas',
   uLLM.OpenAI.Responses.Streaming in '..\..\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas',
   uLLM.Anthropic in '..\..\LLM\uLLM.Anthropic.pas',
+  uLLM.Bedrock in '..\..\LLM\uLLM.Bedrock.pas',
   uLLM.Azure in '..\..\LLM\uLLM.Azure.pas',
   uLLM.Google.Gemini in '..\..\LLM\uLLM.Google.Gemini.pas',
   uLLM.Groq in '..\..\LLM\uLLM.Groq.pas',

@@ -115,6 +115,7 @@
         <DCCReference Include="..\Libs\LLM\uLLM.Functions.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Azure.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Bedrock.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Mistral.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.OpenRouter.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.DeepSeek.pas"/>

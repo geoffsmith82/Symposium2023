@@ -204,6 +204,7 @@
         <DCCReference Include="Test.MCP.Client.pas"/>
         <DCCReference Include="Test.MCP.Content.pas"/>
         <DCCReference Include="Test.MCP.Http.pas"/>
+        <DCCReference Include="Test.Bedrock.pas"/>
         <DCCReference Include="Test.MCP.Server.Http.pas"/>
         <DCCReference Include="Test.MCP.OAuth.pas"/>
         <DCCReference Include="Test.ImageRequests.pas"/>
@@ -263,6 +264,7 @@
         <DCCReference Include="..\MCP\WeatherService.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Bedrock.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Azure.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.DeepSeek.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Functions.pas"/>
@@ -291,6 +293,7 @@
         <DCCReference Include="Test.ImageGen.Recraft.pas"/>
         <DCCReference Include="Test.ImageGen.OpenAI.pas"/>
         <DCCReference Include="Test.LLM.Anthropic.pas"/>
+        <DCCReference Include="Test.LLM.Bedrock.pas"/>
         <DCCReference Include="Test.LLM.AzureOpenAI.pas"/>
         <DCCReference Include="Test.LLM.Gemini.pas"/>
         <DCCReference Include="Test.LLM.DeepSeek.pas"/>

@@ -119,7 +119,7 @@ The components are non-visual and work in VCL, FMX and console applications. TIn
 
 | Component | `Provider` values |
 |-----------|-------------------|
-| **TIntelligenceChat** | `OpenAI`, `OpenAIResponses`, `Azure`, `AzureResponses`, `Anthropic`, `Gemini`, `Groq`, `XAI`, `XAIResponses`, `Mistral`, `DeepSeek`, `OpenRouter`, `HuggingFace`, `Ollama` |
+| **TIntelligenceChat** | `OpenAI`, `OpenAIResponses`, `Azure`, `AzureResponses`, `Anthropic`, `Gemini`, `Groq`, `XAI`, `XAIResponses`, `Bedrock`, `Mistral`, `DeepSeek`, `OpenRouter`, `HuggingFace`, `Ollama` |
 | **TIntelligenceEmbeddings** | `OpenAI`, `Azure`, `Ollama` |
 | **TIntelligenceImageGen** | `OpenAI`, `XAI`, `Replicate`, `Recraft` |
 | **TIntelligenceTextToSpeech** | `OpenAI`, `ElevenLabs`, `MicrosoftSpeech` |
@@ -165,6 +165,7 @@ Plain text files, such as `.txt`, `.csv` and source code, work with every provid
 | `Gemini` | ✔ | Depends on the model | ✔ |
 | `Anthropic`, `AzureResponses`, `XAIResponses` | ✔ | | PDF only |
 | `DeepSeek` | ✔ | ✔ | |
+| `Bedrock` | Depends on the model | Depends on the model | |
 | `OpenAI`, `OpenRouter` | ✔ | | |
 
 The providers whose names end in `Responses` use the newer Responses API. The provider can store the conversation, so with `ServerSideHistory` only new messages are sent. OpenAI, Azure and xAI keep these conversations for 30 days. Without `ServerSideHistory` or `Settings.Store`, the provider is told not to keep anything.
@@ -176,6 +177,8 @@ API keys are read from the encrypted key store, and are never saved in the form.
 To use the components in the form designer, open the packages in [Libs/Intelligence/Packages](./Libs/Intelligence/Packages), build `IntelligenceComponents`, then install `dclIntelligenceComponents`. They appear on the **Intelligence** page of the palette. The packages support Delphi 11, 12 and 13. They need the [PasDantic](https://github.com/geoffsmith82/PasDantic) library on the search path, and the `VSoft.Process` package from DPM. The projects refer to the DPM package for Delphi 13. For another version, run `dpm install VSoft.Process -compiler=delphi12.0 IntelligenceComponents.dproj`, and the same for the other packages.
 
 TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText share packages of their own. After the two above, build `IntelligenceVoiceChat`, then install `dclIntelligenceVoiceChat`.
+
+`Bedrock` gives access to the models that Amazon hosts, from Anthropic, Amazon, OpenAI, Mistral, Meta and others. Create a [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html) in the AWS console and store it as `Bedrock_APIKey`. The access key and secret of an AWS user do not work here. `Region` in the `Params` of the connection, or the `AWSRegion` setting in the key store, names the AWS region, such as `ap-southeast-2`; without one it is `us-east-1`. The default model is `global.anthropic.claude-haiku-5-5`, which may process a request in any region. To keep it in one part of the world, choose a model whose name starts with `au.`, `eu.`, `jp.` or `us.`, as `GetModels` lists them. **Testing needed:** this was built from the documentation and has not been tried with a real AWS account yet.
 
 For voice chat with Azure, `Model` is the name of your deployment, and the address comes from the `AzureOpenAIEndpoint` setting in the key store. `TranscriptionDeployment` in the `Params` of the connection names the deployment that writes down what the user says. **Testing needed:** this has not been tried with a real Azure resource yet.
 
@@ -209,6 +212,7 @@ end;
 | `OpenAI`, `Azure` | ✔ 1 | ✔ 1 | | ✔ | ✔ | ✔ 1 | ✔ 1 | ✔ |
 | `OpenAIResponses`, `AzureResponses` | ✔ 1 | ✔ 1 | | | | | | ✔ |
 | `Anthropic` | | | | | | ✔ | | ✔ |
+| `Bedrock` | ✔ 5 | ✔ 5 | ✔ 5 | | | ✔ | | |
 | `Gemini` | ✔ 2 | ✔ 2 | ✔ 2 | ✔ | | ✔ | ✔ 2 | |
 | `Groq` | ✔ | ✔ | | ✔ | | ✔ | | ✔ |
 | `XAI` | ✔ | ✔ | | ✔ | ✔ 3 | ✔ 3 | | ✔ |
@@ -222,6 +226,7 @@ end;
 2. Only before Gemini 3.6, and the penalties only before Gemini 3.
 3. `N` not with Grok 4.6 or 4.7. `Stop` only with models that do not reason.
 4. Depends on whether the model is thinking, which it does unless functions are registered.
+5. Not with Claude 4.7 or later. Older Claude models take `Temperature` or `TopP`, but not both, so `TopP` is then left out. `TopK` only with Claude and Nova.
 
 `N` asks for several answers, but only the first is returned, and the provider charges for all of them.
 
@@ -374,6 +379,7 @@ TIntelligenceVoiceChat is built on these classes, which can also be used without
 | **OpenAI**               | ✔ | ✔   | ✔ ^ | ✔   | ✔   | ✔ % | ✔ % |
 | **Azure OpenAI Service** | ✔ | ✔   | ✔ ^ | ✔   | ✔   |     |     |
 | **Anthropic's Claude**   | ✔ | ✔   | ✔   | ✔   | ✔   |     |     |
+| **Amazon Bedrock**       | ✔ | ✔ # | ✔ # | ✔ # | ✔ # |     |     |
 | **Google's Gemini**      | ✔ | ✔   | ✔   | ✔   | ✔   | ✔ % |     |
 | **xAI's Grok**           | ✔ | ✔   | ✔ ^ | ✔   | ✔   | ✔ % |     |
 | **Mistral**              | ✔ | ✔   | ✔   | ✔   | ✔   |     |     |
@@ -406,7 +412,7 @@ A blank means the feature is not implemented in this project. The provider itsel
   - [OpenAI](https://platform.openai.com) - LLM, Embeddings, Image Generation, Text to Speech, Speech to Text, Voice Chat
   - Google - [Gemini](https://ai.google.dev) LLM, Image Generation and Voice Chat, [Text to Speech](https://cloud.google.com/text-to-speech), [Speech to Text](https://cloud.google.com/speech-to-text), [Translate](https://cloud.google.com/translate), [Face Detection](https://cloud.google.com/vision), Custom Search (Google closes this service on 1 January 2027)
   - Microsoft Azure - [OpenAI models](https://azure.microsoft.com/en-us/products/ai-foundry/models/openai) and Embeddings, Voice Chat, [Text to Speech, Speech to Text](https://azure.microsoft.com/en-us/products/ai-foundry/tools/speech), [Translate](https://azure.microsoft.com/en-us/products/ai-foundry/tools/translator), Face Detection
-  - Amazon - [Text to Speech](https://aws.amazon.com/polly/), [Translate](https://aws.amazon.com/translate/)
+  - Amazon - [Bedrock](https://aws.amazon.com/bedrock/) LLM, [Text to Speech](https://aws.amazon.com/polly/), [Translate](https://aws.amazon.com/translate/)
   - [xAI](https://x.ai) - Grok LLM, Image Generation, Voice Chat
 
 #### LLM
@@ -472,7 +478,7 @@ For a file that has to work on more than one computer, set `TLinuxApiKeyStore.Sh
     - Have agents work together, by letting the [Agent](./Agent) example hand tasks to other agents
   - Language models
     - Keep track of tokens used and what they cost
-    - Add more providers, such as AWS Bedrock, Cohere and Together AI
+    - Add more providers, such as Cohere and Together AI
   - Python
     - Use [Python4Delphi](https://github.com/pyscripter/python4delphi) to call Python AI libraries from Delphi
 

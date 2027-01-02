@@ -21,6 +21,7 @@ uses
   uLLM.Functions in '..\Libs\LLM\uLLM.Functions.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
+  uLLM.Bedrock in '..\Libs\LLM\uLLM.Bedrock.pas',
   uLLM.Mistral in '..\Libs\LLM\uLLM.Mistral.pas',
   uLLM.OpenRouter in '..\Libs\LLM\uLLM.OpenRouter.pas',
   uLLM.DeepSeek in '..\Libs\LLM\uLLM.DeepSeek.pas',

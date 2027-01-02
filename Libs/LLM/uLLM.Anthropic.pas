@@ -158,52 +158,6 @@ begin
   NotifyRESTClientCreated(AClient, ARequest);
 end;
 
-// The API rejects numeric limits and most array limits in a schema. As its
-// SDKs do, tell the model about them in the description instead.
-// https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
-procedure MoveLimitsToDescription(ASchema: TJSONValue);
-const
-  LIMITS: array[0..5] of string = ('minimum', 'maximum', 'multipleOf', 'minItems', 'maxItems', 'uniqueItems');
-var
-  LObject: TJSONObject;
-  LPair: TJSONPair;
-  LItem: TJSONValue;
-  LName, LText: string;
-begin
-  if ASchema is TJSONArray then
-    for LItem in TJSONArray(ASchema) do
-      MoveLimitsToDescription(LItem);
-  if not (ASchema is TJSONObject) then
-    Exit;
-  LObject := TJSONObject(ASchema);
-
-  LText := '';
-  for LName in LIMITS do
-    if Assigned(LObject.GetValue(LName)) then
-    begin
-      LPair := LObject.RemovePair(LName);
-      if LText <> '' then
-        LText := LText + ', ';
-      LText := LText + LName + ' ' + LPair.JsonValue.ToJSON;
-      LPair.Free;
-    end;
-  if LText <> '' then
-  begin
-    LPair := LObject.RemovePair('description');
-    if Assigned(LPair) then
-      LText := LPair.JsonValue.Value + ' (' + LText + ')';
-    LPair.Free;
-    LObject.AddPair('description', LText);
-  end;
-
-  // Property names are the caller's, so look at the schemas, not the names
-  if LObject.GetValue('properties') is TJSONObject then
-    for LPair in TJSONObject(LObject.GetValue('properties')) do
-      MoveLimitsToDescription(LPair.JsonValue);
-  MoveLimitsToDescription(LObject.GetValue('items'));
-  MoveLimitsToDescription(LObject.GetValue('anyOf'));
-end;
-
 function TAnthropic.BuildRequestBodyJSON(ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>): TJSONObject;
 var
   LJSONMessages: TJSONArray;
@@ -247,7 +201,8 @@ begin
       LFormat.AddPair('type', 'json_schema');
       LSchema := BuildSchemaJSON(ChatConfig.ResponseSchema);
       LFormat.AddPair('schema', LSchema);
-      MoveLimitsToDescription(LSchema);
+      // It rejects numeric limits and most array limits
+      MoveLimitsToDescription(LSchema, ['minimum', 'maximum', 'multipleOf', 'minItems', 'maxItems', 'uniqueItems']);
     end;
     if Functions.Count > 0 then
       Result.AddPair('tools', Functions.GetAvailableFunctionsJSON(False));

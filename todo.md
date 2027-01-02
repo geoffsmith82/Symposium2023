@@ -43,7 +43,8 @@ These are built and pass the offline tests.
 - [ ] **Sound in the chat classes**: a chat cannot send or receive any, and nothing joins the speech classes to `TBaseLLM`
 - [ ] Gemini: no Files API for large media
 - [ ] xAI calls chat completions deprecated, with no shutdown date. `XAI` still uses it; consider pointing it at `TXAIResponses`
-- [ ] More providers: Cohere, Together AI, AWS Bedrock (its SDK is here already)
+- [ ] **Try Bedrock with a real AWS account**: built from the documentation and tested offline only. With a `Bedrock_APIKey` in the key store, the tests in `Test.LLM.Bedrock.pas` do this
+- [ ] More providers: Cohere, Together AI
 - [ ] Keep answers to use again (response caching)
 
 ## Code

@@ -54,6 +54,7 @@ uses
   uLLM,
   uLLM.Functions,
   uLLM.Anthropic,
+  uLLM.Bedrock,
   uLLM.Google.Gemini,
   uLLM.OpenAI.Responses,
   Intelligence.Types;
@@ -70,6 +71,9 @@ const
     '"stop_reason":"tool_use","model":"m","id":"a","usage":{"input_tokens":1,"output_tokens":2}}';
   CLAUDE_TEXT = '{"content":[{"type":"text","text":"%s"}],"stop_reason":"end_turn","model":"m",' +
     '"id":"a","usage":{"input_tokens":1,"output_tokens":2}}';
+  BEDROCK_CALL = '{"output":{"message":{"role":"assistant","content":[{"toolUse":{"toolUseId":"c1","name":"%s","input":{}}}]}},' +
+    '"stopReason":"tool_use"}';
+  BEDROCK_TEXT = '{"output":{"message":{"role":"assistant","content":[{"text":"%s"}]}},"stopReason":"end_turn"}';
   GEMINI_CALL = '{"candidates":[{"content":{"role":"model","parts":[' +
     '{"functionCall":{"name":"%s","args":{}}}]},"finishReason":"STOP"}],"modelVersion":"m"}';
   GEMINI_TEXT = '{"candidates":[{"content":{"role":"model","parts":[{"text":"%s"}]},' +
@@ -102,6 +106,10 @@ begin
   if ARequest.Contains('/v1/messages') then
   begin
     if LDone then Result := Format(CLAUDE_TEXT, [LAnswer]) else Result := Format(CLAUDE_CALL, [LName]);
+  end
+  else if ARequest.Contains('/converse') then
+  begin
+    if LDone then Result := Format(BEDROCK_TEXT, [LAnswer]) else Result := Format(BEDROCK_CALL, [LName]);
   end
   else if ARequest.Contains('generateContent') then
   begin
@@ -165,11 +173,15 @@ begin
   FConnection.OnResolveApiKey := TKeys.Resolve;
   if AProvider = 'Ollama' then
     FConnection.Params.Values['Endpoint'] := FServer.URL;
+  if AProvider = 'Bedrock' then
+    FConnection.Params.Values['Region'] := 'us-east-1'; // not from the real key store
   FConnection.Open;
   if FConnection.LLM is TAnthropic then
     TAnthropic(FConnection.LLM).BaseURL := FServer.URL
   else if FConnection.LLM is TGemini then
     TGemini(FConnection.LLM).BaseURL := FServer.URL
+  else if FConnection.LLM is TBedrock then
+    TBedrock(FConnection.LLM).BaseURL := FServer.URL
   else if FConnection.LLM is TOpenAIResponses then
     TOpenAIResponses(FConnection.LLM).BaseURL := FServer.URL;
 end;
@@ -274,7 +286,7 @@ var
 begin
   Add(FFirst, 'ping', 'answer-1');
   Add(FSecond, 'ping', 'answer-2');
-  for LProvider in TArray<string>.Create('Ollama', 'Anthropic', 'Gemini', 'OpenAIResponses') do
+  for LProvider in TArray<string>.Create('Ollama', 'Anthropic', 'Bedrock', 'Gemini', 'OpenAIResponses') do
   begin
     Use(LProvider);
     Assert.AreEqual('answer-1', FFirst.Ask('call ping'), LProvider);
@@ -288,7 +300,7 @@ begin
     Assert.AreEqual(0, Integer(Length(FSecond.LastResponse.Tool_Calls)), LProvider);
     Assert.AreEqual(0, FConnection.LLM.Functions.Count, LProvider);
   end;
-  Assert.AreEqual(8, FCalls.Count);
+  Assert.AreEqual(10, FCalls.Count);
 end;
 
 procedure TChatFunctionTests.Calls_Of_All_Rounds_Are_Reported_In_Order;
@@ -311,7 +323,7 @@ begin
     end);
   Add(FFirst, 'ping', 'one');
   Add(FFirst, 'pong', 'two');
-  for LProvider in TArray<string>.Create('Ollama', 'Anthropic', 'Gemini', 'OpenAIResponses') do
+  for LProvider in TArray<string>.Create('Ollama', 'Anthropic', 'Bedrock', 'Gemini', 'OpenAIResponses') do
   begin
     Use(LProvider);
     LRound := 0;

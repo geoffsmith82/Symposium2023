@@ -45,6 +45,7 @@ uses
   uLLM.HuggingFace,
   uLLM.Ollama,
   uLLM.Anthropic,
+  uLLM.Bedrock,
   uLLM.Google.Gemini,
   uLLM.OpenAI.Responses,
   uLLM.X.Ai.Responses,
@@ -74,7 +75,7 @@ const
     (Setting: csJsonMode; Name: 'json_mode'; Marker: 'json'),
     (Setting: csStore; Name: 'store'; Marker: '"store":true')
   );
-  PROVIDERS: array[0..13] of string = ('OpenAI', 'OpenAIResponses', 'Azure', 'AzureResponses',
+  PROVIDERS: array[0..14] of string = ('Bedrock', 'OpenAI', 'OpenAIResponses', 'Azure', 'AzureResponses',
     'Anthropic', 'Gemini', 'Groq', 'XAI', 'XAIResponses', 'DeepSeek', 'Mistral', 'OpenRouter',
     'HuggingFace', 'Ollama');
 
@@ -95,6 +96,11 @@ begin
   begin
     Result := TAnthropic.Create('k');
     TAnthropic(Result).BaseURL := AURL;
+  end
+  else if AProvider = 'Bedrock' then
+  begin
+    Result := TBedrock.Create('k');
+    TBedrock(Result).BaseURL := AURL;
   end
   else if AProvider = 'OpenAIResponses' then Result := TOpenAIResponses.Create('k')
   else if AProvider = 'XAIResponses' then Result := TXAIResponses.Create('k')
@@ -229,6 +235,10 @@ begin
   Check('AzureResponses', RESPONSES_API);
   Check('XAIResponses', 'temperature,top_p,top_k,user,json_mode,store');
   Check('Anthropic', 'stop,user');
+  Check('Bedrock', 'stop');
+  Check('Bedrock', 'temperature,top_p,top_k,stop', 'amazon.nova-lite-v1:0');
+  Check('Bedrock', 'temperature,top_p,stop', 'openai.gpt-oss-120b-1:0');
+  Check('Bedrock', 'stop', 'global.anthropic.claude-sonnet-5-6');
   Check('Gemini', 'seed,stop,json_mode');
   Check('Groq', 'temperature,top_p,seed,stop,user,json_mode');
   Check('XAI', 'temperature,top_p,seed,user,json_mode');

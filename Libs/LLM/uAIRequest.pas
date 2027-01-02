@@ -308,11 +308,12 @@ function RetryDelay(AStatusCode: Integer; const AHeader: TFunc<string, string>;
 const
   // A 429 also reports limits that last until someone pays or a day or month
   // is over
-  LASTING: array[0..9] of string = (
+  LASTING: array[0..10] of string = (
     'insufficient_quota', 'credit_balance', 'available credits', 'billing_not_active', // OpenAI, xAI
     'spend_limit', 'usage_limit_exceeded', // OpenAI, Anthropic
     'quota_exceeded', 'PerDay', // Gemini
     'monthly',
+    'tokens per day, please wait', // Bedrock
     'Request too large'); // Groq, OpenAI: more than a whole minute's allowance
 
   // A little extra, so that many clients do not all come back at once

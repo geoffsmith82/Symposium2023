@@ -211,9 +211,9 @@ begin
   LFound := 0;
   for LName in LNames do
     if MatchText(LName, ['OpenAI', 'Anthropic', 'Gemini', 'Azure', 'Groq', 'XAI',
-      'OpenRouter', 'DeepSeek', 'HuggingFace', 'Mistral', 'Ollama']) then
+      'OpenRouter', 'DeepSeek', 'HuggingFace', 'Mistral', 'Ollama', 'Bedrock']) then
       Inc(LFound);
-  Assert.AreEqual(11, LFound, 'All built-in providers should be registered');
+  Assert.AreEqual(12, LFound, 'All built-in providers should be registered');
 end;
 
 procedure TIntelligenceRegistryTests.Lookup_Is_Case_Insensitive;

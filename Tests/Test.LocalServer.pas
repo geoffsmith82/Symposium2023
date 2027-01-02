@@ -24,6 +24,7 @@ type
     FServer: TIdHTTPServer;
     FResponder: TLocalResponder;
     FRequests: TStringList;
+    FFirstLines: TStringList;
     FBodies: TStringList;
     FHeaders: TStringList;
     FQueries: TStringList;
@@ -48,7 +49,15 @@ type
     function Header(AIndex: Integer; const AName: string): string;
     function Query(AIndex: Integer): string;
     function Request(AIndex: Integer): string;
+    // The first line as it came, 'GET /a%2Fb?c=d HTTP/1.1'
+    function FirstLine(AIndex: Integer): string;
   end;
+
+// A reply in the binary format that AWS streams. Each event is 'name {json}',
+// or '!name {json}' for an exception.
+function AwsStream(const AEvents: TArray<string>): string;
+
+type
 
   [TestFixture]
   TImageProviderHttpTests = class
@@ -95,6 +104,7 @@ uses
   System.IOUtils,
   System.Diagnostics,
   System.NetEncoding,
+  System.ZLib,
   System.Generics.Collections,
   IdGlobal,
   ApiKeyStore,
@@ -107,6 +117,9 @@ uses
   uLLM,
   uLLM.OpenAI.Responses,
   uLLM.OpenAI.Responses.Types;
+
+const
+  AWS_MARK = 'aws-stream:';
 
 type
   // Points the real store at a scratch file instead of the user's own.
@@ -137,6 +150,7 @@ begin
   inherited Create;
   FResponder := AResponder;
   FRequests := TStringList.Create;
+  FFirstLines := TStringList.Create;
   FBodies := TStringList.Create;
   FHeaders := TStringList.Create;
   FQueries := TStringList.Create;
@@ -158,6 +172,7 @@ begin
   FServer.Active := False;
   FServer.Free;
   FRequests.Free;
+  FFirstLines.Free;
   FBodies.Free;
   FHeaders.Free;
   FQueries.Free;
@@ -204,6 +219,75 @@ begin
   Result := FQueries[AIndex];
 end;
 
+function AwsStream(const AEvents: TArray<string>): string;
+var
+  LAll, LMessage: TBytes;
+  LEvent, LName: string;
+
+  procedure Add(const ABytes: TBytes);
+  begin
+    LMessage := LMessage + ABytes;
+  end;
+
+  procedure AddNumber(AValue: Cardinal);
+  begin
+    Add(TBytes.Create(Byte(AValue shr 24), Byte(AValue shr 16), Byte(AValue shr 8), Byte(AValue)));
+  end;
+
+  procedure AddHeader(const AName, AValue: string);
+  begin
+    Add(TBytes.Create(Length(AName)) + TEncoding.UTF8.GetBytes(AName) + TBytes.Create(7, 0, Length(AValue)) +
+      TEncoding.UTF8.GetBytes(AValue));
+  end;
+
+  procedure AddChecksum;
+  begin
+    AddNumber(crc32(0, @LMessage[0], Length(LMessage)));
+  end;
+
+var
+  LHeaders, LContent: TBytes;
+begin
+  LAll := nil;
+  for LEvent in AEvents do
+  begin
+    LName := LEvent.Substring(0, LEvent.IndexOf(' '));
+    LContent := TEncoding.UTF8.GetBytes(LEvent.Substring(LName.Length + 1));
+    LMessage := nil;
+    if LName.StartsWith('!') then
+    begin
+      AddHeader(':exception-type', LName.Substring(1));
+      AddHeader(':content-type', 'application/json');
+      AddHeader(':message-type', 'exception');
+    end
+    else
+    begin
+      AddHeader(':event-type', LName);
+      AddHeader(':content-type', 'application/json');
+      AddHeader(':message-type', 'event');
+    end;
+    LHeaders := LMessage;
+    LMessage := nil;
+    AddNumber(16 + Length(LHeaders) + Length(LContent));
+    AddNumber(Length(LHeaders));
+    AddChecksum;
+    Add(LHeaders + LContent);
+    AddChecksum;
+    LAll := LAll + LMessage;
+  end;
+  Result := AWS_MARK + TNetEncoding.Base64String.EncodeBytesToString(LAll);
+end;
+
+function TLocalServer.FirstLine(AIndex: Integer): string;
+begin
+  FLock.Enter;
+  try
+    Result := FFirstLines[AIndex];
+  finally
+    FLock.Leave;
+  end;
+end;
+
 function TLocalServer.Request(AIndex: Integer): string;
 begin
   Result := FRequests[AIndex];
@@ -236,6 +320,7 @@ begin
   FLock.Enter;
   try
     FRequests.Add(LRequest);
+    FFirstLines.Add(ARequestInfo.RawHTTPCommand);
     FBodies.Add(LBody);
     FQueries.Add(ARequestInfo.QueryParams);
     FHeaders.Add(ARequestInfo.RawHeaders.Text.Replace(#13, ''));
@@ -247,6 +332,14 @@ begin
     FLock.Leave;
   end;
   AResponseInfo.ResponseNo := LStatus;
+  if AResponseInfo.ContentText.StartsWith(AWS_MARK) then
+  begin
+    AResponseInfo.ContentStream := TBytesStream.Create(
+      TNetEncoding.Base64String.DecodeStringToBytes(AResponseInfo.ContentText.Substring(Length(AWS_MARK))));
+    AResponseInfo.ContentText := '';
+    AResponseInfo.ContentType := 'application/vnd.amazon.eventstream';
+    Exit;
+  end;
   if AResponseInfo.ContentText.StartsWith('event:') then
     AResponseInfo.ContentType := 'text/event-stream'
   else

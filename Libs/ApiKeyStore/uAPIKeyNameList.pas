@@ -3,7 +3,7 @@ unit uAPIKeyNameList;
 interface
 
 const
-  ApiKeyNames: array[1..27] of string = (
+  ApiKeyNames: array[1..28] of string = (
     'chatgpt_apikey',
     'X_AI',
     'groq_apikey',
@@ -26,6 +26,7 @@ const
     'Replicate_APIKey',
     'AzureAPIKey',
     'Claude_APIKey',
+    'Bedrock_APIKey',
     'picovoice',
     'WEATHER_API_KEY',
     'LOCATION_API_KEY',

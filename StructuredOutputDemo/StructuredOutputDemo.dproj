@@ -119,6 +119,7 @@
         <DCCReference Include="..\Libs\LLM\uLLM.Functions.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.OpenAI.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>
+        <DCCReference Include="..\Libs\LLM\uLLM.Bedrock.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Google.Gemini.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.DeepSeek.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Groq.pas"/>

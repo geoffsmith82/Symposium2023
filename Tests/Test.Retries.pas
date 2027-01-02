@@ -49,6 +49,7 @@ uses
   uLLM.Mistral,
   uLLM.Replicate,
   uLLM.Anthropic,
+  uLLM.Bedrock,
   uLLM.Google.Gemini,
   uLLM.OpenAI.Responses,
   uLLM.X.Ai.Responses,
@@ -70,7 +71,7 @@ type
 
 const
   // The other chat providers share the code of OpenAI's
-  PROVIDERS: array[0..7] of string = ('OpenAI', 'Mistral', 'Azure', 'Anthropic', 'Gemini',
+  PROVIDERS: array[0..8] of string = ('Bedrock', 'OpenAI', 'Mistral', 'Azure', 'Anthropic', 'Gemini',
     'OpenAIResponses', 'XAIResponses', 'AzureResponses');
 
   CHAT = '{"id":"a","model":"m","choices":[{"index":0,"finish_reason":"stop",' +
@@ -146,6 +147,11 @@ begin
     Result := TGemini.Create('k');
     TGemini(Result).BaseURL := AURL;
   end
+  else if AProvider = 'Bedrock' then
+  begin
+    Result := TBedrock.Create('k');
+    TBedrock(Result).BaseURL := AURL;
+  end
   else if AProvider = 'OpenAIResponses' then
     Result := TOpenAIResponses.Create('k')
   else if AProvider = 'XAIResponses' then
@@ -163,6 +169,14 @@ begin
   if AProvider = 'Anthropic' then
   begin
     if AStream then Result := CLAUDE_STREAM else Result := CLAUDE;
+  end
+  else if AProvider = 'Bedrock' then
+  begin
+    if AStream then
+      Result := AwsStream(['contentBlockDelta {"contentBlockIndex":0,"delta":{"text":"hello"}}',
+        'messageStop {"stopReason":"end_turn"}'])
+    else
+      Result := '{"output":{"message":{"role":"assistant","content":[{"text":"hello"}]}},"stopReason":"end_turn"}';
   end
   else if AProvider = 'Gemini' then
   begin

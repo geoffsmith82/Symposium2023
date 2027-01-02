@@ -16,6 +16,7 @@ uses
   uLLM.Azure.Responses in '..\Libs\LLM\Responses\uLLM.Azure.Responses.pas',
   uLLM.OpenAI.Responses.Streaming in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Streaming.pas',
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
+  uLLM.Bedrock in '..\Libs\LLM\uLLM.Bedrock.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',
   uLLM.Groq in '..\Libs\LLM\uLLM.Groq.pas',

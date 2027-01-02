@@ -10,6 +10,7 @@ uses
   uAIRequest in '..\Libs\LLM\uAIRequest.pas',
   udmEmbeddings in 'udmEmbeddings.pas' {dmEmbeddings: TDataModule},
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
+  uLLM.Bedrock in '..\Libs\LLM\uLLM.Bedrock.pas',
   uLLM.Azure in '..\Libs\LLM\uLLM.Azure.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',
   uLLM.Groq in '..\Libs\LLM\uLLM.Groq.pas',

@@ -21,6 +21,7 @@ uses
   uLLM.OpenAI,
   uLLM.OpenAI.Responses,
   uLLM.Anthropic,
+  uLLM.Bedrock,
   uLLM.Google.Gemini,
   uLLM.Azure,
   uLLM.Azure.Responses,
@@ -230,6 +231,24 @@ begin
     begin
       Result := TAzureResponses.Create(AApiKey,
         AResolvedParams.Values['Endpoint'], AResolvedParams.Values['DeploymentId']);
+    end;
+  TIntelligenceProviders.RegisterProvider(LInfo);
+
+  // --- Amazon Bedrock. Takes a Bedrock API key, not the access key of an AWS
+  // user. A model is an inference profile, such as us.anthropic.claude-haiku-5-5,
+  // or a model that works without one ---
+  LInfo := Default(TIntelligenceProviderInfo);
+  LInfo.Name := 'Bedrock';
+  LInfo.ApiKeyName := 'Bedrock_APIKey';
+  LInfo.DefaultModel := DEFAULT_MODEL_BEDROCK;
+  LInfo.Capabilities := CHAT_CAPS + [icStructuredOutput, icVision, icDocuments];
+  LInfo.ParamDefs := [
+    TIntelligenceParamDef.Create('Region', 'AWSRegion', DEFAULT_BEDROCK_REGION, False)
+  ];
+  LInfo.ChatFactory :=
+    function(const AApiKey: string; AResolvedParams: TStrings): TBaseLLM
+    begin
+      Result := TBedrock.Create(AApiKey, AResolvedParams.Values['Region']);
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 

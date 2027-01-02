@@ -53,6 +53,7 @@ implementation
 uses
   System.JSON,
   uLLM.Anthropic,
+  uLLM.Bedrock,
   uLLM.Google.Gemini,
   uLLM.OpenAI.Responses,
   Intelligence.Types;
@@ -68,6 +69,8 @@ const
   // Leaves the cached and written tokens out of the input
   CLAUDE_USAGE = '{"input_tokens":50,"cache_read_input_tokens":40,"cache_creation_input_tokens":10,' +
     '"output_tokens":30,"output_tokens_details":{"thinking_tokens":20}}';
+  // The same, and does not count the reasoning
+  BEDROCK_USAGE = '{"inputTokens":50,"cacheReadInputTokens":40,"cacheWriteInputTokens":10,"outputTokens":30,"totalTokens":130}';
   // Leaves the reasoning out of the output. Has no count for cache writes.
   GEMINI_USAGE = '{"promptTokenCount":90,"toolUsePromptTokenCount":10,"cachedContentTokenCount":40,' +
     '"candidatesTokenCount":10,"thoughtsTokenCount":20,"totalTokenCount":130}';
@@ -111,6 +114,22 @@ begin
     if LCall then
       Exit(Result + ',"stop_reason":"tool_use"}');
     Exit(Result + ',"stop_reason":"end_turn"}');
+  end;
+
+  if ARequest.Contains('/converse') then
+  begin
+    LMessage := '{"text":"hi"}';
+    if LCall then
+      LMessage := '{"toolUse":{"toolUseId":"c1","name":"ping","input":{}}}';
+    Result := BoolToStr(LCall, True).Replace('True', 'tool_use').Replace('False', 'end_turn');
+    if not ARequest.Contains('-stream') then
+      Exit('{"output":{"message":{"role":"assistant","content":[' + LMessage + ']}},"stopReason":"' + Result + '","usage":' +
+        BEDROCK_USAGE + '}');
+    if LCall then
+      LMessage := 'contentBlockStart {"contentBlockIndex":0,"start":' + LMessage + '}'
+    else
+      LMessage := 'contentBlockDelta {"contentBlockIndex":0,"delta":' + LMessage + '}';
+    Exit(AwsStream([LMessage, 'messageStop {"stopReason":"' + Result + '"}', 'metadata {"usage":' + BEDROCK_USAGE + '}']));
   end;
 
   if ARequest.Contains('enerateContent') then
@@ -196,11 +215,15 @@ begin
   FConnection.Provider := AProvider;
   if AProvider = 'Ollama' then
     FConnection.Params.Values['Endpoint'] := FServer.URL;
+  if AProvider = 'Bedrock' then
+    FConnection.Params.Values['Region'] := 'us-east-1'; // not from the real key store
   FConnection.Open;
   if FConnection.LLM is TAnthropic then
     TAnthropic(FConnection.LLM).BaseURL := FServer.URL
   else if FConnection.LLM is TGemini then
     TGemini(FConnection.LLM).BaseURL := FServer.URL
+  else if FConnection.LLM is TBedrock then
+    TBedrock(FConnection.LLM).BaseURL := FServer.URL
   else if FConnection.LLM is TOpenAIResponses then
     TOpenAIResponses(FConnection.LLM).BaseURL := FServer.URL;
 end;
@@ -258,7 +281,7 @@ var
   LStream: Boolean;
 begin
   AddPing;
-  for LProvider in TArray<string>.Create('Ollama', 'Anthropic', 'Gemini', 'OpenAIResponses') do
+  for LProvider in TArray<string>.Create('Ollama', 'Anthropic', 'Bedrock', 'Gemini', 'OpenAIResponses') do
     for LStream := False to True do
     begin
       LWhat := LProvider + ' stream ' + BoolToStr(LStream, True);
@@ -269,7 +292,9 @@ begin
       Assert.AreEqual('hi', FChat.Ask('go'), LWhat);
       LExpected := '200/80/20/60/40 x2';
       if LProvider = 'Gemini' then
-        LExpected := '200/80/0/60/40 x2';
+        LExpected := '200/80/0/60/40 x2'
+      else if LProvider = 'Bedrock' then
+        LExpected := '200/80/20/60/0 x2';
       Assert.AreEqual(LExpected, AsText(FChat.LastResponse.Usage), LWhat);
       Assert.AreEqual(LExpected, AsText(FChat.TotalUsage), LWhat);
       Assert.AreEqual(260, Integer(FChat.LastResponse.Total_Tokens), LWhat);

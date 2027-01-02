@@ -80,6 +80,7 @@ uses
   System.JSON,
   IdGlobal,
   uLLM.Anthropic,
+  uLLM.Bedrock,
   uLLM.Google.Gemini,
   uLLM.OpenAI.Responses,
   Intelligence.Types;
@@ -93,7 +94,7 @@ const
   CALLS = '{"id":"a","model":"m","choices":[{"index":0,"finish_reason":"tool_calls",' +
     '"message":{"role":"assistant","content":null,"tool_calls":[%s]}}],' +
     '"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}';
-  PROVIDERS: array[0..3] of string = ('Ollama', 'Anthropic', 'Gemini', 'OpenAIResponses');
+  PROVIDERS: array[0..4] of string = ('Bedrock', 'Ollama', 'Anthropic', 'Gemini', 'OpenAIResponses');
 
 { TDripServer }
 
@@ -245,11 +246,15 @@ begin
   FConnection.Provider := AProvider;
   if AProvider = 'Ollama' then
     FConnection.Params.Values['Endpoint'] := AURL;
+  if AProvider = 'Bedrock' then
+    FConnection.Params.Values['Region'] := 'us-east-1'; // not from the real key store
   FConnection.Open;
   if FConnection.LLM is TAnthropic then
     TAnthropic(FConnection.LLM).BaseURL := AURL
   else if FConnection.LLM is TGemini then
     TGemini(FConnection.LLM).BaseURL := AURL
+  else if FConnection.LLM is TBedrock then
+    TBedrock(FConnection.LLM).BaseURL := AURL
   else if FConnection.LLM is TOpenAIResponses then
     TOpenAIResponses(FConnection.LLM).BaseURL := AURL;
 end;

@@ -98,6 +98,7 @@ uses
   uLLM.Anthropic,
   uLLM.Azure,
   uLLM.Google.Gemini,
+  uLLM.Bedrock,
   uLLM.Ollama,
   uLLM.Replicate,
   uLLM.Azure.Responses,
@@ -107,7 +108,7 @@ uses
 const
   SOON = 3000; // ms. Nothing here ends by itself before 20 seconds
   EMBEDDERS: array[0..2] of string = ('OpenAI', 'Azure', 'Ollama');
-  LISTERS: array[0..5] of string = ('Anthropic', 'Gemini', 'Ollama', 'Azure', 'AzureResponses', 'Replicate');
+  LISTERS: array[0..6] of string = ('Bedrock', 'Anthropic', 'Gemini', 'Ollama', 'Azure', 'AzureResponses', 'Replicate');
   TEST_PROVIDER = 'EmbeddingRequestTest';
   OTHER_PROVIDER = 'EmbeddingRequestTest2';
   BUSY = '{"error":{"message":"far too busy"}}';
@@ -121,6 +122,10 @@ begin
     Result := '{"data":[{"embedding":[1,0.5]},{"embedding":[2,0.25]}]}'
   else if ARequest.Contains('/collections/') then
     Result := '{"models":[{"name":"m1"},{"name":"m2"}]}'
+  else if ARequest.Contains('/foundation-models') then
+    Result := '{"modelSummaries":[{"modelId":"m1","inputModalities":["TEXT"],"inferenceTypesSupported":["ON_DEMAND"]}]}'
+  else if ARequest.Contains('/inference-profiles') then
+    Result := '{"inferenceProfileSummaries":[{"inferenceProfileId":"m2","models":[{"modelArn":"arn:aws:bedrock:x::foundation-model/m1"}]}]}'
   else if ARequest.Contains('/v1beta/') then
     Result := '{"models":[{"name":"m1"},{"name":"m2"}]}'
   else
@@ -252,6 +257,11 @@ begin
   begin
     Result := TGemini.Create('k');
     TGemini(Result).BaseURL := FServer.URL;
+  end
+  else if AProvider = 'Bedrock' then
+  begin
+    Result := TBedrock.Create('k');
+    TBedrock(Result).ControlURL := FServer.URL;
   end
   else if AProvider = 'Azure' then
     Result := TMicrosoftOpenAI.Create('k', FServer.URL, 'd')
@@ -543,7 +553,7 @@ end;
 procedure TModelListRequestTests.Every_Provider_Recovers;
 var
   LProvider: string;
-  LCount: Integer;
+  LCount, LExpected: Integer;
 begin
   for LProvider in LISTERS do
   begin
@@ -563,7 +573,10 @@ begin
     Finish;
     Assert.AreEqual(1, FResults, LProvider + ' ' + FErrorText);
     Assert.AreEqual('m1,m2', string.Join(',', FModels), LProvider);
-    Assert.AreEqual(2, FServer.CountOf('GET'), LProvider);
+    LExpected := 2;
+    if LProvider = 'Bedrock' then
+      LExpected := 3; // has two lists
+    Assert.AreEqual(LExpected, FServer.CountOf('GET'), LProvider);
   end;
 end;
 

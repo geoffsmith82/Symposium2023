@@ -27,6 +27,7 @@ const
   DEFAULT_MODEL_OPENROUTER  = 'openai/gpt-6-luna';  // OpenRouter ids need the vendor/ prefix
   DEFAULT_MODEL_HUGGINGFACE = 'meta-llama/Llama-3.1-70B-Instruct';
   DEFAULT_MODEL_OLLAMA      = 'llama3.2';  // must be pulled on the Ollama server
+  DEFAULT_MODEL_BEDROCK     = 'global.anthropic.claude-haiku-5-5';  // the same in every region
 
   // TChatSettings.temperature when the provider is to choose
   TEMPERATURE_NOT_SET = -1;
@@ -259,23 +260,26 @@ type
   // the response-content stream and it parses frames as bytes arrive,
   // invoking AOnFrame for each complete frame. Call Flush at the end to
   // dispatch a trailing frame that was not terminated by a blank line.
+  // Override Write, Flush and Reset for a stream in another format.
   TSSEParserStream = class(TStream)
   private
-    FPending: TBytes;
     FEventName: string;
     FDataBuf: string;
-    FOtherText: string;
     FFrameCount: Integer;
     FOnFrame: TSSEFrameProc;
     procedure EndFrame;
     procedure ProcessLine(const ALine: string);
+  protected
+    FPending: TBytes; // not complete yet
+    FOtherText: string;
+    procedure DoFrame(const AEventName, AData: string);
   public
     constructor Create(AOnFrame: TSSEFrameProc);
     function Write(const Buffer; Count: Longint): Longint; override;
     function Seek(const Offset: Int64; Origin: TSeekOrigin): Int64; override;
-    procedure Flush;
+    procedure Flush; virtual;
     // Forgets everything received, ready for another try
-    procedure Reset;
+    procedure Reset; virtual;
     // Call when a request went well, after Flush. Raises AErrorClass when what
     // came back was not a stream, such as the sign-in page of a network.
     procedure CheckReadable(AErrorClass: ELLMExceptionClass);
@@ -446,6 +450,11 @@ const
 function DocumentMimeType(const AFileName: string; const AData: TBytes = nil): string;
 
 procedure AddToolCall(var ACalls: TArray<TChatToolCall>; const AId, AName, AArguments: string);
+
+// For providers that reject limits such as 'minimum' in a schema. As the SDKs
+// of Anthropic do, tells the model about them in the description instead.
+// https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
+procedure MoveLimitsToDescription(ASchema: TJSONValue; const ALimits: TArray<string>);
 
 implementation
 
@@ -663,13 +672,16 @@ end;
 procedure TSSEParserStream.EndFrame;
 begin
   if FDataBuf <> '' then
-  begin
-    Inc(FFrameCount);
-    if Assigned(FOnFrame) then
-      FOnFrame(FEventName, FDataBuf);
-  end;
+    DoFrame(FEventName, FDataBuf);
   FEventName := '';
   FDataBuf := '';
+end;
+
+procedure TSSEParserStream.DoFrame(const AEventName, AData: string);
+begin
+  Inc(FFrameCount);
+  if Assigned(FOnFrame) then
+    FOnFrame(AEventName, AData);
 end;
 
 procedure TSSEParserStream.CheckReadable(AErrorClass: ELLMExceptionClass);
@@ -767,6 +779,47 @@ begin
   FDataBuf := '';
   FOtherText := '';
   FFrameCount := 0;
+end;
+
+procedure MoveLimitsToDescription(ASchema: TJSONValue; const ALimits: TArray<string>);
+var
+  LObject: TJSONObject;
+  LPair: TJSONPair;
+  LItem: TJSONValue;
+  LName, LText: string;
+begin
+  if ASchema is TJSONArray then
+    for LItem in TJSONArray(ASchema) do
+      MoveLimitsToDescription(LItem, ALimits);
+  if not (ASchema is TJSONObject) then
+    Exit;
+  LObject := TJSONObject(ASchema);
+
+  LText := '';
+  for LName in ALimits do
+    if Assigned(LObject.GetValue(LName)) then
+    begin
+      LPair := LObject.RemovePair(LName);
+      if LText <> '' then
+        LText := LText + ', ';
+      LText := LText + LName + ' ' + LPair.JsonValue.ToJSON;
+      LPair.Free;
+    end;
+  if LText <> '' then
+  begin
+    LPair := LObject.RemovePair('description');
+    if Assigned(LPair) then
+      LText := LPair.JsonValue.Value + ' (' + LText + ')';
+    LPair.Free;
+    LObject.AddPair('description', LText);
+  end;
+
+  // Property names are the caller's, so look at the schemas, not the names
+  if LObject.GetValue('properties') is TJSONObject then
+    for LPair in TJSONObject(LObject.GetValue('properties')) do
+      MoveLimitsToDescription(LPair.JsonValue, ALimits);
+  MoveLimitsToDescription(LObject.GetValue('items'), ALimits);
+  MoveLimitsToDescription(LObject.GetValue('anyOf'), ALimits);
 end;
 
 function OpenAIModelProblem(ASetting: TChatSetting; const AModel: string): string;

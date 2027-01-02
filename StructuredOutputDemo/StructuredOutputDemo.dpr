@@ -10,6 +10,7 @@ uses
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM.Anthropic in '..\Libs\LLM\uLLM.Anthropic.pas',
+  uLLM.Bedrock in '..\Libs\LLM\uLLM.Bedrock.pas',
   uLLM.Google.Gemini in '..\Libs\LLM\uLLM.Google.Gemini.pas',
   uLLM.DeepSeek in '..\Libs\LLM\uLLM.DeepSeek.pas',
   uLLM.Groq in '..\Libs\LLM\uLLM.Groq.pas',
