@@ -85,6 +85,7 @@ type
     [Setup] procedure Setup;
     [TearDown] procedure TearDown;
     [Test] procedure New_Server_Gets_Its_Headers;
+    [Test] procedure Resources_And_Prompts_Have_Their_Names_In_The_Headers;
     [Test] procedure Old_Server_Gets_Its_Session;
     [Test] procedure Old_Server_Without_A_Session;
     [Test] procedure Requests_Wait_For_The_End_Of_The_Handshake;
@@ -356,7 +357,11 @@ begin
     begin
       LName := '';
       if ACall.Method = 'tools/call' then
-        LName := EncodeHeaderValue(ACall.Message.GetValue<string>('params.name'));
+        LName := EncodeHeaderValue(ACall.Message.GetValue<string>('params.name'))
+      else if ACall.Method = 'prompts/get' then
+        LName := EncodeHeaderValue(ACall.Message.GetValue<string>('params.name'))
+      else if ACall.Method = 'resources/read' then
+        LName := EncodeHeaderValue(ACall.Message.GetValue<string>('params.uri'));
       if not ACall.Message.TryGetValue<TJSONObject>('params._meta', LMeta) or
         (ACall.Header('MCP-Protocol-Version') <> '2026-07-28') or
         (LMeta.GetValue('io.modelcontextprotocol/protocolVersion').Value <> '2026-07-28') or
@@ -431,6 +436,23 @@ begin
   FClient.Close;
   // No handshake, no session to end
   Assert.AreEqual('server/discover,tools/list,tools/call', FServer.Log);
+end;
+
+procedure TMCPHttpTests.Resources_And_Prompts_Have_Their_Names_In_The_Headers;
+begin
+  Use(Modern(
+    procedure(ACall: TCall)
+    begin
+      if ACall.Method = 'resources/read' then
+        ACall.Answer('{"resultType":"complete","contents":[{"uri":"a","text":"' + ACall.Header('Mcp-Name') + '"}]}')
+      else
+        ACall.Answer('{"resultType":"complete","messages":[{"role":"user","content":{"type":"text","text":"' +
+          ACall.Header('Mcp-Name') + '"}}]}');
+    end));
+  FClient.Open;
+  Assert.AreEqual('file:///a.txt', FClient.ReadResource('file:///a.txt')[0].Text);
+  Assert.StartsWith('=?base64?', FClient.ReadResource('file:///' + #$00FC)[0].Text);
+  Assert.AreEqual('review', FClient.GetPrompt('review').Messages[0].Content.Text);
 end;
 
 procedure TMCPHttpTests.Old_Server_Gets_Its_Session;

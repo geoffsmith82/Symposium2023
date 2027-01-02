@@ -13,6 +13,7 @@ uses
   Intelligence.Providers in '..\Libs\Intelligence\Intelligence.Providers.pas',
   Intelligence.Providers.Builtin in '..\Libs\Intelligence\Intelligence.Providers.Builtin.pas',
   Intelligence.Connection in '..\Libs\Intelligence\Intelligence.Connection.pas',
+  Intelligence.Chat in '..\Libs\Intelligence\Intelligence.Chat.pas',
   uLLM.OpenAICompatible in '..\Libs\LLM\uLLM.OpenAICompatible.pas',
   uLLM.OpenAI in '..\Libs\LLM\uLLM.OpenAI.pas',
   uLLM.OpenAI.Responses.Types in '..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas',

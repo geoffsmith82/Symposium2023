@@ -17,6 +17,15 @@ unit Intelligence.MCP;
 // tool can change files or send data, so each call needs the approval of your
 // program unless you turn that off.
 //
+// A server may also have resources, such as files, and prompts, which are texts
+// with values to fill in. The model does not get these by itself: your program
+// or its user picks them.
+//
+//   MCPServer.AddResourceTo(Chat, 'file:///project/readme.md');
+//   Chat.Send('What is this about?');
+//
+//   Chat.Send(MCPServer.PreparePrompt(Chat, 'code_review', ['language=Delphi']));
+//
 // No VCL or FMX. A server at a URL can be used on every platform; one can be
 // started on Windows, macOS and Linux.
 
@@ -30,7 +39,8 @@ uses
   MCP.Client,
   MCP.Client.OAuth,
   uLLM.Functions,
-  Intelligence.Types;
+  Intelligence.Types,
+  Intelligence.Chat;
 
 type
   TMCPApproval = (
@@ -58,6 +68,7 @@ type
   TIntelligenceMCPServer = class(TComponent, IFunctionSource)
   private
     FConnection: IMCPConnection;
+    FLock: TCriticalSection; // for FConnection, as other threads may read it
     FCommand, FURL, FTokenKey: string;
     FHeaders, FArguments, FEnvironment, FStoredKeys, FAllowedTools: TStrings;
     FFolder: string;
@@ -91,7 +102,9 @@ type
     function NewSigner: TMCPSignIn;
     function NewTransport: TMCPTransport;
     function NewConnection: IMCPConnection;
-    function RequireClient: TMCPClient;
+    procedure SetConnection(const AValue: IMCPConnection);
+    // Keeps it alive while it is used, whatever happens to the component
+    function RequireConnection: IMCPConnection;
     function Offers(const ATool: TMCPTool): Boolean;
     function FunctionName(ARegistry: TFunctionRegistry; const ATool: string): string;
     // IFunctionSource
@@ -115,6 +128,25 @@ type
     // object. Raises EMCPError when the server cannot do it; the tool's own
     // failure is in the result.
     function CallTool(const AName: string; const AArguments: string = ''): TMCPToolResult;
+    // The resources and prompts of the server, which it is asked for each time.
+    // These wait for the answer, so a program with a window may want to call
+    // them in another thread. The lists are empty when the server has none.
+    function ListResources: TArray<TMCPResourceInfo>;
+    function ListResourceTemplates: TArray<TMCPResourceTemplate>;
+    function ListPrompts: TArray<TMCPPromptInfo>;
+    function ReadResource(const AUri: string): TArray<TMCPContent>;
+    // AArguments are Name=value
+    function GetPrompt(const AName: string; const AArguments: TArray<string> = nil): TMCPPromptResult;
+    // Reads a resource and attaches it to the next question to AChat, as
+    // AddUserDocument and AddUserImage do. All providers take text.
+    procedure AddResourceTo(AChat: TIntelligenceChat; const AUri: string);
+    // Gets a prompt ready for AChat and gives back the question, for Send, Ask
+    // or SendStructured. You can show it to the user first. Files and pictures
+    // that belong to it are attached. What the prompt has before the question
+    // goes in the history. '' when it has no question at the end, and the user
+    // is to go on from there.
+    function PreparePrompt(AChat: TIntelligenceChat; const AName: string;
+      const AArguments: TArray<string> = nil): string;
     // Forgets that the user has signed in to the server at URL, and closes it.
     // The server is not told: to take back the permission, use its website.
     procedure SignOut;
@@ -199,6 +231,8 @@ implementation
 
 uses
   System.Generics.Collections,
+  System.NetEncoding,
+  uLLM,
   uAIRequest,
   ApiKeyStore,
   MCP.Client.Http,
@@ -465,6 +499,7 @@ end;
 constructor TIntelligenceMCPServer.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  FLock := TCriticalSection.Create;
   FHeaders := TStringList.Create;
   FArguments := TStringList.Create;
   FEnvironment := TStringList.Create;
@@ -481,6 +516,7 @@ begin
   FEnvironment.Free;
   FStoredKeys.Free;
   FAllowedTools.Free;
+  FLock.Free;
   inherited;
 end;
 
@@ -657,13 +693,29 @@ begin
   end;
 end;
 
-function TIntelligenceMCPServer.RequireClient: TMCPClient;
+procedure TIntelligenceMCPServer.SetConnection(const AValue: IMCPConnection);
 begin
-  if not FActive then
+  FLock.Enter;
+  try
+    FConnection := AValue;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+function TIntelligenceMCPServer.RequireConnection: IMCPConnection;
+begin
+  FLock.Enter;
+  try
+    if FActive then
+      Result := FConnection;
+  finally
+    FLock.Leave;
+  end;
+  if not Assigned(Result) then
     raise EMCPError.Create('The MCP server is not open. Call Open first.');
-  Result := FConnection.Client;
-  if not Result.IsOpen then
-    Result.Open;
+  if not Result.Client.IsOpen then
+    Result.Client.Open;
 end;
 
 procedure TIntelligenceMCPServer.Open;
@@ -681,7 +733,7 @@ begin
     LConnection.Detach;
     raise;
   end;
-  FConnection := LConnection;
+  SetConnection(LConnection);
   FToolsOutdated := False;
   FActive := True;
   if Assigned(FOnOpened) then
@@ -695,7 +747,7 @@ begin
   if FActive or FOpening then
     Exit;
   LConnection := NewConnection;
-  FConnection := LConnection;
+  SetConnection(LConnection);
   FOpening := True;
   TThread.CreateAnonymousThread(
     procedure
@@ -755,20 +807,207 @@ begin
   FOpening := False;
   FTools := nil;
   LConnection := FConnection;
-  FConnection := nil;
+  SetConnection(nil);
   if Assigned(LConnection) then
     LConnection.Detach;
 end;
 
 procedure TIntelligenceMCPServer.RefreshTools;
 begin
-  FTools := RequireClient.ListTools;
+  FTools := RequireConnection.Client.ListTools;
   FToolsOutdated := False;
 end;
 
 function TIntelligenceMCPServer.CallTool(const AName, AArguments: string): TMCPToolResult;
 begin
-  Result := RequireClient.CallTool(AName, AArguments);
+  Result := RequireConnection.Client.CallTool(AName, AArguments);
+end;
+
+{ --- Resources and prompts --- }
+
+function TIntelligenceMCPServer.ListResources: TArray<TMCPResourceInfo>;
+begin
+  Result := RequireConnection.Client.ListResources;
+end;
+
+function TIntelligenceMCPServer.ListResourceTemplates: TArray<TMCPResourceTemplate>;
+begin
+  Result := RequireConnection.Client.ListResourceTemplates;
+end;
+
+function TIntelligenceMCPServer.ListPrompts: TArray<TMCPPromptInfo>;
+begin
+  Result := RequireConnection.Client.ListPrompts;
+end;
+
+function TIntelligenceMCPServer.ReadResource(const AUri: string): TArray<TMCPContent>;
+begin
+  Result := RequireConnection.Client.ReadResource(AUri);
+end;
+
+function TIntelligenceMCPServer.GetPrompt(const AName: string; const AArguments: TArray<string>): TMCPPromptResult;
+begin
+  Result := RequireConnection.Client.GetPrompt(AName, AArguments);
+end;
+
+// The last part of the address, without what may follow it
+function FileNameOf(const AUri: string): string;
+var
+  LEnd: Integer;
+begin
+  Result := AUri;
+  LEnd := Result.IndexOfAny(['?', '#']);
+  if LEnd >= 0 then
+    Result := Result.Substring(0, LEnd);
+  Result := Result.TrimRight(['/']);
+  Result := Result.Substring(Result.LastIndexOf('/') + 1);
+  try
+    Result := TNetEncoding.URL.Decode(Result, []);
+  except
+    on EConvertError do; // it was not encoded
+  end;
+  // It is a name for the provider, not a place on this computer
+  Result := Result.Replace('/', '_').Replace('\', '_').Replace(':', '_').Trim;
+  if Result = '' then
+    Result := 'resource';
+end;
+
+function ToAttachment(const AContent: TMCPContent): TIntelligenceAttachment;
+var
+  LType: string;
+  LText: Boolean;
+  LMessage: TChatVisionMessage;
+  LStream: TBytesStream;
+begin
+  LType := (AContent.MimeType + ';').Split([';'], 2)[0].Trim.ToLower; // without its charset
+  Result := Default(TIntelligenceAttachment);
+  if (AContent.Kind = mckImage) or ((AContent.Data <> nil) and LType.StartsWith('image/') and
+    (LType <> 'image/svg+xml')) then
+  begin
+    if AContent.Data = nil then
+      raise EMCPError.Create('The MCP server sent an empty picture');
+    Result.Data := TNetEncoding.Base64String.EncodeBytesToString(AContent.Data);
+    Result.MimeType := LType;
+    if LType = '' then
+      Result.MimeType := 'image/png';
+    Exit;
+  end;
+
+  LText := AContent.Data = nil;
+  // Providers do not know all kinds of text, such as application/typescript
+  if LText and not LType.StartsWith('text/') and (LType <> 'application/json') and (LType <> 'application/xml') then
+    LType := 'text/plain';
+  if LType = 'application/octet-stream' then
+    LType := ''; // says nothing; have a look at what is in it
+  LMessage := TChatVisionMessage.Create;
+  try
+    if LText then
+      LStream := TBytesStream.Create(TEncoding.UTF8.GetBytes(AContent.Text))
+    else
+      LStream := TBytesStream.Create(AContent.Data);
+    try
+      LMessage.AddDocumentStream(LStream, FileNameOf(AContent.Uri), LType);
+    finally
+      LStream.Free;
+    end;
+    Result.Kind := cakDocument;
+    Result.FileName := LMessage.Attachments[0].FileName;
+    Result.MimeType := LMessage.Attachments[0].mimeType;
+    Result.Data := LMessage.Attachments[0].data;
+  finally
+    LMessage.Free;
+  end;
+  // Some providers go by the name
+  if SameText(Result.MimeType, MIME_PDF) and not Result.FileName.EndsWith('.pdf', True) then
+    Result.FileName := Result.FileName + '.pdf';
+end;
+
+procedure TIntelligenceMCPServer.AddResourceTo(AChat: TIntelligenceChat; const AUri: string);
+var
+  LContent: TMCPContent;
+  LAttachment: TIntelligenceAttachment;
+  LAttachments: TArray<TIntelligenceAttachment>;
+begin
+  for LContent in ReadResource(AUri) do
+    LAttachments := LAttachments + [ToAttachment(LContent)];
+  if LAttachments = nil then
+    raise EMCPError.CreateFmt('There is nothing in the resource %s', [AUri]);
+  for LAttachment in LAttachments do
+    AChat.AddUserAttachment(LAttachment);
+end;
+
+function TIntelligenceMCPServer.PreparePrompt(AChat: TIntelligenceChat; const AName: string;
+  const AArguments: TArray<string>): string;
+type
+  TTurn = record
+    Role, Text: string;
+    Attachments: TArray<TIntelligenceAttachment>;
+  end;
+var
+  LMessage: TMCPPromptMessage;
+  LTurns: TArray<TTurn>;
+  LTurn: TTurn;
+  LLast, LEarlier, I: Integer;
+  LText: string;
+  LAttachment: TIntelligenceAttachment;
+begin
+  // A message has one thing in it, so what belongs together comes as several
+  // of the same role. Nothing changes in the chat until all of it is fine.
+  for LMessage in GetPrompt(AName, AArguments).Messages do
+  begin
+    LLast := High(LTurns);
+    if (LLast < 0) or (LTurns[LLast].Role <> LMessage.Role) then
+    begin
+      if (LMessage.Role <> 'user') and (LMessage.Role <> 'assistant') then
+        raise EMCPError.CreateFmt('The prompt %s has a message of an unknown role: %s', [AName, LMessage.Role]);
+      LTurn := Default(TTurn);
+      LTurn.Role := LMessage.Role;
+      LTurns := LTurns + [LTurn];
+      Inc(LLast);
+    end;
+    if LMessage.Content.Kind in [mckAudio, mckOther] then
+      raise EMCPError.CreateFmt('The prompt %s has something in it that a chat cannot take: %s',
+        [AName, LMessage.Content.AsText]);
+    // Providers do not take files as part of an answer
+    if (LMessage.Role = 'user') and (LMessage.Content.Kind in [mckImage, mckFile]) then
+      LTurns[LLast].Attachments := LTurns[LLast].Attachments + [ToAttachment(LMessage.Content)]
+    else
+    begin
+      LText := LMessage.Content.AsText;
+      if (LTurns[LLast].Text <> '') and (LText <> '') then
+        LText := sLineBreak + sLineBreak + LText;
+      LTurns[LLast].Text := LTurns[LLast].Text + LText;
+    end;
+  end;
+  if LTurns = nil then
+    raise EMCPError.CreateFmt('There is nothing in the prompt %s', [AName]);
+
+  LEarlier := Length(LTurns);
+  if LTurns[High(LTurns)].Role = 'user' then
+    Dec(LEarlier);
+  if LEarlier > 0 then
+  begin
+    if not AChat.KeepHistory then
+      raise EIntelligenceError.CreateFmt('The prompt %s is a conversation, for which the chat needs KeepHistory', [AName]);
+    if AChat.ServerSideHistory and (AChat.ConversationHandle <> '') then
+      raise EIntelligenceError.CreateFmt('The prompt %s is a conversation, which cannot be added to one that the ' +
+        'provider keeps. Call ClearHistory first, or turn ServerSideHistory off.', [AName]);
+    if AChat.Busy then
+      raise EIntelligenceBusy.CreateFmt('The prompt %s is a conversation, which has to wait until the chat is ready', [AName]);
+  end;
+
+  for I := 0 to LEarlier - 1 do
+  begin
+    AChat.AddHistoryMessage(LTurns[I].Role, LTurns[I].Text);
+    AChat.History.Last.Attachments := LTurns[I].Attachments;
+  end;
+  Result := '';
+  if LEarlier < Length(LTurns) then
+  begin
+    Result := LTurns[LEarlier].Text;
+    for LAttachment in LTurns[LEarlier].Attachments do
+      AChat.AddUserAttachment(LAttachment);
+  end;
 end;
 
 { --- For the chat --- }

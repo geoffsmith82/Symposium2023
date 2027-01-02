@@ -148,6 +148,21 @@ object frmIntelligenceDemo: TfrmIntelligenceDemo
       OnClick = miMCPSignOutClick
     end
   end
+  object pmMCPOpen: TPopupMenu
+    AutoHotkeys = maManual
+    Left = 528
+    Top = 96
+    object miMCPResources: TMenuItem
+      Caption = 'Attach a resource'
+    end
+    object miMCPPrompts: TMenuItem
+      Caption = 'Use a prompt'
+    end
+    object miMCPClose: TMenuItem
+      Caption = 'Close the server'
+      OnClick = miMCPCloseClick
+    end
+  end
   object dlgMCPServer: TOpenDialog
     Filter = 'Programs|*.exe;*.cmd;*.bat'
     Options = [ofHideReadOnly, ofFileMustExist, ofEnableSizing]

@@ -112,6 +112,7 @@ type
     [Test] procedure Crash_Is_Reported_And_It_Can_Be_Opened_Again;
     [Test] procedure Close_Does_Not_Wait_For_A_Stuck_Server;
     [Test] procedure Large_Messages_Arrive;
+    [Test] procedure Messages_That_Are_Not_UTF8_Arrive;
     [Test] procedure Last_Words_Are_In_The_Error;
     [Test] procedure Two_Servers_End_Independently;
     [Test] procedure Missing_Program_Is_Reported;
@@ -931,6 +932,13 @@ begin
   Assert.IsTrue(LText + 'x' = FClient.CallTool('join', '{"one":"' + LText + '","two":"x"}').Text);
 end;
 
+procedure TMCPProcessTests.Messages_That_Are_Not_UTF8_Arrive;
+begin
+  Start(nil, 'ansi');
+  Assert.AreEqual('answer-' + {$IFDEF MSWINDOWS} TEncoding.ANSI.GetString([$B0]) {$ELSE} '?' {$ENDIF},
+    FClient.CallTool('ping').Text);
+end;
+
 procedure TMCPProcessTests.Last_Words_Are_In_The_Error;
 begin
   try
@@ -1594,6 +1602,38 @@ begin
   Halt(4);
 end;
 
+// As our own weather server did before it changed to UTF-8
+procedure PlayAnsiServer;
+var
+  LService: TToolService;
+  LLine: string;
+  LBytes: TBytes;
+  LOut: THandleStream;
+  I: Integer;
+begin
+  LService := TToolService.Create;
+  // Not with Writeln, which writes UTF-8 on macOS and Linux
+  LOut := THandleStream.Create({$IFDEF MSWINDOWS} GetStdHandle(STD_OUTPUT_HANDLE) {$ELSE} 1 {$ENDIF});
+  try
+    while not Eof do
+    begin
+      Readln(LLine);
+      LLine := LService.Process(LLine);
+      if LLine = '' then
+        Continue;
+      LBytes := TEncoding.ASCII.GetBytes(LLine.Replace('answer-P', 'answer-~') + #10);
+      for I := 0 to High(LBytes) do
+        if LBytes[I] = Ord('~') then
+          LBytes[I] := $B0;
+      LOut.WriteBuffer(LBytes, Length(LBytes));
+    end;
+  finally
+    LOut.Free;
+    LService.Free;
+  end;
+  Halt(0);
+end;
+
 procedure PlayServer;
 var
   LService: TToolService;
@@ -1605,6 +1645,8 @@ begin
   end;
   if ParamStr(2) = 'arguments' then
     ShowArguments;
+  if ParamStr(2) = 'ansi' then
+    PlayAnsiServer;
   Writeln(ErrOutput, 'Started');
   LService := TToolService.Create;
   try

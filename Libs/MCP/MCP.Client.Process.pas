@@ -155,6 +155,31 @@ begin
   inherited;
 end;
 
+// Messages have to be UTF-8, but not every server keeps to that, and a message
+// that is thrown away leaves its request waiting until the time limit
+function ToText(const AData: TBytes; ACount: Integer): string;
+{$IFNDEF MSWINDOWS}
+var
+  I: Integer;
+{$ENDIF}
+begin
+  try
+    Result := TEncoding.UTF8.GetString(AData, 0, ACount);
+  except
+    on EEncodingError do
+    begin
+      {$IFDEF MSWINDOWS}
+      Result := TEncoding.ANSI.GetString(AData, 0, ACount);
+      {$ELSE}
+      Result := StringOfChar('?', ACount);
+      for I := 0 to ACount - 1 do
+        if AData[I] < 128 then
+          Result[I + 1] := Char(AData[I]);
+      {$ENDIF}
+    end;
+  end;
+end;
+
 {$IFDEF MSWINDOWS}
 // The process library would take the quotes off an argument like "a"
 function QuoteArgument(const AArgument: string): string;
@@ -344,12 +369,7 @@ begin
       LStart := I + 1;
       if I < LCount then
       begin
-        try
-          LText := TEncoding.UTF8.GetString(FLine, 0, FUsed).Trim;
-        except
-          on EEncodingError do
-            LText := '';
-        end;
+        LText := ToText(FLine, FUsed).Trim;
         FUsed := 0;
         if (LText <> '') and not FClosing then
           DoMessage(LText);
@@ -362,12 +382,7 @@ procedure TMCPProcessTransport.TakeErrors(const AData: TBytes; ALength: NativeUI
 var
   LText: string;
 begin
-  try
-    LText := TEncoding.UTF8.GetString(AData, 0, Integer(ALength));
-  except
-    on EEncodingError do
-      LText := TEncoding.ANSI.GetString(AData, 0, Integer(ALength));
-  end;
+  LText := ToText(AData, Integer(ALength));
   FLastErrors := FLastErrors + LText;
   if FLastErrors.Length > KEEP_ERRORS then
     FLastErrors := FLastErrors.Substring(FLastErrors.Length - KEEP_ERRORS);

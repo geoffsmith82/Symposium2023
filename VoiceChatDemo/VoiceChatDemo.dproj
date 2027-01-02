@@ -77,6 +77,7 @@
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Providers.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Providers.Builtin.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.Connection.pas"/>
+        <DCCReference Include="..\Libs\Intelligence\Intelligence.Chat.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.OpenAICompatible.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.OpenAI.pas"/>
         <DCCReference Include="..\Libs\LLM\Responses\uLLM.OpenAI.Responses.Types.pas"/>

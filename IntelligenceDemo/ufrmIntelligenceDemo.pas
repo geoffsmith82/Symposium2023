@@ -48,6 +48,10 @@ type
     miMCPProgram: TMenuItem;
     miMCPWeb: TMenuItem;
     miMCPSignOut: TMenuItem;
+    pmMCPOpen: TPopupMenu;
+    miMCPResources: TMenuItem;
+    miMCPPrompts: TMenuItem;
+    miMCPClose: TMenuItem;
     procedure FormCreate(Sender: TObject);
     procedure cboProviderChange(Sender: TObject);
     procedure chkStreamingClick(Sender: TObject);
@@ -62,12 +66,19 @@ type
     procedure miMCPProgramClick(Sender: TObject);
     procedure miMCPWebClick(Sender: TObject);
     procedure miMCPSignOutClick(Sender: TObject);
+    procedure miMCPCloseClick(Sender: TObject);
     procedure IntelligenceMCPServer1OpenBrowser(Sender: TObject; const AURL: string; var AHandled: Boolean);
     procedure IntelligenceMCPServer1Opened(Sender: TObject);
     procedure IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);
     procedure IntelligenceMCPServer1ApproveCall(Sender: TObject; const ATool: TMCPTool;
       const AArguments: string; var AAllow: Boolean);
   private
+    FResources: TArray<TMCPResourceInfo>;
+    FPrompts: TArray<TMCPPromptInfo>;
+    procedure ListContent;
+    procedure ShowContent(const AResources: TArray<TMCPResourceInfo>; const APrompts: TArray<TMCPPromptInfo>);
+    procedure ResourceClick(Sender: TObject);
+    procedure PromptClick(Sender: TObject);
     procedure AppendText(const AText: string);
     procedure OpenMCPServer;
   end;
@@ -95,11 +106,10 @@ procedure TfrmIntelligenceDemo.btnMCPClick(Sender: TObject);
 var
   LPoint: TPoint;
 begin
+  LPoint := btnMCP.ClientToScreen(Point(0, btnMCP.Height));
   if IntelligenceMCPServer1.Active then
   begin
-    IntelligenceMCPServer1.Close;
-    btnMCP.Caption := 'MCP server...';
-    statBar.SimpleText := 'The MCP server is closed';
+    pmMCPOpen.Popup(LPoint.X, LPoint.Y);
     Exit;
   end;
   if IntelligenceMCPServer1.Opening then // the user may not want to sign in after all
@@ -110,8 +120,135 @@ begin
     Exit;
   end;
   miMCPSignOut.Visible := (IntelligenceMCPServer1.URL <> '') and IntelligenceMCPServer1.IsSignedIn;
-  LPoint := btnMCP.ClientToScreen(Point(0, btnMCP.Height));
   pmMCPServer.Popup(LPoint.X, LPoint.Y);
+end;
+
+procedure TfrmIntelligenceDemo.miMCPCloseClick(Sender: TObject);
+begin
+  IntelligenceMCPServer1.Close;
+  btnMCP.Caption := 'MCP server...';
+  statBar.SimpleText := 'The MCP server is closed';
+end;
+
+// What the server has besides tools. In the background, as it may be slow.
+procedure TfrmIntelligenceDemo.ListContent;
+var
+  LServer: TIntelligenceMCPServer;
+begin
+  ShowContent(nil, nil);
+  LServer := IntelligenceMCPServer1;
+  TThread.CreateAnonymousThread(
+    procedure
+    var
+      LResources: TArray<TMCPResourceInfo>;
+      LPrompts: TArray<TMCPPromptInfo>;
+      LProblem: string;
+    begin
+      try
+        LResources := LServer.ListResources;
+        LPrompts := LServer.ListPrompts;
+      except
+        on E: Exception do
+          LProblem := E.Message;
+      end;
+      TThread.Queue(nil,
+        procedure
+        begin
+          if Application.Terminated or not LServer.Active then
+            Exit;
+          ShowContent(LResources, LPrompts);
+          if LProblem <> '' then
+            AppendText('[its resources and prompts could not be read: ' + LProblem + ']' + sLineBreak + sLineBreak)
+          else if (LResources <> nil) or (LPrompts <> nil) then
+            AppendText(Format('[It also has %d resources and %d prompts: see the MCP server button]' + sLineBreak +
+              sLineBreak, [Length(LResources), Length(LPrompts)]));
+        end);
+    end).Start;
+end;
+
+// They go in the menu, for the user to pick
+procedure TfrmIntelligenceDemo.ShowContent(const AResources: TArray<TMCPResourceInfo>;
+  const APrompts: TArray<TMCPPromptInfo>);
+const
+  MOST = 30; // there may be thousands
+
+  procedure Add(AMenu: TMenuItem; const ACaption: string; AIndex: Integer; const AClick: TNotifyEvent);
+  var
+    LItem: TMenuItem;
+  begin
+    LItem := TMenuItem.Create(AMenu);
+    LItem.AutoHotkeys := maManual;
+    LItem.Caption := ACaption.Replace('&', '&&');
+    LItem.Tag := AIndex;
+    LItem.OnClick := AClick;
+    AMenu.Add(LItem);
+  end;
+
+var
+  I: Integer;
+begin
+  miMCPResources.Clear;
+  miMCPPrompts.Clear;
+  FResources := AResources;
+  FPrompts := APrompts;
+  for I := 0 to High(FResources) do
+    if I < MOST then
+      Add(miMCPResources, FResources[I].Caption, I, ResourceClick);
+  for I := 0 to High(FPrompts) do
+    if I < MOST then
+      Add(miMCPPrompts, FPrompts[I].Caption, I, PromptClick);
+  miMCPResources.Enabled := FResources <> nil;
+  miMCPPrompts.Enabled := FPrompts <> nil;
+end;
+
+procedure TfrmIntelligenceDemo.ResourceClick(Sender: TObject);
+var
+  LResource: TMCPResourceInfo;
+begin
+  LResource := FResources[(Sender as TMenuItem).Tag];
+  Screen.Cursor := crHourGlass;
+  try
+    IntelligenceMCPServer1.AddResourceTo(IntelligenceChat1, LResource.Uri);
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  AppendText(Format('[%s goes with your next question]' + sLineBreak, [LResource.Caption]));
+  edtPrompt.SetFocus;
+end;
+
+procedure TfrmIntelligenceDemo.PromptClick(Sender: TObject);
+var
+  LPrompt: TMCPPromptInfo;
+  LLabels, LValues, LArguments: TArray<string>;
+  LQuestion: string;
+  I: Integer;
+begin
+  if IntelligenceChat1.Busy then
+    Exit;
+  LPrompt := FPrompts[(Sender as TMenuItem).Tag];
+  for I := 0 to High(LPrompt.Arguments) do
+  begin
+    LLabels := LLabels + [LPrompt.Arguments[I].Name + ':'];
+    if not LPrompt.Arguments[I].Required then
+      LLabels[I] := LPrompt.Arguments[I].Name + ' (not needed):';
+  end;
+  SetLength(LValues, Length(LLabels));
+  if (LLabels <> nil) and not InputQuery(LPrompt.Caption, LLabels, LValues) then
+    Exit;
+  for I := 0 to High(LValues) do
+    if (LValues[I] <> '') or LPrompt.Arguments[I].Required then
+      LArguments := LArguments + [LPrompt.Arguments[I].Name + '=' + LValues[I]];
+
+  Screen.Cursor := crHourGlass;
+  try
+    LQuestion := IntelligenceMCPServer1.PreparePrompt(IntelligenceChat1, LPrompt.Name, LArguments);
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  if LQuestion = '' then // it is the user's turn
+    Exit;
+  AppendText('You: ' + AdjustLineBreaks(LQuestion) + sLineBreak + 'Assistant: ');
+  IntelligenceChat1.Send(LQuestion);
 end;
 
 // Such as WeatherMCPService in the MCP folder
@@ -164,13 +301,14 @@ procedure TfrmIntelligenceDemo.IntelligenceMCPServer1Opened(Sender: TObject);
 var
   LTool: TMCPTool;
 begin
-  btnMCP.Caption := 'Close server';
+  btnMCP.Caption := 'MCP server...';
   AppendText(Format('[%s is open, revision %s. Its tools:]' + sLineBreak,
     [IntelligenceMCPServer1.ServerName, IntelligenceMCPServer1.ProtocolVersion]));
   for LTool in IntelligenceMCPServer1.Tools do
     AppendText('  ' + LTool.Name + ' - ' + LTool.Description + sLineBreak);
   AppendText(sLineBreak);
   statBar.SimpleText := 'The assistant can use the tools of ' + IntelligenceMCPServer1.ServerName;
+  ListContent;
 end;
 
 procedure TfrmIntelligenceDemo.IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);

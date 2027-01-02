@@ -202,6 +202,7 @@
         <DCCReference Include="..\Libs\MCP\MCP.Client.OAuth.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.MCP.pas"/>
         <DCCReference Include="Test.MCP.Client.pas"/>
+        <DCCReference Include="Test.MCP.Content.pas"/>
         <DCCReference Include="Test.MCP.Http.pas"/>
         <DCCReference Include="Test.MCP.OAuth.pas"/>
         <DCCReference Include="Test.ImageRequests.pas"/>
@@ -255,6 +256,9 @@
         <DCCReference Include="..\Libs\FaceRecognition\uCodeProject.FaceRecognition.pas"/>
         <DCCReference Include="..\Libs\FaceRecognition\uMicrosoft.FaceRecognition.pas"/>
         <DCCReference Include="..\MCP\WeatherApi.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Resources.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Prompts.pas"/>
+        <DCCReference Include="..\MCP\WeatherService.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Anthropic.pas"/>
         <DCCReference Include="..\Libs\LLM\uLLM.Azure.pas"/>

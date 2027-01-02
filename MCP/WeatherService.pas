@@ -95,6 +95,8 @@ begin
   FCachedWeatherData.Free;
   FCacheExpiry.Free;
   FWeatherAPI.Free;
+  FResourceManager.Free;
+  FPromptManager.Free;
 
   inherited;
 end;

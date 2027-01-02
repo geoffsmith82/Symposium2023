@@ -1062,7 +1062,11 @@ begin
         begin
           AddHeader(LHeaders, 'Mcp-Name', EncodeHeaderValue(LMessage.GetValue<string>('params.name', '')));
           AddToolHeaders(LMessage, LHeaders);
-        end;
+        end
+        else if LMethod = 'prompts/get' then
+          AddHeader(LHeaders, 'Mcp-Name', EncodeHeaderValue(LMessage.GetValue<string>('params.name', '')))
+        else if LMethod = 'resources/read' then
+          AddHeader(LHeaders, 'Mcp-Name', EncodeHeaderValue(LMessage.GetValue<string>('params.uri', '')));
       end
       else if LMethod <> 'initialize' then
       begin

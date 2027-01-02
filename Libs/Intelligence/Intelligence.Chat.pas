@@ -181,6 +181,8 @@ type
     // then dropped. The type is worked out when AMimeType is empty.
     procedure AddUserDocument(const AFileNameOrURL: string; const AMimeType: string = ''); overload;
     procedure AddUserDocument(AStream: TStream; const AFileName: string; const AMimeType: string = ''); overload;
+    // The same with what you have already
+    procedure AddUserAttachment(const AAttachment: TIntelligenceAttachment);
     procedure ClearHistory;
     // Starts counting TotalUsage and the total cost again
     procedure ResetUsage;
@@ -652,6 +654,11 @@ begin
   if not AMimeType.IsEmpty then
     LAttachment.MimeType := AMimeType;
   FPendingAttachments := FPendingAttachments + [LAttachment];
+end;
+
+procedure TIntelligenceChat.AddUserAttachment(const AAttachment: TIntelligenceAttachment);
+begin
+  FPendingAttachments := FPendingAttachments + [AAttachment];
 end;
 
 procedure TIntelligenceChat.AddPendingDocuments(AMessage: TChatVisionMessage);

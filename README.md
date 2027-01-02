@@ -270,7 +270,18 @@ A server that is started does not get all environment variables of your program,
 
 In a voice chat the tools run in the background, and the conversation goes on meanwhile. The assistant talks about the result when it is there. The tools are those that the server had when the conversation started. `Stop` also stops a tool that is still at work. Delphi functions of your own run in the main thread in a voice chat, so keep those short.
 
-Only tools are supported, not the resources and prompts of a server. To use a server without a chat, see [TMCPClient](./Libs/MCP/MCP.Client.pas).
+A server may also have resources, such as files, and prompts, which are texts with values to fill in. The model does not get these by itself. Your program or its user picks them:
+
+```delphi
+MCPServer.AddResourceTo(Chat, 'file:///project/readme.md');
+Chat.Send('What is this about?');
+
+Chat.Send(MCPServer.PreparePrompt(Chat, 'code_review', ['language=Delphi']));
+```
+
+`ListResources`, `ListResourceTemplates` and `ListPrompts` tell what there is, and `ReadResource` and `GetPrompt` get it without a chat. Text works with every provider. Pictures, PDFs and other files need a provider that takes them. `PreparePrompt` gives back the question, so you can show it to the user before you send it. These methods wait for the server.
+
+Subscribing to changes of a resource is not supported, and neither is sound in a prompt. To use a server without a chat, see [TMCPClient](./Libs/MCP/MCP.Client.pas).
 
 #### When a provider is busy
 A request of any component except TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every provider of the components, and for chat streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `MaxRetries` of `TBaseLLM`, `TBaseImageGeneration`, `TBaseTextToSpeech`, `TBaseSpeechToText` or `TEmbeddingService`) to change the number, or to 0 to turn it off.

@@ -29,7 +29,7 @@ These are built and pass the offline tests.
 
 - [ ] **Try the client with a program that somebody else wrote** (needs Node.js or uv)
 - [ ] **Try our server with an AI application** that uses revision 2026-07-28: so far only our own client and requests written for the tests
-- [ ] **Resources and prompts in the client**: chats only use the tools of a server
+- [ ] **Resources and prompts with a real AI provider**: only tried with servers and providers in the tests. IntelligenceDemo has them under the MCP server button
 - [ ] **Our own servers on the web**: they only run as local programs. Needs access control
 - [ ] **Sign-in on the other platforms**: opening the browser on macOS and Linux, and iOS and Android as a whole
 - [ ] Not built in the server: change notifications, tasks, sampling, and questions to the user during a tool
@@ -168,6 +168,7 @@ Each note describes the state on its date. Later work may have changed it.
 - [x] **Sign in to MCP servers through the browser (OAuth)** (2027-01-02) — `SignIn` of `TIntelligenceMCPServer`, `MCP.Client.OAuth.pas`. Tested against a server in the tests, on Windows, macOS and Ubuntu. With 12 real services (Linear, Notion, GitHub, ...) only checked up to the page where the user signs in
 - [x] **Sign in to a real MCP service** (2027-01-02) — works in IntelligenceDemo on Windows
 - [x] **Cancelling on Linux** (2027-01-02) — Delphi's `IHTTPRequest.Cancel` frees the curl handle while it is in use, and chats, images, speech and embeddings hung. Curl now asks whether to stop (`uAIRequest`, and its own version in `MCP.Client.Http`), which takes up to a second. The cancel, image, speech, embedding and retry tests pass on Ubuntu
+- [x] **MCP resources and prompts in the client** (2027-01-02) — `AddResourceTo` and `PreparePrompt` of `TIntelligenceMCPServer` put them in a chat, and there are methods to list and read them without one. The program or its user picks them, not the model. Not built: telling when a resource changes, sound in a prompt
 - [x] **MCP tools in a voice chat** (2027-01-02) — they run in the background now; before, the window froze until a tool was done. Functions of the program itself still run in the main thread, as they may use the screen. An answer about the result waits for one that is being made, and for the user to finish talking. Gemini can take a call back, and that stops the tool. VoiceChatDemo has a button for an MCP server
 - [x] **MCP tools in a real voice chat** (2027-01-02) — the user tried it in VoiceChatDemo, and it worked
 - [x] **MCP servers as programs on macOS and Linux** (2027-01-02) — `MCP.Client.Process` uses the DPM package VSoft.Process on every system. The same tests pass on Windows, a Mac and Ubuntu. Its line output cuts lines at 1 MB, so ours splits the bytes itself
