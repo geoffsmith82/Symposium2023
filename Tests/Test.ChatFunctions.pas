@@ -38,6 +38,7 @@ type
     [Test] procedure A_Freed_Chat_Leaves_Nothing_Behind;
     [Test] procedure Same_Name_Twice_In_One_Chat_Is_Reported;
     [Test] procedure Every_Kind_Of_Provider;
+    [Test] procedure Calls_Of_All_Rounds_Are_Reported_In_Order;
     [Test] procedure Chats_Running_Together;
     [Test] procedure Each_Chat_Has_Its_Own_Limit;
     [Test] procedure A_Function_May_Ask_Another_Chat;
@@ -269,6 +270,7 @@ end;
 procedure TChatFunctionTests.Every_Kind_Of_Provider;
 var
   LProvider: string;
+  LCall: TChatToolCall;
 begin
   Add(FFirst, 'ping', 'answer-1');
   Add(FSecond, 'ping', 'answer-2');
@@ -276,10 +278,49 @@ begin
   begin
     Use(LProvider);
     Assert.AreEqual('answer-1', FFirst.Ask('call ping'), LProvider);
+    Assert.AreEqual(1, Integer(Length(FFirst.LastResponse.Tool_Calls)), LProvider);
+    LCall := FFirst.LastResponse.Tool_Calls[0];
+    Assert.AreEqual('ping {} function', LCall.FunctionCall + ' ' + LCall.Arguments + ' ' + LCall.&Type, LProvider);
+    if LProvider <> 'Gemini' then // it gives no id here
+      Assert.AreEqual('c1', LCall.Id, LProvider);
     Assert.AreEqual('answer-2', FSecond.Ask('call ping'), LProvider);
+    FSecond.Ask('hello');
+    Assert.AreEqual(0, Integer(Length(FSecond.LastResponse.Tool_Calls)), LProvider);
     Assert.AreEqual(0, FConnection.LLM.Functions.Count, LProvider);
   end;
   Assert.AreEqual(8, FCalls.Count);
+end;
+
+procedure TChatFunctionTests.Calls_Of_All_Rounds_Are_Reported_In_Order;
+var
+  LProvider, LNames: string;
+  LRound: Integer;
+  LCall: TChatToolCall;
+begin
+  FreeAndNil(FServer);
+  FServer := TLocalServer.Create(
+    function(const ARequest, ABody: string; var AStatus: Integer): string
+    begin
+      Inc(LRound);
+      if LRound = 1 then
+        Result := PlayModel(ARequest, 'call ping', AStatus)
+      else if LRound = 2 then
+        Result := PlayModel(ARequest, 'call pong', AStatus)
+      else
+        Result := PlayModel(ARequest, 'answer-1', AStatus);
+    end);
+  Add(FFirst, 'ping', 'one');
+  Add(FFirst, 'pong', 'two');
+  for LProvider in TArray<string>.Create('Ollama', 'Anthropic', 'Gemini', 'OpenAIResponses') do
+  begin
+    Use(LProvider);
+    LRound := 0;
+    Assert.AreEqual('answer-1', FFirst.Ask('go'), LProvider);
+    LNames := '';
+    for LCall in FFirst.LastResponse.Tool_Calls do
+      LNames := LNames + LCall.FunctionCall + ' ';
+    Assert.AreEqual('ping pong ', LNames, LProvider);
+  end;
 end;
 
 procedure TChatFunctionTests.Chats_Running_Together;

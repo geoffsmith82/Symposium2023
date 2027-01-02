@@ -507,7 +507,7 @@ begin
 
   // Route registry logs (tool-call payloads) through the component's events
   Result.OnLog :=
-    procedure(const AMessage: string)
+    procedure(AMessage: string)
     var
       LDetail: string;
     begin

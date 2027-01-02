@@ -48,11 +48,6 @@ These are built and pass the offline tests.
 ## Code
 
 - [ ] An overload that Anthropic reports inside a stream that has already started is not tried again
-- [ ] `TChatResponse.Tool_Calls` is declared but never filled
-- [ ] `TPrompt` in `uLLM.pas` is only used by the Embeddings demo: move it there
-- [ ] Three types of log callback: `TOnLog`, `TFunctionLogProc`, `TAgentLogProc`
-- [ ] Azure embeddings still default to the deployment `text-embedding-ada-002`
-- [ ] ElevenLabs sends no `model_id`, so the service chooses the model
 - [ ] The ports for signing in to Google (7777 and 7779) are fixed, so two Google demos cannot sign in at once
 - [ ] **PasDantic**: `PasDantic.Validator.pas` uses FMX for one debug line, and the tests use that unit. The package on DPM needs publishing again, as 1.0.3 lacks the fixes of 2026-08-29
 
@@ -96,6 +91,11 @@ Each note describes the state on its date. Later work may have changed it.
 
 ### Since the check of 2027-01-02
 
+- [x] **Functions that were called** (2027-01-02): `TChatResponse.Tool_Calls` lists them in order, over all rounds, with every provider that calls functions, streamed or not. `RunWithTools` of the Responses providers has them in `ToolCalls`
+- [x] **One log type** (2027-01-02): the function registry uses `TOnLog`. That of the Agent demo stays, as it passes the tool and the detail apart
+- [x] `TPrompt` moved from `uLLM.pas` into the Embeddings demo (2027-01-02)
+- [x] **ElevenLabs model** (2027-01-02): `Model`, also in `Params` of the connection, is `eleven_multilingual_v2` unless set, which is what the service chose by itself. Not tried live
+- [x] **Azure embeddings keep the default deployment** `text-embedding-ada-002` (2027-01-02): the Azure resource used for testing has only that one. Set `Model` to use another
 - [x] **Anthropic API version 2026-10-21** (2027-01-02): `temperature`, `top_p` and `top_k` are not sent to any Claude model any more, as that version refuses them, and the log says so. Checked live with `claude-sonnet-5-6`: chat, streaming, function calls, a picture, structured output and the list of models
 
 ### Found finished in the check of 2027-01-02

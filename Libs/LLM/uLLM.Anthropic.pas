@@ -56,7 +56,7 @@ type
     procedure BuildJSONRequestBody(ARequest: TRESTRequest; ChatConfig: TChatSettings; AMessages: TObjectList<TChatMessage>);
     procedure ProcessResponse(LJSONResponse: TJSONObject; var AResponse: TChatResponse; AMessages: TObjectList<TChatMessage>; out AHadToolCall: Boolean);
     class function FunctionRegistryClass: TFunctionRegistryClass; override;
-    function RunTools(ABlocks: TJSONArray; AMessages: TObjectList<TChatMessage>): Boolean;
+    function RunTools(ABlocks: TJSONArray; AMessages: TObjectList<TChatMessage>; var ACalls: TArray<TChatToolCall>): Boolean;
     procedure HandleErrorResponse(AResponse: TRESTResponse);
   public
     constructor Create(const APIKey: string);
@@ -98,7 +98,7 @@ var
   LRESTResponse: TRESTResponse;
   LJSONResponse: TJSONObject;
   LHadToolCall: Boolean;
-  LEarlier: TTokenUsage;
+  LEarlier: TChatResponse;
 begin
   Result := Default(TChatResponse);
 
@@ -116,9 +116,10 @@ begin
       begin
         EnterToolCall;
         try
-          LEarlier := Result.Usage;
+          LEarlier := Result;
           Result := ChatCompletion(ChatConfig, AMessages);
-          Result.Usage := LEarlier + Result.Usage;
+          Result.Usage := LEarlier.Usage + Result.Usage;
+          Result.Tool_Calls := LEarlier.Tool_Calls + Result.Tool_Calls;
         finally
           LeaveToolCall;
         end;
@@ -359,6 +360,7 @@ var
   LStopReason: string;
   LCounts: TClaudeUsage;
   LTokens: TTokenUsage;
+  LCalls: TArray<TChatToolCall>;
   // The content blocks so far, and what their deltas have added to each
   LBlocks: TJSONArray;
   LTexts: TArray<string>;
@@ -494,13 +496,14 @@ begin
     if LStopReason = 'tool_use' then
     begin
       CompleteBlocks(LBlocks, LTexts, LSignatures);
-      if RunTools(LBlocks, AMessages) then
+      if RunTools(LBlocks, AMessages, LCalls) then
       begin
         EnterToolCall;
         try
           // The recursive call fires the final done chunk
           Result := ChatCompletionStream(ChatConfig, AMessages, AOnChunk);
           Result.Usage := LTokens + Result.Usage;
+          Result.Tool_Calls := LCalls + Result.Tool_Calls;
           Exit;
         finally
           LeaveToolCall;
@@ -528,12 +531,13 @@ end;
 // Runs every tool the model asked for in one assistant turn. That turn and the
 // results are added to AMessages together, once all the tools have succeeded:
 // the API rejects a tool_use without its tool_result.
-function TAnthropic.RunTools(ABlocks: TJSONArray; AMessages: TObjectList<TChatMessage>): Boolean;
+function TAnthropic.RunTools(ABlocks: TJSONArray; AMessages: TObjectList<TChatMessage>; var ACalls: TArray<TChatToolCall>): Boolean;
 var
   LBlock: TJSONValue;
   LResults: TJSONArray;
   LResult: TJSONObject;
-  LReturnValue: string;
+  LReturnValue, LInput: string;
+  LArgs: TJSONObject;
 begin
   LResults := TJSONArray.Create;
   try
@@ -546,6 +550,10 @@ begin
         LResult.AddPair('type', 'tool_result');
         LResult.AddPair('tool_use_id', LBlock.GetValue<string>('id'));
         LResult.AddPair('content', LReturnValue);
+        LInput := '{}';
+        if LBlock.TryGetValue<TJSONObject>('input', LArgs) then
+          LInput := LArgs.ToJSON;
+        AddToolCall(ACalls, LBlock.GetValue<string>('id'), LBlock.GetValue<string>('name'), LInput);
       end;
     Result := LResults.Count > 0;
     if Result then
@@ -587,7 +595,7 @@ begin
 
   // With any other stop reason a tool call may be cut short
   if AResponse.Finish_Reason = 'tool_use' then
-    AHadToolCall := RunTools(LBlocks, AMessages);
+    AHadToolCall := RunTools(LBlocks, AMessages, AResponse.Tool_Calls);
 end;
 
 procedure TAnthropic.HandleErrorResponse(AResponse: TRESTResponse);

@@ -12,12 +12,17 @@ uses
   uTTS
   ;
 
+const
+  // https://elevenlabs.io/docs/overview/models
+  DEFAULT_TTS_MODEL_ELEVENLABS = 'eleven_multilingual_v2';
+
 type
   EElevenLabsVoiceUnavailable = class(Exception);
 
   TElevenLabsService = class(TBaseTextToSpeech)
   private
     FBaseURL: string;
+    FModel: string;
     FReplaceMissingVoice: Boolean;
     function AccountVoice(const AExcept: string): string;
   protected
@@ -29,6 +34,8 @@ type
     procedure SendTextToSpeechRequest(const apiKey: string; const voice: string; const text: string; out responseStream: TMemoryStream);
     function TextToSpeech(text: string; VoiceName: string = ''): TMemoryStream; override;
     property BaseURL: string read FBaseURL write FBaseURL;
+    // Such as eleven_v4 or eleven_flash_v2_5. They differ in price and speed.
+    property Model: string read FModel write FModel;
     // Speak with the first voice of the account when the requested one no
     // longer exists or is not in the plan. False raises the error instead.
     property ReplaceMissingVoice: Boolean read FReplaceMissingVoice write FReplaceMissingVoice;
@@ -40,6 +47,7 @@ constructor TElevenLabsService.Create(const AResourceKey: string);
 begin
   inherited Create(AResourceKey, '');
   FBaseURL := 'https://api.elevenlabs.io';
+  FModel := DEFAULT_TTS_MODEL_ELEVENLABS;
 end;
 
 function TElevenLabsService.GetVoices: TObjectList<TVoiceInfo>;
@@ -150,6 +158,7 @@ begin
     LJsonBody := TJSONObject.Create;
     try
       LJsonBody.AddPair('text', text);
+      LJsonBody.AddPair('model_id', FModel);
       LRESTRequest.AddBody(LJsonBody.ToJson, ctAPPLICATION_JSON);
     finally
       FreeAndNil(LJsonBody);

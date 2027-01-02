@@ -228,6 +228,11 @@ begin
     LService.BaseURL := LServer.URL;
     Assert.AreEqual('audio', Say(LService, 'hi'));
     Assert.AreEqual(1, LServer.CountOf('POST /v1/text-to-speech/mine'));
+    // A model is always named, so that the service cannot change it
+    Assert.Contains(LServer.Body(1), '"model_id":"eleven_multilingual_v2"');
+    LService.Model := 'eleven_v4';
+    Say(LService, 'hi', 'mine');
+    Assert.Contains(LServer.Body(2), '"model_id":"eleven_v4"');
   finally
     LService.Free;
     LServer.Free;

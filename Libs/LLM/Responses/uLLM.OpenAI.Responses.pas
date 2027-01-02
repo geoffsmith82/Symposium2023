@@ -525,6 +525,7 @@ var
   LPair: TPair<string, string>;
   LOutput: TJSONArray;
   LTokens: TTokenUsage;
+  LCalls: TArray<TChatToolCall>;
 begin
   // First pass — honour whatever the caller set up and add tools if needed.
   PopulateToolsFromRegistry(AParams);
@@ -553,12 +554,14 @@ begin
           LHasFnCall := True;
           LResultText := InvokeFunctionCall(LItem);
           LCallOutputs.Add(TPair<string, string>.Create(LItem.CallID, LResultText));
+          AddToolCall(LCalls, LItem.CallID, LItem.Name, LItem.Arguments);
         end;
       end;
 
       if not LHasFnCall then
       begin
         Result := LCurrent;
+        Result.ToolCalls := LCalls;
         LCallOutputs.Free;
         Exit;
       end;
@@ -872,6 +875,7 @@ begin
       Result.Log_Id := LResponseObj.ID;
       Result.Finish_Reason := LResponseObj.Status;
       Result.Usage := LResponseObj.TokenUsage;
+      Result.Tool_Calls := LResponseObj.ToolCalls;
       Result.ChatConfig := ChatConfig;
     finally
       LResponseObj.Free;
@@ -1065,6 +1069,7 @@ begin
             LResultText := '';
             Functions.InvokeFunction(LCallObj, LResultText);
             LParams.AddFunctionCallOutput(LPending[i].CallID, LResultText);
+            AddToolCall(LFinal.Tool_Calls, LPending[i].CallID, LPending[i].Name, LPending[i].Args);
           finally
             LCallObj.Free;
           end;

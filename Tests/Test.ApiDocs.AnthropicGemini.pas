@@ -356,9 +356,14 @@ begin
     procedure(AServer: TLocalServer; ALLM: TAnthropic; AMessages: TObjectList<TChatMessage>; ACalls: TStringList)
     var
       LSettings: TChatSettings;
+      LResponse: TChatResponse;
     begin
       RegisterPing(ALLM, ACalls);
-      Assert.AreEqual('done', ALLM.ChatCompletionStream(LSettings, AMessages, nil).Content);
+      LResponse := ALLM.ChatCompletionStream(LSettings, AMessages, nil);
+      Assert.AreEqual('done', LResponse.Content);
+      Assert.AreEqual(2, Integer(Length(LResponse.Tool_Calls)));
+      Assert.AreEqual('t1', LResponse.Tool_Calls[0].Id);
+      Assert.AreEqual('t2', LResponse.Tool_Calls[1].Id);
       CheckClaudeReplay(AServer, ACalls);
     end);
 end;

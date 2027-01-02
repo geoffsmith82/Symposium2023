@@ -85,7 +85,7 @@ type
     function ConvertMessagesToGeminiContent(const AMessages: TObjectList<TChatMessage>): TJSONArray;
     procedure ParseGeminiResponse(const AJsonResponse: TJSONObject; out AChatResponse: TChatResponse; AParts: TJSONArray);
     class function FunctionRegistryClass: TFunctionRegistryClass; override;
-    function RunTools(AParts: TJSONArray; ACurrent, AOwned: TObjectList<TChatMessage>): Boolean;
+    function RunTools(AParts: TJSONArray; ACurrent, AOwned: TObjectList<TChatMessage>; var ACalls: TArray<TChatToolCall>): Boolean;
     procedure HandleErrorResponse(AResponse: TRESTResponse);
     procedure CreateRESTClientAndRequest(out AClient: TRESTClient; out ARequest: TRESTRequest; out AResponse: TRESTResponse; const AModel: string);
   protected
@@ -615,7 +615,7 @@ end;
 // Runs every function the model asked for in one turn, then adds that turn and
 // the results to ACurrent as one 'model' and one 'user' message. Parallel
 // calls must not be interleaved with their responses. AOwned frees them.
-function TGemini.RunTools(AParts: TJSONArray; ACurrent, AOwned: TObjectList<TChatMessage>): Boolean;
+function TGemini.RunTools(AParts: TJSONArray; ACurrent, AOwned: TObjectList<TChatMessage>; var ACalls: TArray<TChatToolCall>): Boolean;
 
   procedure Add(AMessage: TChatMessage);
   begin
@@ -627,7 +627,7 @@ var
   LPart: TJSONValue;
   LCall, LArgs, LWrapper, LResponse: TJSONObject;
   LResults: TJSONArray;
-  LName, LId, LReturnValue: string;
+  LName, LId, LInput, LReturnValue: string;
 begin
   LResults := TJSONArray.Create;
   try
@@ -643,6 +643,7 @@ begin
           LWrapper.AddPair('input', LArgs.Clone as TJSONObject)
         else
           LWrapper.AddPair('input', TJSONObject.Create);
+        LInput := LWrapper.GetValue('input').ToJSON;
         Functions.InvokeFunction(LWrapper, LReturnValue);
       finally
         LWrapper.Free;
@@ -655,6 +656,7 @@ begin
         LResponse.AddPair('id', LId);
       LResponse.AddPair('name', LName);
       LResponse.AddPair('response', ToolResultAsObject(LReturnValue));
+      AddToolCall(ACalls, LId, LName, LInput);
     end;
 
     Result := LResults.Count > 0;
@@ -730,6 +732,7 @@ var
   LModel: string;
   LFinish: string;
   LTokens: TTokenUsage;
+  LCalls: TArray<TChatToolCall>;
   // Everything the model sent, for replaying the turn after a function call
   LAllParts: TJSONArray;
   LOwned: TObjectList<TChatMessage>;
@@ -850,13 +853,14 @@ begin
     try
       for LMsgIter in AMessages do
         LCombined.Add(LMsgIter);
-      if RunTools(LAllParts, LCombined, LOwned) then
+      if RunTools(LAllParts, LCombined, LOwned, LCalls) then
       begin
         EnterToolCall;
         try
           // The recursive call fires the final done chunk
           Result := ChatCompletionStream(ChatConfig, LCombined, AOnChunk);
           Result.Usage := LTokens + Result.Usage;
+          Result.Tool_Calls := LCalls + Result.Tool_Calls;
           Exit;
         finally
           LeaveToolCall;
@@ -898,6 +902,7 @@ var
   LOwnedMessages: TObjectList<TChatMessage>;
   LContinue: Boolean;
   LTokens: TTokenUsage; // of all the rounds
+  LCalls: TArray<TChatToolCall>; // and these
 begin
   Result := Default(TChatResponse);
   LTokens := Default(TTokenUsage);
@@ -950,7 +955,8 @@ begin
           ReportUsage(Result.Usage);
           LTokens := LTokens + Result.Usage;
           Result.Usage := LTokens;
-          LContinue := RunTools(LParts, LCurrentMessages, LOwnedMessages);
+          LContinue := RunTools(LParts, LCurrentMessages, LOwnedMessages, LCalls);
+          Result.Tool_Calls := LCalls;
           if LContinue then
           begin
             EnterToolCall; // raises at the limit

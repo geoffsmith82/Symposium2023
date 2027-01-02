@@ -117,11 +117,12 @@ type
 
 
 
+  // A function that the model called
   TChatToolCall = record
-    Id : String;
-    &Type : string;
-    FunctionCall: string;
-    Arguments: string;
+    Id : String; // empty when the provider gives none
+    &Type : string; // 'function'
+    FunctionCall: string; // its name
+    Arguments: string; // a JSON object
   end;
 
 
@@ -200,6 +201,7 @@ type
     Role: string;
     Finish_Reason: string;
     System_Fingerprint: string;
+    // The functions that were called on the way to the reply, in order
     Tool_Calls : TArray<TChatToolCall>;
     // All the requests that the reply took
     Usage: TTokenUsage;
@@ -214,23 +216,7 @@ type
   end;
 
 
-  TParameterDictionary = TDictionary<string, string>;
-
   TOnChatMessageMessageResults = procedure(ASessionID: Int64; AChatResponse: TChatResponse) of object;
-
-  TPrompt = class
-  private
-    FPromptText: string;
-    FParameters: TParameterDictionary;
-    function ReplaceParameters: string;
-    procedure SetParameter(const Key, Value: string);
-    function GetParameter(const Key: string): string;
-  public
-    constructor Create(const APromptText: string);
-    destructor Destroy; override;
-    function AsString: string;
-    property Parameters[const Key: string]: string read GetParameter write SetParameter;
-  end;
 
   ELLMException = uAIRequest.ELLMException;
   ELLMExceptionClass = uAIRequest.ELLMExceptionClass;
@@ -458,6 +444,8 @@ const
 // The MIME type of a document, from its file name or web address and, when
 // AData is given, its content. '' for a web address that does not tell.
 function DocumentMimeType(const AFileName: string; const AData: TBytes = nil): string;
+
+procedure AddToolCall(var ACalls: TArray<TChatToolCall>; const AId, AName, AArguments: string);
 
 implementation
 
@@ -839,9 +827,9 @@ function TBaseLLM.NewFunctionRegistry: TFunctionRegistry;
 begin
   Result := FunctionRegistryClass.Create;
   Result.OnLog :=
-    procedure(const AMessage: string)
+    procedure(inLog: string)
     begin
-      Log(AMessage);
+      Log(inLog);
     end;
   Result.BeforeCall :=
     procedure
@@ -1071,46 +1059,6 @@ begin
     FOnLog(AMessage);
 end;
 
-{ TPrompt }
-
-constructor TPrompt.Create(const APromptText: string);
-begin
-  FPromptText := APromptText;
-  FParameters := TParameterDictionary.Create;
-end;
-
-destructor TPrompt.Destroy;
-begin
-  FParameters.Free;
-  inherited;
-end;
-
-function TPrompt.GetParameter(const Key: string): string;
-begin
-  Result := FParameters[Key];
-end;
-
-function TPrompt.AsString: string;
-begin
-  Result := ReplaceParameters;
-end;
-
-function TPrompt.ReplaceParameters: string;
-var
-  LParam: TPair<string, string>;
-begin
-  Result := FPromptText;
-  for LParam in FParameters do
-  begin
-    Result := StringReplace(Result, '{' + LParam.Key + '}', LParam.Value, [rfReplaceAll, rfIgnoreCase]);
-  end;
-end;
-
-procedure TPrompt.SetParameter(const Key: string; const Value: string);
-begin
-  FParameters.AddOrSetValue(Key, Value);
-end;
-
 { TBaseOpenAI }
 
 constructor TBaseLLM.Create(const APIKey: string);
@@ -1125,6 +1073,17 @@ begin
     begin
       Log(inLog);
     end;
+end;
+
+procedure AddToolCall(var ACalls: TArray<TChatToolCall>; const AId, AName, AArguments: string);
+var
+  LCall: TChatToolCall;
+begin
+  LCall.Id := AId;
+  LCall.&Type := 'function';
+  LCall.FunctionCall := AName;
+  LCall.Arguments := AArguments;
+  ACalls := ACalls + [LCall];
 end;
 
 procedure TBaseLLM.EnterToolCall;

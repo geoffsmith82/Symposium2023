@@ -289,6 +289,8 @@ type
     Usage: TResponseUsage; // as the provider gives it
     // Counted as for every provider. From RunWithTools: of all its requests.
     TokenUsage: TTokenUsage;
+    // From RunWithTools: the functions that it called
+    ToolCalls: TArray<TChatToolCall>;
     constructor Create;
     destructor Destroy; override;
     class function FromJSON(AJSON: TJSONObject): TResponseObject;

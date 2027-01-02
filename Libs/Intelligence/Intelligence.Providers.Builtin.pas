@@ -120,10 +120,17 @@ begin
   LInfo.Name := 'ElevenLabs';
   LInfo.ApiKeyName := 'ElevenLabsAPIKey';
   LInfo.Capabilities := [icTextToSpeech];
+  LInfo.ParamDefs := [
+    TIntelligenceParamDef.Create('Model', '', DEFAULT_TTS_MODEL_ELEVENLABS, False)
+  ];
   LInfo.TTSFactory :=
     function(const AApiKey: string; AResolvedParams: TStrings): TBaseTextToSpeech
+    var
+      LService: TElevenLabsService;
     begin
-      Result := TElevenLabsService.Create(AApiKey);
+      LService := TElevenLabsService.Create(AApiKey);
+      LService.Model := AResolvedParams.Values['Model'];
+      Result := LService;
     end;
   TIntelligenceProviders.RegisterProvider(LInfo);
 

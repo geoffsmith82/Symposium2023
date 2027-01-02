@@ -149,7 +149,7 @@ var
   LRESTResponse: TRESTResponse;
   LJSONResponse: TJSONObject;
   FunctionReturnValue: string;
-  LEarlier: TTokenUsage;
+  LEarlier: TChatResponse;
 begin
   Result := Default(TChatResponse);
 
@@ -166,9 +166,10 @@ begin
       begin
         EnterToolCall;
         try
-          LEarlier := Result.Usage;
+          LEarlier := Result;
           Result := ChatCompletion(ChatConfig, AMessages);
-          Result.Usage := LEarlier + Result.Usage;
+          Result.Usage := LEarlier.Usage + Result.Usage;
+          Result.Tool_Calls := LEarlier.Tool_Calls + Result.Tool_Calls;
         finally
           LeaveToolCall;
         end;
@@ -317,6 +318,7 @@ var
   LId: string;
   LFinish: string;
   LTokens: TTokenUsage;
+  LCalls: TArray<TChatToolCall>;
   // Accumulated tool-call fragments, indexed by the deltas' "index" field
   LCallIds: TArray<string>;
   LCallNames: TArray<string>;
@@ -508,6 +510,7 @@ begin
         LFuncMsg.Content := LReturnValue;
         LFuncMsg.Id := LCallIds[i];
         AMessages.Add(LFuncMsg);
+        AddToolCall(LCalls, LCallIds[i], LCallNames[i], LCallArgs[i]);
       end;
 
       EnterToolCall;
@@ -515,6 +518,7 @@ begin
         // The recursive call fires the final done chunk
         Result := ChatCompletionStream(ChatConfig, AMessages, AOnChunk);
         Result.Usage := LTokens + Result.Usage;
+        Result.Tool_Calls := LCalls + Result.Tool_Calls;
         Exit;
       finally
         LeaveToolCall;
@@ -596,6 +600,7 @@ begin
       funcMsg.Content := FunctionReturnValue;
       funcMsg.Id := FunctionId;
       AMessages.Add(funcMsg);
+      AddToolCall(AResponse.Tool_Calls, FunctionId, FunctionName, FunctionCallObj.GetValue<string>('arguments', ''));
     end;
   end;
 

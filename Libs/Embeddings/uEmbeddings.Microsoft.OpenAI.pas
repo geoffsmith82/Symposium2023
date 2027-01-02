@@ -24,6 +24,8 @@ type
 implementation
 
 const
+  // A name that the Azure user chose, so it stays what it was: with another one,
+  // programs that rely on it get a 404, or vectors unlike those they have stored
   DEFAULT_DEPLOYMENT = 'text-embedding-ada-002';
   API_VERSION = '2024-10-21'; // same as uLLM.Azure
 

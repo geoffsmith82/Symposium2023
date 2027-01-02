@@ -274,6 +274,9 @@ begin
       Assert.AreEqual(LExpected, AsText(FChat.TotalUsage), LWhat);
       Assert.AreEqual(260, Integer(FChat.LastResponse.Total_Tokens), LWhat);
       Assert.AreEqual(200, Integer(FChat.LastResponse.Prompt_Tokens), LWhat);
+      Assert.AreEqual(1, Integer(Length(FChat.LastResponse.Tool_Calls)), LWhat);
+      Assert.AreEqual('ping {}', FChat.LastResponse.Tool_Calls[0].FunctionCall + ' ' +
+        FChat.LastResponse.Tool_Calls[0].Arguments, LWhat);
     end;
   Assert.AreEqual(0, FErrors);
 end;

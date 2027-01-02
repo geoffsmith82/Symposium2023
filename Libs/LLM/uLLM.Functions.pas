@@ -9,6 +9,7 @@ uses
   System.Rtti,
   System.TypInfo,
   System.Generics.Collections,
+  uAIRequest,
   uAttributes
   ;
 
@@ -33,8 +34,6 @@ type
     destructor Destroy; override;
   end;
 
-  TFunctionLogProc = reference to procedure(const AMessage: string);
-
   TFunctionRegistry = class;
 
   // An object that has functions of its own to add, such as those of an MCP
@@ -48,7 +47,7 @@ type
   TFunctionRegistry = class
   protected
     FMethods: TObjectDictionary<string, TFunctionDescription>;
-    FOnLog: TFunctionLogProc;
+    FOnLog: TOnLog;
     FBeforeCall: TProc;
     FAddingSource: Boolean;
     // Extracts the argument object from a provider's tool-call JSON. The base
@@ -85,7 +84,7 @@ type
     // True for the functions of an IFunctionSource. Those of the program itself
     // may count on the thread that they have always been called in.
     function RunsInAnyThread(const AName: string): Boolean;
-    property OnLog: TFunctionLogProc read FOnLog write FOnLog;
+    property OnLog: TOnLog read FOnLog write FOnLog;
     // Runs before each function that the model calls. Raise an exception in it
     // to prevent the call.
     property BeforeCall: TProc read FBeforeCall write FBeforeCall;

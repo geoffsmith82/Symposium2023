@@ -103,6 +103,62 @@ implementation
 
 uses udmEmbeddings;
 
+type
+  // A text with parameters such as {question}
+  TPrompt = class
+  private
+    FPromptText: string;
+    FParameters: TDictionary<string, string>;
+    function ReplaceParameters: string;
+    procedure SetParameter(const Key, Value: string);
+    function GetParameter(const Key: string): string;
+  public
+    constructor Create(const APromptText: string);
+    destructor Destroy; override;
+    function AsString: string;
+    property Parameters[const Key: string]: string read GetParameter write SetParameter;
+  end;
+
+{ TPrompt }
+
+constructor TPrompt.Create(const APromptText: string);
+begin
+  FPromptText := APromptText;
+  FParameters := TDictionary<string, string>.Create;
+end;
+
+destructor TPrompt.Destroy;
+begin
+  FParameters.Free;
+  inherited;
+end;
+
+function TPrompt.GetParameter(const Key: string): string;
+begin
+  Result := FParameters[Key];
+end;
+
+function TPrompt.AsString: string;
+begin
+  Result := ReplaceParameters;
+end;
+
+function TPrompt.ReplaceParameters: string;
+var
+  LParam: TPair<string, string>;
+begin
+  Result := FPromptText;
+  for LParam in FParameters do
+  begin
+    Result := StringReplace(Result, '{' + LParam.Key + '}', LParam.Value, [rfReplaceAll, rfIgnoreCase]);
+  end;
+end;
+
+procedure TPrompt.SetParameter(const Key: string; const Value: string);
+begin
+  FParameters.AddOrSetValue(Key, Value);
+end;
+
 procedure TfrmEmbeddings.btnGoogleSearchClick(Sender: TObject);
 var
   GoogleCustomSearch: TGoogleCustomSearch;
