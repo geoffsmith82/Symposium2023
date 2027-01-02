@@ -5,6 +5,7 @@ unit Test.ApiDocs.AnthropicGemini;
 // is played by TLocalServer.
 //
 //   Anthropic  https://platform.claude.com/docs/en/api/messages/create
+//              https://platform.claude.com/docs/en/api/versioning
 //              https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
 //              https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules
 //   Gemini     https://ai.google.dev/gemini-api/docs/function-calling
@@ -29,6 +30,7 @@ type
     [Test] procedure Cut_Off_Tool_Call_Is_Not_Run;
     [Test] procedure Failing_Tool_Leaves_The_History_Valid;
     [Test] procedure Structured_Output_Uses_Output_Config;
+    [Test] procedure Every_Request_Names_The_Api_Version;
     [Test] procedure All_Pages_Of_Models_Are_Listed;
     [Test] procedure Streaming_Http_Error_Carries_The_Api_Message;
   end;
@@ -420,6 +422,23 @@ begin
       Assert.DoesNotContain(LBody, '"maximum"');
       // The limits are still told to the model
       Assert.Contains(Part(LBody, 'output_config.format.schema.properties.Stars.description'), '5');
+    end);
+end;
+
+procedure TAnthropicDocTests.Every_Request_Names_The_Api_Version;
+begin
+  WithClaude(InTurn([CLAUDE_DONE, Sse('message_stop', '{}'),
+    '{"data":[{"id":"claude-a","created_at":"x"}],"has_more":false}']),
+    procedure(AServer: TLocalServer; ALLM: TAnthropic; AMessages: TObjectList<TChatMessage>; ACalls: TStringList)
+    var
+      LConfig: TChatSettings;
+      I: Integer;
+    begin
+      ALLM.ChatCompletion(LConfig, AMessages);
+      ALLM.ChatCompletionStream(LConfig, AMessages, procedure(const AChunk: string; ADone: Boolean) begin end);
+      Assert.AreEqual(1, Integer(ALLM.ModelInfo.Count));
+      for I := 0 to 2 do
+        Assert.AreEqual('2026-10-21', AServer.Header(I, 'anthropic-version'), I.ToString);
     end);
 end;
 

@@ -47,7 +47,6 @@ These are built and pass the offline tests.
 
 ## Code
 
-- [ ] **Anthropic API version**: `uLLM.Anthropic.pas` sends `2023-06-01`, and `2026-10-21` is the newest. That one refuses `temperature`, `top_p` and `top_k` for every model, so these have to be logged and not sent. See [the migration guide](https://platform.claude.com/docs/en/api/migration-2026-10-21)
 - [ ] An overload that Anthropic reports inside a stream that has already started is not tried again
 - [ ] `TChatResponse.Tool_Calls` is declared but never filled
 - [ ] `TPrompt` in `uLLM.pas` is only used by the Embeddings demo: move it there
@@ -94,6 +93,10 @@ TestAPIs, DelphiChatGPT, DescribePicture, StreamingTest and VoiceRecognition do 
 # Done
 
 Each note describes the state on its date. Later work may have changed it.
+
+### Since the check of 2027-01-02
+
+- [x] **Anthropic API version 2026-10-21** (2027-01-02): `temperature`, `top_p` and `top_k` are not sent to any Claude model any more, as that version refuses them, and the log says so. Checked live with `claude-sonnet-5-6`: chat, streaming, function calls, a picture, structured output and the list of models
 
 ### Found finished in the check of 2027-01-02
 

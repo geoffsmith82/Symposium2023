@@ -208,21 +208,20 @@ end;
 |----------|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
 | `OpenAI`, `Azure` | ✔ 1 | ✔ 1 | | ✔ | ✔ | ✔ 1 | ✔ 1 | ✔ |
 | `OpenAIResponses`, `AzureResponses` | ✔ 1 | ✔ 1 | | | | | | ✔ |
-| `Anthropic` | ✔ 2 | ✔ 2 | ✔ 2 | | | ✔ | | ✔ |
-| `Gemini` | ✔ 3 | ✔ 3 | ✔ 3 | ✔ | | ✔ | ✔ 3 | |
+| `Anthropic` | | | | | | ✔ | | ✔ |
+| `Gemini` | ✔ 2 | ✔ 2 | ✔ 2 | ✔ | | ✔ | ✔ 2 | |
 | `Groq` | ✔ | ✔ | | ✔ | | ✔ | | ✔ |
-| `XAI` | ✔ | ✔ | | ✔ | ✔ 4 | ✔ 4 | | ✔ |
+| `XAI` | ✔ | ✔ | | ✔ | ✔ 3 | ✔ 3 | | ✔ |
 | `XAIResponses` | ✔ | ✔ | ✔ | | | | | ✔ |
-| `DeepSeek` | ✔ 5 | ✔ 5 | | | | ✔ | | ✔ |
+| `DeepSeek` | ✔ 4 | ✔ 4 | | | | ✔ | | ✔ |
 | `Mistral` | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | |
 | `OpenRouter` | ✔ | ✔ | ✔ | ✔ | | ✔ | ✔ | ✔ |
 | `HuggingFace`, `Ollama` | ✔ | ✔ | | ✔ | | ✔ | ✔ | |
 
 1. `Stop` only before GPT-5. The others only before GPT-5.5. The same applies to OpenAI models used through `OpenRouter`.
-2. Only Claude 4.5 and 4.6, and not `Temperature` and `TopP` together.
-3. Only before Gemini 3.6, and the penalties only before Gemini 3.
-4. `N` not with Grok 4.6 or 4.7. `Stop` only with models that do not reason.
-5. Depends on whether the model is thinking, which it does unless functions are registered.
+2. Only before Gemini 3.6, and the penalties only before Gemini 3.
+3. `N` not with Grok 4.6 or 4.7. `Stop` only with models that do not reason.
+4. Depends on whether the model is thinking, which it does unless functions are registered.
 
 `N` asks for several answers, but only the first is returned, and the provider charges for all of them.
 

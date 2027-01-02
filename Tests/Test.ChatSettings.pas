@@ -18,7 +18,7 @@ type
     [Test] procedure Temperature_Zero_Is_Sent;
     [Test] procedure Component_Settings_Reach_The_Request;
     [Test] procedure Settings_Use_The_Providers_Own_Names;
-    [Test] procedure Claude_Depends_On_The_Model;
+    [Test] procedure Claude_Takes_No_Sampling_Settings;
     [Test] procedure Gemini_Depends_On_The_Model;
     [Test] procedure Grok_And_OpenAI_Depend_On_The_Model;
     [Test] procedure DeepSeek_Depends_On_Thinking;
@@ -273,9 +273,6 @@ begin
   LSettings.model := 'gemini-2.5-flash';
   Send('Gemini', LSettings, LBody, LLog);
   Assert.Contains(LBody, '"temperature":0');
-  LSettings.model := 'claude-haiku-4-5';
-  Send('Anthropic', LSettings, LBody, LLog);
-  Assert.Contains(LBody, '"temperature":0');
 end;
 
 procedure TChatSettingTests.Component_Settings_Reach_The_Request;
@@ -335,13 +332,13 @@ begin
   Assert.Contains(LBody, '"stop":["ZZSTOP"]');
 end;
 
-procedure TChatSettingTests.Claude_Depends_On_The_Model;
+procedure TChatSettingTests.Claude_Takes_No_Sampling_Settings;
+var
+  LModel: string;
 begin
-  // Together with a temperature, top_p is a 400
-  Assert.AreEqual('temperature,top_k,stop,user', Sent('Anthropic', 'claude-haiku-4-5'));
-  Assert.AreEqual('temperature,top_k,stop,user', Sent('Anthropic', 'claude-opus-4-6'));
-  Assert.AreEqual('stop,user', Sent('Anthropic', 'claude-opus-4-7'));
-  Assert.AreEqual('stop,user', Sent('Anthropic', 'claude-haiku-5-5'));
+  // API version 2026-10-21 refuses them for the older models too
+  for LModel in ['claude-haiku-4-5', 'claude-opus-4-6', 'claude-opus-4-7', 'claude-haiku-5-5'] do
+    Assert.AreEqual('stop,user', Sent('Anthropic', LModel), LModel);
 end;
 
 procedure TChatSettingTests.Gemini_Depends_On_The_Model;

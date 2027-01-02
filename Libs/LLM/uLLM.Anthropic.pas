@@ -79,6 +79,10 @@ type
 
 implementation
 
+const
+  // https://platform.claude.com/docs/en/api/versioning
+  ANTHROPIC_VERSION = '2026-10-21';
+
 type
   // As Claude counts them
   TClaudeUsage = record
@@ -147,7 +151,7 @@ begin
   ARequest.Timeout := 80000; // Set the timeout as needed
   ARequest.Resource := '/v1/messages';
 
-  ARequest.Params.AddItem('anthropic-version', '2023-06-01', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
+  ARequest.Params.AddItem('anthropic-version', ANTHROPIC_VERSION, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
   ARequest.Params.AddItem('content-type', 'application/json', TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
   ARequest.Params.AddItem('x-api-key', FAPIKey, TRESTRequestParameterKind.pkHTTPHEADER, [poDoNotEncode]);
   NotifyRESTClientCreated(AClient, ARequest);
@@ -229,16 +233,6 @@ begin
     else
       Result.AddPair('max_tokens', 20000);
     LogUnusedSettings(ChatConfig);
-    if UseSetting(csTemperature, ChatConfig) then
-    begin
-      Result.AddPair('temperature', TJSONNumber.Create(ChatConfig.temperature));
-      if UseSetting(csTopP, ChatConfig) then
-        Log('Setting top_p was not sent: Claude does not accept it together with temperature');
-    end
-    else if UseSetting(csTopP, ChatConfig) then
-      Result.AddPair('top_p', TJSONNumber.Create(ChatConfig.top_p));
-    if UseSetting(csTopK, ChatConfig) then
-      Result.AddPair('top_k', TJSONNumber.Create(Round(ChatConfig.top_k)));
     if UseSetting(csStop, ChatConfig) then
       Result.AddPair('stop_sequences', TJSONArray.Create.Add(ChatConfig.stop));
     // The user id has its own object
@@ -480,7 +474,7 @@ begin
       begin
         Result := LHttp.GetRequest('POST', FBaseURL + '/v1/messages');
         Result.AddHeader('x-api-key', FAPIKey);
-        Result.AddHeader('anthropic-version', '2023-06-01');
+        Result.AddHeader('anthropic-version', ANTHROPIC_VERSION);
         Result.AddHeader('Content-Type', 'application/json');
         Result.AddHeader('Accept', 'text/event-stream');
         LReqStream.Position := 0;
@@ -642,15 +636,14 @@ begin
     Result := PDFOnlyProblem(AAttachment, 'Claude');
 end;
 
-// https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
+// https://platform.claude.com/docs/en/api/migration-2026-10-21
 function TAnthropic.SettingProblem(ASetting: TChatSetting; const AModel: string): string;
 begin
   Result := inherited SettingProblem(ASetting, AModel);
   case ASetting of
     csTemperature, csTopP, csTopK:
-      // Later models answer any value but their default with a 400
-      if not (AModel.Contains('-4-5') or AModel.Contains('-4-6')) then
-        Result := 'Claude 4.7 and later choose it themselves';
+      // Since API version 2026-10-21 even the default value is a 400
+      Result := 'Claude does not take it any more';
     csSeed, csN, csPresencePenalty, csFrequencyPenalty, csStore:
       Result := 'Claude has no such setting';
     csJsonMode:
