@@ -200,6 +200,7 @@
         <DCCReference Include="..\Libs\MCP\MCP.Client.Process.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Client.Http.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Client.OAuth.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.OAuth.Common.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.MCP.pas"/>
         <DCCReference Include="Test.MCP.Client.pas"/>
         <DCCReference Include="Test.MCP.Content.pas"/>
@@ -207,6 +208,7 @@
         <DCCReference Include="Test.Bedrock.pas"/>
         <DCCReference Include="Test.MCP.Cancel.pas"/>
         <DCCReference Include="Test.MCP.Server.Http.pas"/>
+        <DCCReference Include="Test.MCP.SignIn.pas"/>
         <DCCReference Include="Test.MCP.OAuth.pas"/>
         <DCCReference Include="Test.ImageRequests.pas"/>
         <DCCReference Include="Test.SpeechRequests.pas"/>
@@ -261,6 +263,9 @@
         <DCCReference Include="..\MCP\WeatherApi.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Resources.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Server.Http.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Server.SignIn.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Server.Tokens.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Server.Crypto.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Prompts.pas"/>
         <DCCReference Include="..\MCP\WeatherService.pas"/>
         <DCCReference Include="..\Libs\LLM\uAttributes.pas"/>

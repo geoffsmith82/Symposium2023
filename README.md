@@ -317,7 +317,41 @@ Server.Start;
 - Web pages are refused, as a page that a user happens to visit could otherwise use the tools. Put the sites that may use the server in `AllowedOrigins`.
 - The connection is not encrypted. Outside a network that you trust, put a web server such as Caddy or nginx in front of it for https. TIntelligenceMCPServer does not send a key to another computer without encryption.
 
-It works with clients of every revision from 2025-03-26 on. The older way of MCP over HTTP, with a separate address for events, is not supported. Signing in through the browser is not either.
+It works with clients of every revision from 2025-03-26 on. The older way of MCP over HTTP, with a separate address for events, is not supported.
+
+##### Signing in through the browser
+
+Instead of one key for everybody, users can sign in. The first time, the AI application opens a page of your server in the browser, where they give their name and password. After that it stays signed in by itself. TIntelligenceMCPServer can do this too. In a tool, `UserName` says who is asking.
+
+The server can have its own users, in a file:
+
+```
+WeatherMCPService --add-user anna --users users.json
+WeatherMCPService --http 8080 --users users.json --public https://mcp.example.com
+```
+
+The first line asks for a password. `--remove-user` takes a user out again, also while the server runs. In a program of your own:
+
+```delphi
+SignIn := TMCPPasswordSignIn.Create(TMCPUsers.Create('users.json'), 'signins.json');
+SignIn.Title := 'Weather';
+Server.SignIn := SignIn;
+Server.PublicURL := 'https://mcp.example.com';
+```
+
+Or users sign in at an existing service, and the server only checks its tokens. That can be any service that gives JSON Web Tokens signed with RS256 or ES256, such as Keycloak, Auth0 or Microsoft Entra. This has been tested with tokens made for the purpose, and not yet with one of these services:
+
+```
+WeatherMCPService --http 8080 --public https://mcp.example.com --issuer https://login.example.com/realms/work --audience weather --scope weather
+```
+
+- `PublicURL` (`--public`) is the address that clients use. It has to be https, unless the server is only for this computer. The web server in front of yours has to pass on everything at that address, not only `/mcp`, and add the address of the client as `X-Forwarded-For`, as Caddy does by itself.
+- Passwords and tokens are kept only as hashes. Still, keep `users.json` and `signins.json` in a folder that others cannot read. On macOS and Linux the server sees to that.
+- After 5 wrong passwords a user has to wait half a minute, and longer each time after that. Whoever changes a password or is removed has to sign in again everywhere.
+- Programs can only be sent back to an https address or to this computer, as MCP asks. An AI application that uses an address of its own kind, such as `cursor://`, cannot sign in.
+- On Linux this needs OpenSSL (`libcrypto`).
+
+##### Long tools
 
 A client can give up on a tool, by cancelling the request or by closing the connection. The tool gets no answer across then, but it only stops if it looks. In one that takes long, call `CheckCancelled` now and then, which raises an exception, or look at `IsCancelled`. `Pause` sleeps, and returns False as soon as the client gives up:
 

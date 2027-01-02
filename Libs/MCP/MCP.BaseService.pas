@@ -44,6 +44,7 @@ type
     FExpected: TList<string>;      // requests that are not answered yet
     FUnwanted: TList<string>;      // those of them that were cancelled
     FEndWait: Cardinal;
+    FUserName: string;
     procedure Expect(AMessage: TJSONValue);
     function BeginWork(const AId: string): Boolean;
     function EndWork(const AId: string): Boolean;
@@ -116,7 +117,10 @@ type
     // Answers one message of a client that may be another one than last time,
     // and of which only the revision is known. '' when it gets no answer. One
     // call at a time; see MCP.Server.Http for many.
-    function AnswerMessage(const AMessage, AProtocolVersion: string): string;
+    function AnswerMessage(const AMessage, AProtocolVersion: string; const AUserName: string = ''): string;
+    // Who is asking, for tools, when users sign in to the server: see
+    // MCP.Server.SignIn. Otherwise ''.
+    property UserName: string read FUserName;
     // Answers the messages in AInput, one per line, until it ends
     procedure Serve(var AInput, AOutput: TextFile);
 
@@ -1396,7 +1400,7 @@ begin
   end;
 end;
 
-function TMCPBaseService.AnswerMessage(const AMessage, AProtocolVersion: string): string;
+function TMCPBaseService.AnswerMessage(const AMessage, AProtocolVersion, AUserName: string): string;
 var
   LMessage: TJSONValue;
 begin
@@ -1410,9 +1414,11 @@ begin
   FreeAndNil(FClientCapabilities);
   FProtocolVersion := AProtocolVersion;
   FIsInitialized := True;
+  FUserName := AUserName;
   try
     ProcessRequest(AMessage, Result);
   finally
+    FUserName := '';
     ForgetCancel;
   end;
 end;

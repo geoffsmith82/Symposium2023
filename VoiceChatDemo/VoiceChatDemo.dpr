@@ -9,6 +9,7 @@ uses
   MCP.Client.Process in '..\Libs\MCP\MCP.Client.Process.pas',
   MCP.Client.Http in '..\Libs\MCP\MCP.Client.Http.pas',
   MCP.Client.OAuth in '..\Libs\MCP\MCP.Client.OAuth.pas',
+  MCP.OAuth.Common in '..\Libs\MCP\MCP.OAuth.Common.pas',
   Intelligence.Types in '..\Libs\Intelligence\Intelligence.Types.pas',
   Intelligence.Providers in '..\Libs\Intelligence\Intelligence.Providers.pas',
   Intelligence.Providers.Builtin in '..\Libs\Intelligence\Intelligence.Providers.Builtin.pas',

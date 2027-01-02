@@ -134,7 +134,8 @@ uses
   System.Curl,
   {$ENDIF}
   System.Math,
-  System.NetEncoding;
+  System.NetEncoding,
+  MCP.OAuth.Common;
 
 const
   STATELESS_VERSION = '2026-07-28';

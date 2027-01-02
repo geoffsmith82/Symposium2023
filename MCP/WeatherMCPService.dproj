@@ -96,6 +96,10 @@
         <DCCReference Include="..\Libs\MCP\MCP.Prompts.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Resources.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Server.Http.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Server.SignIn.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Server.Tokens.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Server.Crypto.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.OAuth.Common.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

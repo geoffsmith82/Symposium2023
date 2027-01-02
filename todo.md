@@ -30,7 +30,7 @@ These are built and pass the offline tests.
 - [ ] **Try the client with a program that somebody else wrote** (needs Node.js or uv)
 - [ ] **Try our server with an AI application** that uses revision 2026-07-28: so far only our own client and requests written for the tests
 - [ ] **Resources and prompts with a real AI provider**: only tried with servers and providers in the tests. IntelligenceDemo has them under the MCP server button
-- [ ] **Sign-in through the browser for our own servers**: they only take a key
+- [ ] **Try the sign-in of our own servers for real**: with an AI application of somebody else, behind a web server with https, and with a service such as Keycloak (`--issuer`). So far our own client, a browser on the same computer, and tokens made for the tests
 - [ ] **Sign-in on the other platforms**: opening the browser on macOS and Linux, and iOS and Android as a whole
 - [ ] Not built in the server: change notifications, tasks, sampling, and questions to the user during a tool
 
@@ -92,6 +92,7 @@ Each note describes the state on its date. Later work may have changed it.
 
 ### Since the check of 2027-01-02
 
+- [x] **Sign-in through the browser for our own MCP servers** (2027-01-03): with users of the server itself (`MCP.Server.SignIn.pas`) or the tokens of an existing service (`MCP.Server.Tokens.pas`); `UserName` tells a tool who is asking. Also fixed: on Linux a program could crash when it stopped its web server, as Indy does not wait for its last threads
 - [x] **Tools stop when their client gives up** (2027-01-02): our MCP servers read on while a tool works, so `notifications/cancelled` arrives, and over HTTP in revision 2026-07-28 a closed connection counts too. A tool asks with `IsCancelled`, `CheckCancelled` or `Pause`. Requests are still answered one at a time by each service object
 - [x] **Functions that were called** (2027-01-02): `TChatResponse.Tool_Calls` lists them in order, over all rounds, with every provider that calls functions, streamed or not. `RunWithTools` of the Responses providers has them in `ToolCalls`
 - [x] **One log type** (2027-01-02): the function registry uses `TOnLog`. That of the Agent demo stays, as it passes the tool and the detail apart

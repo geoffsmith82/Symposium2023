@@ -20,6 +20,10 @@ uses
   ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
   MCP.Prompts in '..\Libs\MCP\MCP.Prompts.pas',
   MCP.Resources in '..\Libs\MCP\MCP.Resources.pas',
+  MCP.OAuth.Common in '..\Libs\MCP\MCP.OAuth.Common.pas',
+  MCP.Server.SignIn in '..\Libs\MCP\MCP.Server.SignIn.pas',
+  MCP.Server.Tokens in '..\Libs\MCP\MCP.Server.Tokens.pas',
+  MCP.Server.Crypto in '..\Libs\MCP\MCP.Server.Crypto.pas',
   MCP.Server.Http in '..\Libs\MCP\MCP.Server.Http.pas';
 
 // Main program entry point. Runs as a local program, or with --http at a web

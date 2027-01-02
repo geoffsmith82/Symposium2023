@@ -129,9 +129,6 @@ type
     property OnOpenBrowser: TProc<string> read FOnOpenBrowser write FOnOpenBrowser;
   end;
 
-// True for an address on this computer
-function IsLocalHost(const AHost: string): Boolean;
-
 // The browser that the user has chosen. Windows, macOS and Linux.
 procedure OpenSystemBrowser(const AURL: string);
 
@@ -153,7 +150,8 @@ uses
   System.Math,
   System.NetEncoding,
   System.Generics.Collections,
-  System.Net.Socket;
+  System.Net.Socket,
+  MCP.OAuth.Common; // last, as Winapi.Windows has a type Short
 
 const
   CALLBACK_PATH = '/callback';
@@ -206,81 +204,7 @@ type
     ErrorCode: string;
   end;
 
-function IsLocalHost(const AHost: string): Boolean;
-begin
-  Result := SameText(AHost, 'localhost') or AHost.StartsWith('127.') or (AHost = '[::1]') or (AHost = '::1');
-end;
-
 { --- Small helpers --- }
-
-function Encoded(const AValue: string): string;
-var
-  LByte: Byte;
-begin
-  Result := '';
-  for LByte in TEncoding.UTF8.GetBytes(AValue) do
-    if AnsiChar(LByte) in ['A'..'Z', 'a'..'z', '0'..'9', '-', '.', '_', '~'] then
-      Result := Result + Char(LByte)
-    else
-      Result := Result + '%' + IntToHex(LByte, 2);
-end;
-
-// Of a query string
-function Decoded(const AValue: string): string;
-var
-  LBytes: TBytes;
-  I, LCode: Integer;
-  LText: string;
-begin
-  LBytes := nil;
-  LText := AValue.Replace('+', ' ');
-  I := 1;
-  while I <= LText.Length do
-  begin
-    if (LText[I] = '%') and (I + 2 <= LText.Length) and TryStrToInt('$' + Copy(LText, I + 1, 2), LCode) then
-    begin
-      LBytes := LBytes + [Byte(LCode)];
-      Inc(I, 3);
-    end
-    else
-    begin
-      LBytes := LBytes + TEncoding.UTF8.GetBytes(LText[I]);
-      Inc(I);
-    end;
-  end;
-  try
-    Result := TEncoding.UTF8.GetString(LBytes);
-  except
-    Result := ''; // nothing that we have asked for
-  end;
-end;
-
-// name, value, name, value...
-function FormOf(const AFields: TArray<string>): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to Length(AFields) div 2 - 1 do
-    if AFields[2 * I + 1] <> '' then
-    begin
-      if Result <> '' then
-        Result := Result + '&';
-      Result := Result + AFields[2 * I] + '=' + Encoded(AFields[2 * I + 1]);
-    end;
-end;
-
-function Base64URL(const ABytes: TBytes): string;
-var
-  LBase64: TBase64Encoding;
-begin
-  LBase64 := TBase64Encoding.Create(0);
-  try
-    Result := LBase64.EncodeBytesToString(ABytes).Replace('+', '-').Replace('/', '_').TrimRight(['=']);
-  finally
-    LBase64.Free;
-  end;
-end;
 
 // 256 bits that nobody can guess. The system makes GUIDs at random, 122 bits
 // in each.
@@ -295,11 +219,6 @@ begin
   Result := Base64URL(THashSHA2.GetHashBytes(LText, THashSHA2.TSHA2Version.SHA256));
 end;
 
-function HasWord(const AText, AWord: string): Boolean;
-begin
-  Result := (' ' + AText + ' ').Contains(' ' + AWord + ' ');
-end;
-
 // The scopes of both, each once
 function UnionOf(const A, B: string): string;
 var
@@ -311,71 +230,12 @@ begin
       Result := (Result + ' ' + LWord).Trim;
 end;
 
-function StringsOf(AObject: TJSONObject; const AName: string): TArray<string>;
-var
-  LValue, LItem: TJSONValue;
-begin
-  Result := nil;
-  LValue := AObject.GetValue(AName);
-  if LValue is TJSONArray then
-    for LItem in TJSONArray(LValue) do
-      if LItem is TJSONString then
-        Result := Result + [LItem.Value];
-end;
-
-function TextOf(AObject: TJSONObject; const AName: string): string;
-var
-  LValue: TJSONValue;
-begin
-  LValue := AObject.GetValue(AName);
-  if LValue is TJSONString then
-    Result := LValue.Value
-  else
-    Result := '';
-end;
-
 function IsTrue(AObject: TJSONObject; const AName: string): Boolean;
 var
   LValue: TJSONValue;
 begin
   LValue := AObject.GetValue(AName);
   Result := (LValue is TJSONBool) and TJSONBool(LValue).AsBoolean;
-end;
-
-function Contains(const AList: TArray<string>; const AValue: string): Boolean;
-var
-  LItem: string;
-begin
-  Result := False;
-  for LItem in AList do
-    Result := Result or (LItem = AValue);
-end;
-
-// For a message: on one line and not too long
-function Short(const AText: string): string;
-var
-  I: Integer;
-begin
-  Result := AText.Trim;
-  for I := 1 to Result.Length do
-    if Result[I] < ' ' then
-      Result[I] := ' ';
-  if Result.Length > 300 then
-    Result := Result.Substring(0, 300) + '...';
-end;
-
-// https://host:port, without a port that goes without saying
-function OriginOf(const AURI: TURI): string;
-begin
-  Result := AURI.Scheme.ToLower + '://' + AURI.Host.ToLower;
-  if not ((SameText(AURI.Scheme, 'https') and (AURI.Port = 443)) or
-     (SameText(AURI.Scheme, 'http') and (AURI.Port = 80))) and (AURI.Port > 0) then
-    Result := Result + ':' + AURI.Port.ToString;
-end;
-
-function PathOf(const AURI: TURI): string;
-begin
-  Result := AURI.Path.TrimRight(['/']);
 end;
 
 // Whether a token for AResource is one for the server at AServer: the address
