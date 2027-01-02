@@ -1,18 +1,114 @@
-# Project Review: Symposium2023 AI Library
+# To do: Symposium2023 AI Library
 
-Updated 2026-08-29 from a full four-dimension review (models, testing, incomplete features, architecture).
-Items from the previous review that have since been completed are marked done.
+Updated 2027-01-02. The open items were checked against the code on that day. What is finished is under [Done](#done), with the details.
 
-## Project Scope
+## Needs attention first
 
-Delphi AI integration library covering 16 LLM providers, 8+ TTS providers, 7+ STT providers,
-5 image generators, 3 translation services, embeddings, face recognition, MCP protocol, and 20+ demo apps.
-Well-architected at the seams (`TBaseLLM`, `TFunctionRegistry`, PasDantic, `ApiKeyStore`); the problems
-are in the fill: cloned providers, dead default models, smoke-test-only coverage, and a handful of real bugs.
+- [ ] **Google Custom Search** closed on 1 January 2027. `uGoogleCustomSearch.pas` and the Embeddings demo still use it
+- [ ] **Azure tool calls on GPT-6**: a `gpt-4o` deployment may be upgraded to `gpt-6-luna` by 14 April 2027, which refuses `tools` in chat completions unless `reasoning_effort` is `none`. The `AzureResponses` provider avoids this
+
+## To try with the real thing
+
+These are built and pass the offline tests.
+
+- [ ] **Talk while an MCP tool is at work**, with OpenAI, Grok and Gemini in turn
+- [ ] **Close VoiceRecognition in the middle of a conversation**: not confirmed since the fix
+- [ ] **LiveSpeechDemo** on the system's own WebSocket client. The other voice programs have been tried with it
+- [ ] **`Language` of `TIntelligenceLiveSpeechToText`**
+- [ ] **Azure voice chat**: needs a voice model deployment, such as `gpt-realtime-2.1`. Check that a conversation works, that interrupting works, and that the default `whisper-1` writes down what the user says without a deployment of its own
+- [ ] **AzureResponses**: needs a real Azure resource
+- [ ] **Documents**: Mistral (needs a subscription) and OpenRouter (needs $0.50 of credit for files) refused the request because of the account. Office files and web addresses have not been tried
+- [ ] **Chat settings, token counts, cancelling and time limits** with Mistral, Azure, Hugging Face and Ollama, and the count of cache writes with any provider
+- [ ] **Microsoft speech** refuses the stored key (401). See whether the key is still valid and the speech resource is in `australiaeast`; otherwise set `Region`
+- [ ] **Microphone and echo removal on a Mac and an iPhone**: the Mac used for testing has no microphone
+- [ ] **ApiKeyStore** on a real Android device or emulator, and on a real iPhone; the Linux keyring part with KWallet
+- [ ] **macOS keychain**: click Deny in its prompt, and start ImageGenerationFMX and DescribePicture after that
+- [ ] Install `dclIntelligenceComponents.bpl` in the IDE, to see the palette page "Intelligence"
+
+## MCP
+
+- [ ] **Try the client with a program that somebody else wrote** (needs Node.js or uv)
+- [ ] **Try our server with an AI application** that uses revision 2026-07-28: so far only our own client and requests written for the tests
+- [ ] **Resources and prompts in the client**: chats only use the tools of a server
+- [ ] **Our own servers on the web**: they only run as local programs. Needs access control
+- [ ] **Sign-in on the other platforms**: opening the browser on macOS and Linux, and iOS and Android as a whole
+- [ ] Not built in the server: change notifications, tasks, sampling, and questions to the user during a tool
+
+## Features
+
+- [ ] **Android for live speech and voice chat**: needs a WebSocket client and sound units. Start says that it is not supported yet
+- [ ] **Google sign-in on other platforms**: speech recognition, text to speech, translation and face recognition open the browser with `ShellExecute`, so they only compile for Windows. `OpenSystemBrowser` in `MCP.Client.OAuth.pas` does this on macOS and Linux too
+- [ ] **Amazon Transcribe**: `uSTT.Amazon.pas` was never written, and says so
+- [ ] **Sound in the chat classes**: a chat cannot send or receive any, and nothing joins the speech classes to `TBaseLLM`
+- [ ] Gemini: no Files API for large media
+- [ ] xAI calls chat completions deprecated, with no shutdown date. `XAI` still uses it; consider pointing it at `TXAIResponses`
+- [ ] More providers: Cohere, Together AI, AWS Bedrock (its SDK is here already)
+- [ ] Keep answers to use again (response caching)
+
+## Code
+
+- [ ] **Anthropic API version**: `uLLM.Anthropic.pas` sends `2023-06-01`, and `2026-10-21` is the newest. That one refuses `temperature`, `top_p` and `top_k` for every model, so these have to be logged and not sent. See [the migration guide](https://platform.claude.com/docs/en/api/migration-2026-10-21)
+- [ ] An overload that Anthropic reports inside a stream that has already started is not tried again
+- [ ] `TChatResponse.Tool_Calls` is declared but never filled
+- [ ] `TPrompt` in `uLLM.pas` is only used by the Embeddings demo: move it there
+- [ ] Three types of log callback: `TOnLog`, `TFunctionLogProc`, `TAgentLogProc`
+- [ ] Azure embeddings still default to the deployment `text-embedding-ada-002`
+- [ ] ElevenLabs sends no `model_id`, so the service chooses the model
+- [ ] The ports for signing in to Google (7777 and 7779) are fixed, so two Google demos cannot sign in at once
+- [ ] **PasDantic**: `PasDantic.Validator.pas` uses FMX for one debug line, and the tests use that unit. The package on DPM needs publishing again, as 1.0.3 lacks the fixes of 2026-08-29
+
+## Tests
+
+- [ ] Register a self-hosted runner, so that `.github/workflows/tests.yml` runs
+- [ ] Live tests for X.AI, OpenRouter and Hugging Face: these have offline tests only
+- [ ] `PasDantic.Validator` has no offline tests of its own
+
+## Demos
+
+- [ ] **Agent**: `spawn_agent` and `schedule_task` are written, but not registered until something runs them
+- [ ] **DelphiIdeProxy**: a streamed answer arrives whole
+- [ ] **DescribePicture** only works with OpenAI
+- [ ] **DelphiAITool** is an abandoned experiment: finish or delete
+- [ ] **ModelLister** does what LLMLister does, for one provider: fold it in or delete
+- [ ] **TestAPIs** loads its picture from a folder of one computer (8 places), and ChatGPTAction has fixed `Z:\` paths
+- [ ] `Weather.dproj` finds PasDantic for Win64 only, so a Win32 build fails
+
+TestAPIs, DelphiChatGPT, DescribePicture, StreamingTest and VoiceRecognition do not use the components, on purpose: TestAPIs tries the classes of each provider, and the others would gain little.
+
+## Repository
+
+- [ ] Delete `MCP.old/`, `MCP - Copy/` and `MCP.zip` from the working folder (ignored by git)
+- [ ] Stop tracking `VoiceRecognition/chats.mdb` and `ChatGPTAction/alarms.mdb`, which change when the programs run
+- [ ] `Symposium2023.groupproj` lacks `Tests\TestAI.dproj`. `Perth-2025-08.groupproj` is not in git, and has a project of another computer
+
+## Keep doing
+
+- Abstract base classes (`TBaseLLM`, `TBaseTextToSpeech`, ...), with what the services share written once
+- Keys only in the encrypted `ApiKeyStore`, never in source or forms
+- A function registry based on RTTI and attributes
+- Offline tests that play the service on 127.0.0.1, and live checks only when asked for
+- Requests in the background, with events in the main thread
 
 ---
 
-## CRITICAL: Security
+# Done
+
+Each note describes the state on its date. Later work may have changed it.
+
+### Found finished in the check of 2027-01-02
+
+- [x] `Tests/Test.LLM.OpenAI.Responses.pas` is in git, and so are the many changed files of August 2026
+- [x] Retries for embeddings, images, speech and lists of models
+- [x] Tests for errors (`StatusCode`), for `TBaseLLM.Completion` and for image generation, all offline
+- [x] Missing parts of an answer (`usage`, `choices`, `candidates`) are checked for before they are read
+- [x] FMX is gone from the embeddings, speech and MCP server units
+- [x] Old model names: `text-davinci-003` in the demos, no model for Deepgram, and the voices of OpenAI
+- [x] VoiceRecognition and VoiceChatDemo tried live on the new WebSocket client
+- [x] MCP over HTTP in the client
+- [x] Offline tests of whole requests: a server on 127.0.0.1 plays the provider
+- [x] `Symposium2023.groupproj` has no projects outside the repository any more, and Embeddings and Translate no fixed paths to source folders
+
+### Security
 
 - [x] **Migrate all keys to ApiKeyStore** — done; 40 files across every demo now use the DPAPI-backed store, zero key strings in tracked source
 - [x] **Delete `Libs/aapikey.inc`** — deleted 2026-08-29; `*apikey.inc` added to `.gitignore`
@@ -20,9 +116,7 @@ are in the fill: cloned providers, dead default models, smoke-test-only coverage
 - [x] **Verified: no keys ever entered git history** (2026-08-29) — `aapikey.inc` was never committed (only `apikey.inc.example`), ModelLister was untracked until its token was removed, and pickaxe sweeps (`git log -S`) across all commits for every key shape find nothing. Rotating the old Replicate token is optional insurance (it only ever existed in local plaintext), not an emergency
 - [x] **.gitignore overhaul** — bare-name platform dirs (`Win32/`, `Win64/`, `Bin/` etc.), `*.dll` restored, editor artifacts, `MCP.old/`/`MCP - Copy/`/`MCP.zip` (2026-08-29)
 
----
-
-## High Priority: Bugs (found 2026-08-29, fixed same day unless noted)
+### Bugs (found 2026-08-29, fixed same day unless noted)
 
 - [x] **Anthropic tool-list double-free/leak** — removed the orphan `FunctionJSON` wrapper; `ToolObject` now has a single owner (`uLLM.Anthropic.pas` `GetAvailableFunctionsJSON`)
 - [x] **Gemini tool loop leaks messages** — tool-loop messages now tracked in an owning `LOwnedMessages` list; `TGeminiFunctionCallMessage` owns its own clone of `Args` (new destructor) so `LPendingCall.Args` is freed each iteration
@@ -35,12 +129,7 @@ are in the fill: cloned providers, dead default models, smoke-test-only coverage
 - [x] `LLMLister` `FormDestroy` now frees `FDeepSeek`
 - [x] **PasDantic schema generator fixed** (2026-08-29, in `C:\Programming\Components\PasDantic`): Boolean → `"type":"boolean"`, Int64/WideString/Char handled, plain enums → string enums via RTTI names, `TArray<T>` supported, `PropObj`/`RequiredArr` leaks fixed, unknown kinds default to string (strict-mode safe); new `[Description('...')]` attribute emits schema `description`; `CharInSet` warning fixed. PasDantic's own suite 42/42 green. **Still needs a DPM republish** (Win64 builds consume the cached 1.0.3 package; only source-path builds like TestAI Win32 pick up the fix)
 
-Verified 2026-08-29: `Tests\TestAI.dproj` (Win32), `Weather\Weather.dproj` (Win64), `LLMLister\LLMLister.dproj` (Win64) all build clean after the fixes.
-Note: `Weather.dproj` only resolves PasDantic via DPM on Win64 (`DPMSearch` condition) — Win32 build fails on `PasDantic.SchemaGenerator` not found; pre-existing, worth fixing in the .dproj.
-
-## High Priority: Dead / broken default models (fixed 2026-08-29)
-
-All library default models are now centralized as `DEFAULT_MODEL_*` constants in `uLLM.pas` — a model refresh is a one-file change.
+### Dead / broken default models (fixed 2026-08-29)
 
 - [x] **Groq** — default now `llama-3.3-70b-versatile`; TestAPIs' decommissioned `llama-3.2-90b-vision-preview` → `meta-llama/llama-4-scout-17b-16e-instruct`, `mixtral-8x7b-32768` → `llama-3.3-70b-versatile`
 - [x] **X.AI** — default now `grok-4`; TestAPIs' `grok-beta`/`grok-vision-beta` → `grok-4`
@@ -51,77 +140,52 @@ All library default models are now centralized as `DEFAULT_MODEL_*` constants in
 - [x] **OpenAI TTS** — new `Model` property, defaults to `gpt-4o-mini-tts` (was hardcoded `tts-1`)
 - [x] `README.md` Anthropic model list updated to current generation
 - [x] **Defaults verified against live `/models` endpoints** (2026-08-29, via a throwaway checker tool) and corrected from real catalog data: Groq → `openai/gpt-oss-120b` (all Llama chat models retired), xAI → `grok-4.6`, DeepSeek → `deepseek-v4-flash` (the `deepseek-chat` alias is gone; catalog is now `deepseek-v4-flash`/`-pro`/`-flash-vision-exp`), Gemini → `gemini-3.6-flash` (2.5 retired for new users, per the API's own error). Confirmed valid: OpenAI `gpt-5.2`, Anthropic `claude-opus-5`, Mistral `mistral-small-latest`. OpenRouter unverified (no key configured). Groq currently has **no vision-capable chat model**; its vision test now skips
-- [ ] Remaining stale pins: `DescribePicture` ini default `text-davinci-003`, Whisper demo `whisper-1`, ElevenLabs sends no `model_id`, DeepGram no `model=` param, OpenAI TTS voice list missing newer voices
 - [x] **HuggingFace host** — moved to `router.huggingface.co` (2026-12-23)
 
-Verified 2026-08-29: `TestAI` (Win32), `TestAPIs` (Win64), `EmbeddingsDemo` (Win64) build clean after these changes.
-
-## High Priority: Deprecated API surfaces
+### Deprecated API surfaces
 
 - [x] **`uLLM.Google.PaLM.pas` removed** (2026-08-29) — unit deleted; references removed from Tests/DescribePicture/EmbeddingsDemo (the class was never actually used)
 - [x] **Legacy `Completion()` replaced** (2026-08-29) — `TOpenAICompatibleLLM.Completion` is now a wrapper over `ChatCompletion`; the dead `/v1/completions` calls are gone from the six OpenAI-family providers. `DelphiChatGPT`/`DescribePicture` ini defaults moved off `text-davinci-003` to `DEFAULT_MODEL_OPENAI` (their model *menus* still list davinci-era entries — cosmetic). Anthropic/Mistral wrap chat already; Gemini/Azure/PaLM/Replicate `Completion` still raise
 - [x] **ProcessInvoice migrated to the Responses API** (2026-08-29) — PDF uploaded via new `TOpenAIResponses.UploadFile` (Files API) and attached as an `input_file` content part (new in the Responses types); JSON reply guaranteed via `rtfJSONObject`. `uLLM.OpenAI.Assistants.pas` deleted (nothing else used it)
-- [ ] **Anthropic API version** — `uLLM.Anthropic.pas:137` pinned to `2023-06-01` (original GA version; gates newer response fields). Note current Anthropic models also removed assistant-prefill and use adaptive thinking
 - [x] **Azure api-version unified** (2026-08-29) — single `AZURE_OPENAI_API_VERSION = '2024-10-21'` const used by chat, models and streaming. Azure embeddings still on `2023-03-15-preview` with hardcoded `text-embedding-ada-002` deployment (open)
 - [x] **MCP protocol version negotiation** (2026-08-29) — server echoes the client's requested revision when known (`2024-11-05`/`2025-03-26`/`2025-06-18`), otherwise offers `2025-06-18`
 - [x] `DelphiChatGPT` menu now lists current models (2026-12-23)
 
-## Public documentation review (2026-12-23)
-
-Every client was compared with its vendor's documentation. The mismatches are fixed and covered by `Tests/Test.ApiDocs.*.pas`, which play the service on 127.0.0.1. Nothing was checked against the live services.
+### Public documentation review (2026-12-23), then MCP and live speech
 
 - [x] **OpenAI TTS** — moved from `/v1/audio/speech`, which ends on 6 January 2027, to `gpt-audio-1.5` on Chat Completions. The voices `nova`, `onyx` and `fable` are gone
-- [ ] **Google Custom Search** — closes on 1 January 2027 (`uGoogleCustomSearch.pas`)
 - [x] **ElevenLabs** — the default voices end on 31 December 2026; `ReplaceMissingVoice` speaks with a voice of the account instead, and the Weather demo uses it
 - [x] **Imagen** — replaced by `uImageGeneration.Gemini.pas` (Nano Banana models) and added to both image demos
 - [x] **Azure** — default is now `gpt-5.4`, and chat uses the v1 API with `max_completion_tokens`
-- [ ] **Azure tool calls on GPT-6** — a `gpt-4o` deployment may be upgraded to `gpt-6-luna` by 14 April 2027, which refuses `tools` in chat completions unless `reasoning_effort` is `none`. The `AzureResponses` provider avoids this
-- [ ] **Amazon Transcribe** — `uSTT.Amazon.pas` was never written; it now says so
 - [x] **MCP revisions 2025-11-25 and 2026-07-28** (2027-01-02) — in `MCP.BaseService.pas`, for local (stdio) servers; older clients get the same answers as before. A service sets how long its lists may be kept in `GetCaching`. Not built: change notifications (`subscriptions/listen`), tasks, questions to the user during a tool
 - [x] **MCP tool arguments are checked** (2027-01-02) — a missing or wrong argument gives an error that the AI can correct; the tool used to run with an empty value or 0
 - [x] **MCP client** (2027-01-02) — `TIntelligenceMCPServer` gives a chat the tools of an MCP server, old or new revision, with any provider; `MCP.Client.pas` is the class below it. Tested with the weather server and a made-up key, and with servers written for the tests
 - [x] **MCP client live** (2027-01-02) — works in IntelligenceDemo with OpenAI and the weather server. One 403 from the weather service did not come back
 - [x] **MCP servers on the web** (2027-01-02) — set `URL` of `TIntelligenceMCPServer`. Tested live with Microsoft Learn, DeepWiki, Cloudflare and Hugging Face in both revisions, from Windows; the first two also from a Mac, DeepWiki also from Ubuntu. Android and iOS only compile
-- [ ] **Try the MCP client with a program that somebody else wrote** (needs Node.js or uv)
 - [x] **Sign in to MCP servers through the browser (OAuth)** (2027-01-02) — `SignIn` of `TIntelligenceMCPServer`, `MCP.Client.OAuth.pas`. Tested against a server in the tests, on Windows, macOS and Ubuntu. With 12 real services (Linear, Notion, GitHub, ...) only checked up to the page where the user signs in
 - [x] **Sign in to a real MCP service** (2027-01-02) — works in IntelligenceDemo on Windows
-- [ ] **MCP sign-in on the other platforms** — opening the browser on macOS and Linux, and iOS and Android as a whole
 - [x] **Cancelling on Linux** (2027-01-02) — Delphi's `IHTTPRequest.Cancel` frees the curl handle while it is in use, and chats, images, speech and embeddings hung. Curl now asks whether to stop (`uAIRequest`, and its own version in `MCP.Client.Http`), which takes up to a second. The cancel, image, speech, embedding and retry tests pass on Ubuntu
-- [ ] **Google speech recognition on other platforms** — `uSTT.Google` opens the browser with `ShellExecute`, so it only compiles for Windows
 - [x] **MCP tools in a voice chat** (2027-01-02) — they run in the background now; before, the window froze until a tool was done. Functions of the program itself still run in the main thread, as they may use the screen. An answer about the result waits for one that is being made, and for the user to finish talking. Gemini can take a call back, and that stops the tool. VoiceChatDemo has a button for an MCP server
 - [x] **MCP tools in a real voice chat** (2027-01-02) — the user tried it in VoiceChatDemo, and it worked
-- [ ] **Talk while an MCP tool is at work, with each provider** — not confirmed for OpenAI, Grok and Gemini separately
-- [ ] **MCP client: what is left** — resources and prompts
 - [x] **MCP servers as programs on macOS and Linux** (2027-01-02) — `MCP.Client.Process` uses the DPM package VSoft.Process on every system. The same tests pass on Windows, a Mac and Ubuntu. Its line output cuts lines at 1 MB, so ours splits the bytes itself
 - [x] **Our own MCP servers on macOS and Linux** (2027-01-02) — `MCP.BaseService` and `MCP.MethodProcessor` no longer use FMX, and WeatherMCPService has the Mac and Linux platforms. Run on a Mac and Ubuntu, started by our own client. The weather itself was only asked for with a made-up key there
 - [x] **DosCommand replaced by VSoft.Process in ChatGPTAction** (2027-01-02) — the output of FixInsight was lost before, as its event was not connected
-- [ ] **Try the MCP server with an AI application** that uses revision 2026-07-28 — so far only requests written for the tests
 - [x] **Live speech to text component** (2027-01-01) — `TIntelligenceLiveSpeechToText` with Deepgram, AssemblyAI and Rev AI, in the voice chat package, and `LiveSpeechDemo`. The recognition classes share one socket class (`uWebSocketSpeechRecognition.pas`) and report partial text. Their queue has no limit any more: a slow connection could block the microphone and hang the program when it closed
 - [x] **Live speech to text with the real services** (2027-01-01) — the user talked to Deepgram, AssemblyAI and Rev AI in `LiveSpeechDemo`, and all three worked
 - [x] **VoiceRecognition on the reworked classes** (2027-01-01) — the user tried it live, and Deepgram, AssemblyAI and Rev AI all worked
 - [x] **Live speech and voice chat in FMX** (2027-01-02) — both components now work in VCL and FMX on Windows, and on macOS and iOS. The connection is the system's own WebSocket client (`Libs/WebSocket/uWebSocketClient.pas`: WinHTTP, NSURLSession) instead of ICS, which only the tests still need. Sound is behind `Libs/Audio/uSoundSystem.pas`. `VoiceDemoFMX` shows both
 - [x] **The new connection with the real services** (2027-01-02) — the user tried both tabs of `VoiceDemoFMX` on Windows, and both worked
-- [ ] **Try the VCL voice programs on the new connection** — VoiceRecognition, VoiceChatDemo and LiveSpeechDemo use it now as well
-- [ ] **Try the microphone and echo removal on a Mac and an iPhone** — the Mac used for testing has no microphone. The speakers and the connection were tested there and in the iOS simulator
-- [ ] **Android for live speech and voice chat** — needs a WebSocket client and sound units; Start says that it is not supported yet
 - [x] **OpenAI for live speech to text** (2027-01-02) — `uOpenAI.SpeechToText.pas`, with `gpt-live-transcribe` and `gpt-realtime-whisper`. OpenAI does not look for pauses, so the class does, and then asks for the final text. `OnStarted` now waits until a service has accepted the settings
 - [x] **OpenAI live speech to text with the real service** (2027-01-02) — the user tried it in `VoiceDemoFMX`, and it worked
 - [x] **OpenAI in the speech recognition menu of VoiceRecognition** (2027-01-02) — silence that is left when listening stops is no longer sent off to be written down, as a model may make up words for it
 - [x] **OpenAI in VoiceRecognition with the real service** (2027-01-02) — the user tried it, and it worked
-- [ ] **Close VoiceRecognition in the middle of a conversation** — not confirmed live since the fix
-- [ ] **Try `Language` of `TIntelligenceLiveSpeechToText` live** — only the request that it makes is tested, offline
-- [ ] **Azure voice chat: testing needed** — `TAzureVoiceChat` follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource. Needs a voice model deployment, such as `gpt-realtime-2.1`. Check that a conversation works, that interrupting works, and that the default `whisper-1` writes down what the user says without a deployment of its own
 
-## High Priority: Ollama / local models (done 2026-08-29)
+### Ollama / local models (done 2026-08-29)
 
 - [x] **`uEmbeddings.Ollama.pas` fixed** — configurable `Endpoint` (default localhost:11434), unconditional proxy removed, `Model` property honoured, response leak fixed; Embeddings demo reads the `OllamaEndpoint` setting
 - [x] **Ollama LLM chat provider added** — `Libs/LLM/uLLM.Ollama.pas`, a ~60-line `TOpenAICompatibleLLM` subclass (chat, tools, model listing and SSE streaming inherited); test fixture skips unless the `OllamaEndpoint` setting is configured
 - [x] `uRevAI.SpeechToText.pas` unconditional debug proxy removed
 - [x] **SpeechToText units fixed for ICS 9.6+** — `WSConnect` now takes the URL argument in AssemblyAI/DeepGram/RevAI; VoiceRecognition builds again
-
----
-
-## Medium Priority
 
 ### Testing (infrastructure fixed 2026-08-29)
 
@@ -132,23 +196,13 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] Duplicate fixture class renamed: `Test.ImageGen.OpenAI.pas` now declares `TOpenAIImageGenTests`
 - [x] Dead `DisableSpecificTests` machinery removed from `TestAI.dpr` (with its FMX.Types dependency); DeepSeek vision suppression collapsed to `DefaultVisionModel = ''` + the base test's skip
 - [x] Mistral test pins updated off legacy `mistral-medium` → `mistral-small-latest` / `pixtral-12b-latest`
-- [ ] Register a self-hosted runner (or a build box) so the workflow actually executes
-- [ ] Commit `Tests/Test.LLM.OpenAI.Responses.pas` — the best test unit in the repo is untracked
 - [x] **Offline unit tests added** (2026-08-29, `Tests/Test.Offline.pas`, 14 tests): `TSSEParserStream` (frame splitting, UTF-8 across chunk boundaries, CRLF, comments, event names, multi-line data, flush), `TFunctionRegistry` (JSON shape, invocation with string-encoded arguments, unregistered-function raises via the suite's first `Assert.WillRaise`), and `BuildSchemaJSON` (Boolean/Int64 types present, strict-mode `additionalProperties`/`required`)
 - [x] **MCP offline tests** (2026-08-29, `Tests/Test.MCP.pas`, 7 tests through `ProcessRequest` with no transport): protocol negotiation both ways, `tools/list`, `resources/read` (description fallback + `-32002` for unknown URIs), `prompts/get` (`{variable}` substitution + error path)
-- [ ] Still untested offline: `PasDantic.Validator` direct
-- [ ] Add a mock/replay transport via the existing `OnRESTClientCreated` hook (`uLLM.pas`) so function-calling/parsing tests can run offline
 - [x] **ApiKeyStore round-trip tests** (2026-08-29) — encrypted key + setting round-trips through the platform store with throwaway names
 - [x] **ApiKeyStore on every platform** (2027-01-01): compiles with Delphi 12 and 13 for all nine platforms. Saved in one process and read in another on Windows, macOS (arm64 and x64), the iOS simulator and Ubuntu. Linux had no store, Android did not compile, and iOS did not compile with Delphi 13
 - [x] **Keys encrypted on Linux** (2027-01-01): AES-256-GCM, with a secret from the desktop keyring or a passphrase. Both were run on Ubuntu 26.04 and on 24.04 in WSL, with GNOME Keyring
 - [x] **Keys locked to the user and the computer** (2027-01-01): Windows encrypts for the user instead of the whole computer, and converts older keys. Linux uses systemd 256 or later when it is there, run on Ubuntu 26.04
 - [x] **macOS key store with several programs** (2027-01-01): a save no longer removes keys that another program saved, and a keychain that cannot be read raises an error instead of looking empty. Run on macOS with two programs at once
-- [ ] Click Deny in the macOS keychain prompt, and start ImageGenerationFMX and DescribePicture after that
-- [ ] Run the Linux keyring part with KWallet
-- [ ] Run ApiKeyStore on a real Android device or emulator, and on a real iPhone
-- [ ] Add tests for untested providers (X.AI, OpenRouter, HuggingFace, Replicate) and untested subsystems (STT ×11, TTS ×12, Embeddings ×4)
-- [ ] Error-path tests: nothing asserts `ELLMException.StatusCode`; no `Assert.WillRaise` in Tests/
-- [ ] Test `TBaseLLM.Completion` and `TBaseImageGeneration.Generate` (currently zero coverage)
 
 ### Streaming (integrated into the base class 2026-08-29)
 
@@ -160,7 +214,6 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **Tool-call delta streaming** (2026-08-29) — `TOpenAICompatibleLLM.ChatCompletionStream` accumulates tool-call fragments (id/name once, arguments in pieces), invokes the functions, replays the assistant turn and streams the continuation, guarded by `MaxToolCallDepth`. **Live-verified on OpenAI and Groq**; a `Chat_Streaming_Function_Test` runs in every LLM fixture
 - [x] **Anthropic and Gemini streamed tool loops** (2026-08-29) — Anthropic accumulates `tool_use` blocks from `content_block_start` + `input_json_delta` fragments (a forced structured-output tool's JSON streams as content chunks); Gemini captures whole `functionCall` parts including the `thoughtSignature`. Both invoke, replay and stream the continuation. **Live-verified on both**
 - [x] **Gemini and Mistral streaming** (2026-08-29) — Gemini streams via `streamGenerateContent?alt=sse`; Mistral gained streaming by becoming a `TOpenAICompatibleLLM` subclass. Both **live-verified** (Azure also inherits streaming from its conversion)
-- [ ] `DelphiIdeProxy` cannot pass `stream:true` through (buffers whole response)
 
 ### Structured outputs (partially landed)
 
@@ -171,12 +224,9 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 ### `TChatSettings` / `TChatResponse` contract
 
 - [x] **`TChatSettings.Initialize` zero-fills every field** (2026-08-29) — a record with a custom `Initialize` operator gets no automatic zero-fill, so bare locals carried stack garbage in `temperature`/`top_p`/`top_k`/etc., which Gemini's `> 0` guards then sent to the API (live 400 on `topK` with a denormal double, seen in StructuredOutputDemo). Fixed, `topK` now sent as an integer, and a regression test pins the contract
-
 - [x] **Chat settings are sent or reported** (2026-12-28) — every provider sends the settings it documents, and logs the ones it does not take with the reason (`TBaseLLM.SettingProblem`). `Stop` and the penalties are now on `TIntelligenceChat.Settings`. `temperature` is -1 when not set, so 0 can be sent. Covered by `Tests/Test.ChatSettings.pas`; the rules for OpenAI, Gemini and Grok models follow what the live services answered, and Anthropic (claude-opus-5) was checked on 2027-01-01. Mistral (subscription), Hugging Face (no key) and Azure (no deployment) could not be tried
 - [x] **Responses providers keep nothing unless asked** (2026-12-28) — `store` is always sent, and is false unless `Store` or `ServerSideHistory` is on. Function calling then sends the whole conversation back, with the encrypted reasoning, instead of `previous_response_id`. Checked live with OpenAI and Grok: the responses cannot be retrieved afterwards. Code that uses `TBaseLLM` directly and follows on from `Log_Id` has to set `store` on the first request
-- [ ] `TChatResponse.Tool_Calls` declared (`uLLM.pas:113`) but never populated by any provider
 - [x] **Token use and cost** (2026-12-28) — every provider fills `TChatResponse.Usage` the same way, added up over all rounds of function calls; `TIntelligenceChat` has `TotalUsage`, and `TryGetCost` / `TryGetTotalCost` from `TIntelligenceConnection.Prices` or the charge that OpenRouter and xAI report. Covered by `Tests/Test.TokenUsage.pas`. Live-checked 2026-12-28 with function calls, streamed and not: OpenAI, OpenAIResponses, Anthropic, Gemini, Groq, XAI, XAIResponses, OpenRouter, DeepSeek. Not yet: Mistral (needs a subscription), Azure, Hugging Face, Ollama, and cache writes on any provider
-- [ ] Remove dead `TPrompt` class (`uLLM.pas:125-137`)
 
 ### Function calling
 
@@ -196,77 +246,42 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **Retries, cancelling and time limits for speech** (2027-01-01) — text to speech and speech to text descend from `TAIService` in `uAIRequest.pas`, like images. `Cancel` and `OnCancelled` on both components; cancelling or freeing the component also stops speech that is playing. Long recordings get five minutes with OpenAI, not one; the others two minutes, not half a one. Not covered: Amazon Polly (its requests go through the AWS SDK), the Windows voices, and Google's token request. Covered by `Tests/Test.SpeechRequests.pas`, with pretend servers only
 - [x] **Retries, cancelling and time limits for embeddings and lists of models** (2027-01-01) — `TEmbeddingService` descends from `TAIService`, and the three providers share one request (`RequestEmbeddings`). `Cancel` and `OnCancelled` on `TIntelligenceEmbeddings`. `TIntelligenceConnection.ListModels` lists models in the background, with `CancelListModels`. A list that fails now raises with the OpenAI-compatible providers and Replicate, where it was empty before, and a list that stops half way is not kept. Covered by `Tests/Test.EmbeddingRequests.pas`, with pretend servers only
 - [x] **Live check of speech, embeddings, images and lists of models** (2027-01-01) — one short request of each kind, and one cancelled part way, which stopped within about 0.1 s. Embeddings: OpenAI, Azure. Speech: OpenAI both ways, ElevenLabs. Image: one with OpenAI, not cancelled. Lists: all but Hugging Face (no key) and Ollama (not running). `OpenAIResponses` has a fixed list, so there is nothing to cancel
-- [ ] Microsoft speech refuses the stored key (401), so it is not checked live. See whether the key is still valid and the speech resource is in `australiaeast`; otherwise set `Region`. Retries and time limits were not met in the live check of 2027-01-01, only with pretend servers
-- [ ] Retries for the other services (embeddings, images, speech) and for listing models; an overload that Anthropic reports inside a stream that has already started
 - [x] Configurable timeout (2027-01-01) — `TIntelligenceConnection.TimeLimit`; see "Cancelling and time limits"
-- [ ] Null-check JSON access: unguarded `GetValue<...>('usage')` in OpenAI/Anthropic, `Items[0]` without count check in OpenAI (:181), unguarded `model`/`finish_reason` in Mistral (:251-252)
 - [x] **Async surface** (2026-08-30) — the `TIntelligence*` component layer (below) runs requests on `TTask` with events marshalled to the main thread via `TThread.Queue`; sync mode (`Asynchronous := False` / `Ask` / `EmbedSync`) remains for console use. `TBaseLLM` itself stays synchronous by design (the components own the threading)
 
 ### FMX Log dependency (partially fixed)
 
 - [x] `uLLM.Functions.pas` — fixed, now uses `OnLog` callback
-- [ ] Same fix needed in: `PasDantic.Validator.pas:10,58` (drags FMX into the console test runner!), `uEmbeddings.Ollama.pas:12`, `uRevAI`/`uDeepGram`/`uAssemblyAI` STT units. Kastri's `DW.OSLog` is already vendored as a drop-in
-
----
-
-## Lower Priority
 
 ### Architecture refactors
 
 - [x] **`TOpenAICompatibleLLM` extracted** (2026-08-29) — new `Libs/LLM/uLLM.OpenAICompatible.pas` holds the REST plumbing, request body, tool loop, response parsing, error handling and model listing once, with virtual knobs (`BaseURL`, `DefaultModel`, `ErrorClass`, resources, `MaxTokensParamName`, `SupportsStoreParam`, `UseStrictFunctionSchema`). OpenAI/Groq/X.AI/OpenRouter/DeepSeek/HuggingFace are now ~50-line subclasses: 2,416 lines → 701 (**−1,715 lines**). The redundant `TDeepSeekFunctionRegistry` is gone (base registry already parses string-encoded `arguments`), and the function registry's `OnLog` is now wired to the LLM's `Log`. Added to all 12 consuming `.dpr` files; 11 build clean + 55/55 tests green (VoiceRecognition fails on a pre-existing ICS/AssemblyAI-v3 work-in-progress unrelated to this)
 - [x] **Azure and Mistral folded into `TOpenAICompatibleLLM`** (2026-08-29) — Mistral is a thin subclass (its wire format matches the base, including string-encoded tool arguments; custom registry/message classes deleted; **function calling live-verified**); Azure overrides the REST setup (deployment URL, `api-key` header, api-version query) plus a new `ConfigureStreamRequest` hook, keeping its model DTOs. Both gain SSE streaming — Mistral's **live-verified**
 - [x] **Provider factory** (2026-08-30) — `TIntelligenceProviders` registry (`Libs/Intelligence/Intelligence.Providers.pas`) maps provider name → factory closure + metadata (key name, default models, capabilities, param definitions); all 11 chat providers + 3 embedding providers registered in `Intelligence.Providers.Builtin.pas`. Demos can drop their `case ProviderIndex of` blocks
-- [ ] Unify the three unrelated log callback types (`TOnLog`, `TFunctionLogProc`, `TAgentLogProc`) — partially improved: function-registry logs now flow into `TBaseLLM.OnLog` for OpenAI-family providers
 
 ### Vision / audio
 
 - [x] Anthropic vision: picture links are sent as links
 - [x] Gemini vision: picture links are sent as links
-- [ ] Gemini: no Files API for large media
 - [x] **PDF and other documents** (2026-12-27) — `TChatVisionMessage.AddDocumentFile/Stream/URL` and `TIntelligenceChat.AddUserDocument`; each provider says what it takes through `TBaseLLM.DocumentProblem`. Plain text files go to every provider as text. Covered by `Tests/Test.Documents.pas`
-- [ ] **Documents: more testing needed** — a PDF file was read correctly by OpenAI (chat and Responses), Anthropic, Gemini and DeepSeek on 2026-12-27. Mistral (needs a subscription) and OpenRouter (needs $0.50 of credit for files) refused the request because of the account. Office files and web addresses have not been tried live
 - [x] **Grok and Azure through the Responses API** (2026-12-27) — providers `XAIResponses` and `AzureResponses` (`TXAIResponses`, `TAzureResponses`), both based on `TOpenAIResponses`. They read PDF files and store history on the server. Grok checked live: chat, streaming, function calling, structured output, stored history and PDF files. Covered by `Tests/Test.ResponsesProviders.pas`
-- [ ] **AzureResponses: testing needed** — follows Microsoft's documentation and passes the offline tests, but has not been tried with a real Azure resource
-- [ ] xAI calls chat completions deprecated, with no shutdown date. `XAI` still uses it; consider pointing it at `TXAIResponses`
 - [x] **Each chat has its own functions** (2026-12-28) — `TIntelligenceChat` components that share a connection no longer clash over function names, see each other's functions, or share a `MaxToolCallDepth`, and a freed chat leaves nothing behind. `TBaseLLM.RunWithFunctions` does the same for code that uses the LLM directly. Covered by `Tests/Test.ChatFunctions.pas`
-- [ ] Audio in/out at the LLM layer entirely absent (README matrix column is honest); no bridge from TTS/STT hierarchies to `TBaseLLM`
 
 ### MCP
 
 - [x] **`resources/read` and `prompts/get` implemented** (2026-08-29) — generic handlers over the JSON resource/prompt arrays with an overridable `ReadResourceContent` hook (default serves local files referenced by `url`); `prompts/get` substitutes `{variable}` placeholders from `arguments`
-- [ ] SSE/HTTP transport (stdio-only today); sampling; server-initiated notifications (`listChanged` hardcoded False)
 
 ### Half-finished newer projects
 
 - [x] **Agent/** (2026-08-29) — `grep_files`/`glob_files`/`web_fetch`/`manage_tasks` now registered (10 working tools); system prompt updated. `spawn_agent`/`schedule_task` stay unregistered until their `OnSpawnAgent`/`OnScheduleTask` backends are wired (open)
 - [x] **DelphiIdeProxy** (2026-08-29) — `/v1/models` works (GET carries no body), `ResponseBody` nil-initialised, missing Authorization header no longer range-errors, missing `SystemMsg.txt` no longer 500s. Streaming pass-through still open
 - [x] **DescribePicture model menu wired** (2026-08-29) — items get `OnClick`, selection is check-marked and persisted to the ini, and the describe action uses the selected model. Still OpenAI-only (open)
-- [ ] **DelphiAITool** — abandoned scratch (leftover `ShowMessage('Intercepted')`, dummy `asdf.pas` message, frees a form it doesn't own); finish or delete
-- [ ] **ModelLister** — duplicates LLMLister for one provider; fold into LLMLister or delete
 
 ### Repo hygiene
 
 - [x] `.gitignore` bare-name overhaul (2026-08-29)
-- [ ] Delete `MCP.old/` (59 MB), `MCP - Copy/`, `MCP.zip` (17 MB) from the working tree (now ignored)
-- [ ] Stop tracking churning binaries: `VoiceRecognition/chats.mdb`, `ChatGPTAction/alarms.mdb`, the three modified `.res` files
-- [ ] Fix groupproj files: both reference projects outside the repo (`..\..\DelphiCMSEngine`, `Z:\Projects\...`) so neither opens on a clean clone; `Tests\TestAI.dproj` is in neither group; `Perth-2025-08.groupproj` is untracked
-- [ ] Commit or triage the 58 modified-uncommitted files — the tree has drifted far from HEAD
-- [ ] Remove absolute local paths from demos (`D:\Programming\...` in Embeddings/Translate; `C:\Users\geoff\Pictures\...` ×8 in TestAPIs)
-- [ ] Fixed OAuth redirect ports (7777/7779) collide if two Google demos run at once
 
-### New provider / feature ideas (unchanged)
-
-- [ ] Cohere, Together AI, AWS Bedrock (SDK already vendored)
-- [ ] Token counting / cost tracking / response caching / conversation manager
-
----
-
-## Intelligence component layer (new 2026-08-30)
-
-FireDAC-style non-visual components in `Libs/Intelligence/` — a `TIntelligenceConnection` that can be
-any registered provider, with `TIntelligenceChat` / `TIntelligenceEmbeddings` clients that stay fully
-provider-agnostic. API keys are **only** resolved from the encrypted `ApiKeyStore` (never stored in
-`Params`/DFM). Async by default with events on the main thread; sync path for console apps.
+### Intelligence component layer (new 2026-08-30)
 
 - [x] Registry + built-in provider table (11 chat / 3 embedding providers, capabilities, param defs with ApiKeyStore-setting fallbacks)
 - [x] `TIntelligenceConnection` — `Provider`/`Params`/`ApiKeyName`/`Connected`, lazy `Open`, `GetModels`, `CreateEmbeddingService`, busy-guarded `Close`
@@ -281,30 +296,6 @@ provider-agnostic. API keys are **only** resolved from the encrypted `ApiKeyStor
 - [x] **Server-side history + conversation forking** (2026-08-30) — new `OpenAIResponses` provider (Responses API, same `chatgpt_apikey`); `TIntelligenceChat.ServerSideHistory` stores the conversation at OpenAI and transmits ONLY the newest turn per request (chained via `TChatSettings.PreviousResponseID` → `previous_response_id`; the new response id returns in `Log_Id` and is exposed as `TIntelligenceChat.ConversationHandle`). Assigning one chat's handle to another **forks** the stored context - any number of sessions chain off the same seed without retransmitting it, and the shared prefix hits OpenAI's prompt cache. Handle state is per-chat (many chats can share one connection). Capability-gated via `TBaseLLM.SupportsServerSideHistory`; other providers fall back to full history. 3 offline tests + live-verified incl. a real fork (suite 157 green)
 - [x] **`OpenAIResponses` SSE streaming** (2026-08-30) — `TOpenAIResponses.ChatCompletionStream` runs `TOpenAIResponsesStream` (output_text deltas → chunks; usage/model/response id from the completed event, so `ConversationHandle` chaining works while streaming; error events raise). Single-chunk fallback while functions are registered (tool loop needs whole responses). **Live-verified**: multiple chunks concatenate to the final content
 - [x] **Demos migrated onto the components** (2026-08-31) — StructuredOutputDemo (provider table + `CreateLLM` case gone; now async and shows the parsed object), LLMLister (nine provider blocks → one loop over `ChatProviderNames`), Embeddings (`EmbedSync`, provider now a one-line change), Weather (47-line `TTask`/`TThread.Queue` block → `Send` + main-thread events). All build and launch
-- [ ] Remaining demos deliberately unconverted: **TestAPIs** exercises each provider's own API surface on purpose (33 construction sites); DelphiChatGPT / DescribePicture / StreamingTest / VoiceRecognition are single-provider and gain little (StreamingTest is also the one place the raw `ChatCompletionStream` API is demonstrated)
 - [x] **Packages build on Delphi 11, 12 and 13** (2026-08-31) — `{$LIBSUFFIX AUTO}` names them 280/290/370 so all coexist. Delphi 12 needed no source change; Delphi 11 needed a workaround for compiler bug **C24524** (an anonymous method cannot capture a custom managed record, i.e. `TChatSettings` with its `class operator Initialize`) — `DoExecute` now keeps the settings on a `TChatRequestState` object and captures that reference. PasDantic also needed a guard: `TRttiField.IsReadable` is Delphi 12+. **Delphi 11 cannot build a Win64 *design* package** (32-bit IDE, no Win64 designide) — install the Win32 one there
-- [ ] Install `dclIntelligenceComponents.bpl` in the IDE (user step) to see the palette page "Intelligence"
 - [x] **Speech components + cross-platform playback** (2026-08-31) — `TIntelligenceTextToSpeech` (Voice/AutoPlay/SaveToFile, `Speak` async with `OnSpeech`+`OnFinishedPlaying`, `SpeakSync`, `GetVoices`) and `TIntelligenceSpeechToText` (`Transcribe`/`TranscribeSync`, `IsFileSupported`, `GetSupportedFormats`). Providers: OpenAI (TTS + Whisper STT), ElevenLabs (TTS), MicrosoftSpeech (TTS + STT, Region param). New `Libs/Audio/uAudioPlayer.pas` gives pluggable playback — Windows MCI by default (winmm only: no DirectShow, VCL or FMX) with `uAudioPlayer.FMX` as an opt-in `FMX.Media` player for macOS/iOS/Android. **`uTTS.pas` no longer depends on DirectShow/ActiveX** and the three TTS provider units lost an unused `Vcl.Controls`, so the runtime package stays framework-neutral. 9 offline tests + a live TTS→STT round trip (suite 169 green); playback verified against a generated WAV
 - [x] Real-time/streaming STT (`uBaseSpeechRecognition` websocket providers: AssemblyAI/Deepgram/RevAI) is wrapped by `TIntelligenceLiveSpeechToText` (2027-01-01)
-
-## Architecture Strengths (Keep Doing)
-
-- Clean abstract base class pattern (`TBaseLLM`, `TBaseTextToSpeech`, etc.)
-- `ApiKeyStore` with platform-specific encryption — now comprehensively adopted, zero keys in tracked source
-- `NotifyRESTClientCreated` hook pattern (also the ready-made seam for a test mock transport)
-- RTTI-based function registry with attributes
-- The OpenAI Responses implementation and its offline serialization tests — the quality bar the rest of the suite should meet
-- PasDantic validation framework
-- `LLMLister`'s `TTask.Run` + `TThread.Queue` threading discipline — the pattern the other demos should copy
-
----
-
-## Suggested Priority Order
-
-1. Rotate the exposed Replicate token (and any legacy exposed keys)
-2. Fix the six memory/logging/threading bugs (Anthropic double-free, Gemini leaks, shadowed `OnLog`, recursion cap, Weather threading, Mistral errors)
-3. Replace the four dead default models; centralize defaults
-4. Re-enable `RequireLiveTests` + missing-key skips; real assertions; `FailsOnNoAsserts := True`; offline CI
-5. Extract `TOpenAICompatibleLLM`; fold streaming into the base class (OpenAI, then Anthropic)
-6. Remove PaLM + legacy `Completion()` + Assistants; add Ollama chat provider
-7. Anthropic + Gemini structured outputs; MCP `resources/read`/`prompts/get`
