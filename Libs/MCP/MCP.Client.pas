@@ -68,6 +68,9 @@ type
     function AcceptTool(const ATool: TMCPTool; out AReason: string): Boolean; virtual;
     // True when silence only means that the server is slow
     function AlwaysAnswers: Boolean; virtual;
+    // Follows ERROR_SIGN_IN. Has the user sign in and waits for it; raises when
+    // nothing comes of it. AStop tells when to give up.
+    procedure SignIn(const AStop: TFunc<Boolean>); virtual;
     // These fire in a thread of the transport
     property OnMessage: TProc<string> read FOnMessage write FOnMessage;
     // The server ended the connection; not after Close
@@ -133,6 +136,10 @@ type
     // Owns AParams. The caller owns the reply.
     function RequestOnce(const AMethod: string; AParams: TJSONObject): TJSONObject;
     // The same, in a new session when the server has ended the old one
+    function RequestInSession(const AMethod: string; AParams: TJSONObject): TJSONObject;
+    // Does AWork, and again after the user has signed in when that is needed
+    procedure WithSignIn(const AWork: TProc);
+    // The same as RequestInSession, with a sign-in
     function Request(const AMethod: string; AParams: TJSONObject): TJSONObject;
   public
     // Owns ATransport. The name and version are those of your program; the
@@ -172,6 +179,8 @@ const
   ERROR_NO_ANSWER = 1;
   // From a transport: the server no longer knows us, and did not do the request
   ERROR_SESSION_ENDED = 2;
+  // From a transport: the user has to sign in first. See SignIn.
+  ERROR_SIGN_IN = 3;
 
 implementation
 
@@ -218,6 +227,11 @@ end;
 procedure TMCPTransport.UseVersion(const AVersion: string);
 begin
   // Most do not care
+end;
+
+procedure TMCPTransport.SignIn(const AStop: TFunc<Boolean>);
+begin
+  raise EMCPError.Create('Signing in is not possible over this connection');
 end;
 
 procedure TMCPTransport.ForgetSession;
@@ -507,7 +521,68 @@ begin
     raise EMCPError.CreateFmt('The MCP server sent an unknown kind of result: %s', [LType]);
 end;
 
+procedure TMCPClient.WithSignIn(const AWork: TProc);
+const
+  // The second time is for a server that turns out to want more permissions
+  MAX_SIGN_INS = 2;
+var
+  I: Integer;
+
+  procedure CheckClosing;
+  begin
+    FLock.Enter;
+    try
+      if FClosing then
+        RaiseEnded;
+    finally
+      FLock.Leave;
+    end;
+  end;
+
+begin
+  for I := 0 to MAX_SIGN_INS do
+  begin
+    try
+      AWork();
+      Exit;
+    except
+      on E: EMCPError do
+        if (E.Code <> ERROR_SIGN_IN) or (I = MAX_SIGN_INS) then
+          raise;
+    end;
+    CheckClosing;
+    try
+      FTransport.SignIn(
+        function: Boolean
+        begin
+          Result := FClosing;
+        end);
+    except
+      CheckClosing; // says so better
+      raise;
+    end;
+    CheckClosing;
+  end;
+end;
+
 function TMCPClient.Request(const AMethod: string; AParams: TJSONObject): TJSONObject;
+var
+  LReply: TJSONObject;
+begin
+  LReply := nil;
+  try
+    WithSignIn(
+      procedure
+      begin
+        LReply := RequestInSession(AMethod, AParams.Clone as TJSONObject);
+      end);
+  finally
+    AParams.Free;
+  end;
+  Result := LReply;
+end;
+
+function TMCPClient.RequestInSession(const AMethod: string; AParams: TJSONObject): TJSONObject;
 var
   LCopy: TJSONObject;
   LCount: Integer;
@@ -650,7 +725,11 @@ end;
 
 procedure TMCPClient.Open;
 begin
-  DoOpen(False);
+  WithSignIn(
+    procedure
+    begin
+      DoOpen(False);
+    end);
 end;
 
 // ANewSession: over the connection that there is
@@ -717,7 +796,7 @@ begin
           LCode := 0;
           if Assigned(LProbe.Reply) and LProbe.Reply.TryGetValue<TJSONObject>('error', LError) then
             LCode := LError.GetValue<Integer>('code', 0);
-          if (LCode = ERROR_NO_ANSWER) or (LCode = ERROR_HEADER_MISMATCH) or (LCode = ERROR_MISSING_CAPABILITY) then
+          if (LCode = ERROR_NO_ANSWER) or (LCode = ERROR_SIGN_IN) or (LCode = ERROR_HEADER_MISMATCH) or (LCode = ERROR_MISSING_CAPABILITY) then
             ResultOf(LProbe.Reply) // raises it
           else if LCode = ERROR_UNSUPPORTED_VERSION then
           begin

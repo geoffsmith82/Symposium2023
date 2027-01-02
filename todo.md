@@ -83,7 +83,9 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **MCP client live** (2027-01-02) — works in IntelligenceDemo with OpenAI and the weather server. One 403 from the weather service did not come back
 - [x] **MCP servers on the web** (2027-01-02) — set `URL` of `TIntelligenceMCPServer`. Tested live with Microsoft Learn, DeepWiki, Cloudflare and Hugging Face in both revisions, from Windows; the first two also from a Mac, DeepWiki also from Ubuntu. Android and iOS only compile
 - [ ] **Try the MCP client with a program that somebody else wrote** (needs Node.js or uv)
-- [ ] **Sign in to MCP servers through the browser (OAuth)** — many hosted services accept nothing else
+- [x] **Sign in to MCP servers through the browser (OAuth)** (2027-01-02) — `SignIn` of `TIntelligenceMCPServer`, `MCP.Client.OAuth.pas`. Tested against a server in the tests, on Windows, macOS and Ubuntu. With 12 real services (Linear, Notion, GitHub, ...) only checked up to the page where the user signs in
+- [x] **Sign in to a real MCP service** (2027-01-02) — works in IntelligenceDemo on Windows
+- [ ] **MCP sign-in on the other platforms** — opening the browser on macOS and Linux, and iOS and Android as a whole
 - [x] **Cancelling on Linux** (2027-01-02) — Delphi's `IHTTPRequest.Cancel` frees the curl handle while it is in use, and chats, images, speech and embeddings hung. Curl now asks whether to stop (`uAIRequest`, and its own version in `MCP.Client.Http`), which takes up to a second. The cancel, image, speech, embedding and retry tests pass on Ubuntu
 - [ ] **Google speech recognition on other platforms** — `uSTT.Google` opens the browser with `ShellExecute`, so it only compiles for Windows
 - [ ] **MCP client: what is left** — resources and prompts, starting a program on macOS and Linux

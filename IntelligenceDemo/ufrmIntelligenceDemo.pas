@@ -47,6 +47,7 @@ type
     pmMCPServer: TPopupMenu;
     miMCPProgram: TMenuItem;
     miMCPWeb: TMenuItem;
+    miMCPSignOut: TMenuItem;
     procedure FormCreate(Sender: TObject);
     procedure cboProviderChange(Sender: TObject);
     procedure chkStreamingClick(Sender: TObject);
@@ -60,6 +61,8 @@ type
     procedure btnMCPClick(Sender: TObject);
     procedure miMCPProgramClick(Sender: TObject);
     procedure miMCPWebClick(Sender: TObject);
+    procedure miMCPSignOutClick(Sender: TObject);
+    procedure IntelligenceMCPServer1OpenBrowser(Sender: TObject; const AURL: string; var AHandled: Boolean);
     procedure IntelligenceMCPServer1Opened(Sender: TObject);
     procedure IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);
     procedure IntelligenceMCPServer1ApproveCall(Sender: TObject; const ATool: TMCPTool;
@@ -99,6 +102,14 @@ begin
     statBar.SimpleText := 'The MCP server is closed';
     Exit;
   end;
+  if IntelligenceMCPServer1.Opening then // the user may not want to sign in after all
+  begin
+    IntelligenceMCPServer1.Close;
+    btnMCP.Caption := 'MCP server...';
+    statBar.SimpleText := 'The MCP server was not opened';
+    Exit;
+  end;
+  miMCPSignOut.Visible := (IntelligenceMCPServer1.URL <> '') and IntelligenceMCPServer1.IsSignedIn;
   LPoint := btnMCP.ClientToScreen(Point(0, btnMCP.Height));
   pmMCPServer.Popup(LPoint.X, LPoint.Y);
 end;
@@ -119,31 +130,40 @@ var
   LValues: TArray<string>;
 begin
   LValues := ['https://learn.microsoft.com/api/mcp', ''];
-  if not InputQuery('MCP server on the web', ['Address:', 'Name of its key under Keys (may be empty):'], LValues) then
+  if not InputQuery('MCP server on the web', ['Address:', 'Name of its key under Keys (empty: none, or sign in with the browser):'], LValues) then
     Exit;
   IntelligenceMCPServer1.Command := '';
   IntelligenceMCPServer1.URL := LValues[0];
   IntelligenceMCPServer1.TokenKey := LValues[1];
+  IntelligenceMCPServer1.SignIn := LValues[1] = '';
+  IntelligenceMCPServer1.OnOpenBrowser := IntelligenceMCPServer1OpenBrowser;
   OpenMCPServer;
+end;
+
+// The component opens the browser itself
+procedure TfrmIntelligenceDemo.IntelligenceMCPServer1OpenBrowser(Sender: TObject; const AURL: string;
+  var AHandled: Boolean);
+begin
+  statBar.SimpleText := 'Sign in to the MCP server in your browser...';
+end;
+
+procedure TfrmIntelligenceDemo.miMCPSignOutClick(Sender: TObject);
+begin
+  IntelligenceMCPServer1.SignOut;
+  statBar.SimpleText := 'You are signed out of ' + IntelligenceMCPServer1.URL;
 end;
 
 procedure TfrmIntelligenceDemo.OpenMCPServer;
 begin
   statBar.SimpleText := 'Starting the MCP server...';
-  btnMCP.Enabled := False;
-  try
-    IntelligenceMCPServer1.OpenInBackground;
-  except
-    btnMCP.Enabled := True;
-    raise;
-  end;
+  IntelligenceMCPServer1.OpenInBackground;
+  btnMCP.Caption := 'Cancel';
 end;
 
 procedure TfrmIntelligenceDemo.IntelligenceMCPServer1Opened(Sender: TObject);
 var
   LTool: TMCPTool;
 begin
-  btnMCP.Enabled := True;
   btnMCP.Caption := 'Close server';
   AppendText(Format('[%s is open, revision %s. Its tools:]' + sLineBreak,
     [IntelligenceMCPServer1.ServerName, IntelligenceMCPServer1.ProtocolVersion]));
@@ -155,7 +175,7 @@ end;
 
 procedure TfrmIntelligenceDemo.IntelligenceMCPServer1Error(Sender: TObject; AException: Exception);
 begin
-  btnMCP.Enabled := True;
+  btnMCP.Caption := 'MCP server...';
   AppendText('[error] ' + AException.Message + sLineBreak + sLineBreak);
   statBar.SimpleText := 'The MCP server was not opened';
 end;

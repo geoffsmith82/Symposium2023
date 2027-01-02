@@ -9,7 +9,9 @@ unit Intelligence.MCP;
 //   MCPServer.Open;
 //   Chat.RegisterFunctions(MCPServer);
 //
-// For a server on the web, set URL instead of Command.
+// For a server on the web, set URL instead of Command. When it wants people to
+// sign in, set SignIn. Open then shows the browser if need be, so use
+// OpenInBackground to keep your program going in the meantime.
 //
 // The model decides which tools to call, and may be misled by what it reads. A
 // tool can change files or send data, so each call needs the approval of your
@@ -26,6 +28,7 @@ uses
   System.JSON,
   System.SyncObjs,
   MCP.Client,
+  MCP.Client.OAuth,
   uLLM.Functions,
   Intelligence.Types;
 
@@ -38,6 +41,9 @@ type
 
   TMCPApproveEvent = procedure(Sender: TObject; const ATool: TMCPTool; const AArguments: string;
     var AAllow: Boolean) of object;
+
+  // AHandled starts as False. Set it to True when you have shown AURL yourself.
+  TMCPOpenBrowserEvent = procedure(Sender: TObject; const AURL: string; var AHandled: Boolean) of object;
 
   TIntelligenceMCPServer = class;
 
@@ -68,6 +74,10 @@ type
     FOnLog: TIntelligenceLogEvent;
     FOnResolveApiKey: TIntelligenceResolveKeyEvent;
     FOnCreateTransport: TFunc<TMCPTransport>;
+    FSignIn: Boolean;
+    FClientId, FClientSecretKey, FScopes: string;
+    FRedirectPort: Word;
+    FOnOpenBrowser: TMCPOpenBrowserEvent;
     procedure SetHeaders(AValue: TStrings);
     procedure SetArguments(AValue: TStrings);
     procedure SetEnvironment(AValue: TStrings);
@@ -77,6 +87,8 @@ type
     function GetServerName: string;
     function GetInstructions: string;
     function StoredKey(const AName: string): string;
+    function SignInKey: string;
+    function NewSigner: TMCPSignIn;
     function NewTransport: TMCPTransport;
     function NewConnection: IMCPConnection;
     function RequireClient: TMCPClient;
@@ -103,6 +115,11 @@ type
     // object. Raises EMCPError when the server cannot do it; the tool's own
     // failure is in the result.
     function CallTool(const AName: string; const AArguments: string = ''): TMCPToolResult;
+    // Forgets that the user has signed in to the server at URL, and closes it.
+    // The server is not told: to take back the permission, use its website.
+    procedure SignOut;
+    // True when there is something to go on without asking the user
+    function IsSignedIn: Boolean;
     // True from Open to Close. If the server ends by itself in between, it is
     // started again at the next call.
     property Active: Boolean read FActive;
@@ -125,6 +142,21 @@ type
     // The name of a key in the ApiKeyStore, which the server at URL gets with
     // each request as its access token (Authorization: Bearer)
     property TokenKey: string read FTokenKey write FTokenKey;
+    // Lets the user sign in to the server at URL through the browser when it
+    // wants that. What comes of it is kept in the ApiKeyStore, and renewed as
+    // long as the server allows, so the browser is not needed each time. A tool
+    // that needs more permissions may open it during a chat.
+    property SignIn: Boolean read FSignIn write FSignIn default False;
+    // Only for servers that do not let programs register themselves, such as
+    // the one of GitHub: what your program is registered as there, and the name
+    // of its secret in the ApiKeyStore if it has one. Register it with the
+    // address http://127.0.0.1/callback, or with a port and RedirectPort.
+    property ClientId: string read FClientId write FClientId;
+    property ClientSecretKey: string read FClientSecretKey write FClientSecretKey;
+    property RedirectPort: Word read FRedirectPort write FRedirectPort default 0;
+    // The permissions to ask for, separated by spaces. Empty: what the server
+    // says it needs.
+    property Scopes: string read FScopes write FScopes;
     // Other headers for the server at URL, as Name=value. Keys do not belong
     // here, as it is stored in the form. Use TokenKey or StoredKeys.
     property Headers: TStrings read FHeaders write SetHeaders;
@@ -158,6 +190,9 @@ type
     // Supplies or replaces a key of TokenKey or StoredKeys, from a source of
     // your program's own. In the main thread.
     property OnResolveApiKey: TIntelligenceResolveKeyEvent read FOnResolveApiKey write FOnResolveApiKey;
+    // To show the page for signing in yourself. iOS and Android need this. In
+    // the main thread.
+    property OnOpenBrowser: TMCPOpenBrowserEvent read FOnOpenBrowser write FOnOpenBrowser;
   end;
 
 implementation
@@ -183,6 +218,14 @@ type
     destructor Destroy; override;
   end;
 
+  TPage = class(TInterfacedObject)
+    Done: TEvent;
+    Handled: Boolean;
+    Problem: string;
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
   TMCPConnection = class(TInterfacedObject, IMCPConnection)
   private
     FClient: TMCPClient;
@@ -191,6 +234,7 @@ type
     FDetached: Boolean;
     function Approved(const ATool: TMCPTool; const AArguments: string): Boolean;
     procedure Log(AMessage: string);
+    procedure OpenBrowser(AURL: string);
   public
     constructor Create(AServer: TIntelligenceMCPServer; AClient: TMCPClient);
     destructor Destroy; override;
@@ -210,6 +254,20 @@ end;
 destructor TQuestion.Destroy;
 begin
   Answered.Free;
+  inherited;
+end;
+
+{ TPage }
+
+constructor TPage.Create;
+begin
+  inherited;
+  Done := TEvent.Create(nil, True, False, '');
+end;
+
+destructor TPage.Destroy;
+begin
+  Done.Free;
   inherited;
 end;
 
@@ -270,6 +328,50 @@ begin
       if Assigned(LKeep) and Assigned(FServer) and Assigned(FServer.FOnLog) then
         FServer.FOnLog(FServer, LMessage);
     end);
+end;
+
+// The program may want to show the page itself, which it does in the main thread
+procedure TMCPConnection.OpenBrowser(AURL: string);
+var
+  LPage: TPage;
+  LKeep, LKeepPage: IInterface;
+  LShow: TThreadProcedure;
+  LURL: string;
+begin
+  LPage := TPage.Create;
+  LKeepPage := LPage;
+  LKeep := Self;
+  LURL := AURL;
+  LShow :=
+    procedure
+    begin
+      try
+        try
+          if Assigned(LKeep) and Assigned(LKeepPage) and Assigned(FServer) then
+          begin
+            if Assigned(FServer.FOnOpenBrowser) then
+              FServer.FOnOpenBrowser(FServer, LURL, LPage.Handled);
+            if not LPage.Handled then
+              OpenSystemBrowser(LURL);
+          end;
+        except
+          on E: Exception do
+            LPage.Problem := E.Message;
+        end;
+      finally
+        LPage.Done.SetEvent;
+      end;
+    end;
+  if TThread.CurrentThread.ThreadID = MainThreadID then
+    LShow()
+  else
+  begin
+    TThread.Queue(nil, LShow);
+    while (LPage.Done.WaitFor(50) <> wrSignaled) and not FDetached do
+      FClient.CheckStopped;
+  end;
+  if not FDetached and (LPage.Problem <> '') then
+    raise EMCPError.Create(LPage.Problem);
 end;
 
 // Not with Synchronize: the main thread may be waiting for this request to stop
@@ -437,9 +539,60 @@ begin
     raise EIntelligenceError.CreateFmt('There is no key "%s" in the ApiKeyStore', [AName]);
 end;
 
+// Each server has its own, whatever the component is called
+function TIntelligenceMCPServer.SignInKey: string;
+begin
+  Result := 'MCP sign-in ' + Trim(FURL);
+end;
+
+function TIntelligenceMCPServer.NewSigner: TMCPSignIn;
+var
+  LKey, LName: string;
+begin
+  LKey := SignInKey;
+  LName := Name;
+  Result := TMCPSignIn.Create(FURL);
+  try
+    Result.ClientId := Trim(FClientId);
+    if Trim(FClientSecretKey) <> '' then
+      Result.ClientSecret := StoredKey(Trim(FClientSecretKey));
+    Result.Scope := Trim(FScopes);
+    Result.RedirectPort := FRedirectPort;
+    Result.Saved := TApiKeyStore.GetInstance.LoadApiKey(LKey);
+    Result.OnSave :=
+      procedure(AText: string)
+      begin
+        TApiKeyStore.GetInstance.SaveApiKey(LKey, AText);
+      end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function TIntelligenceMCPServer.IsSignedIn: Boolean;
+var
+  LSigner: TMCPSignIn;
+begin
+  LSigner := TMCPSignIn.Create(FURL);
+  try
+    LSigner.Saved := TApiKeyStore.GetInstance.LoadApiKey(SignInKey);
+    Result := LSigner.HasToken;
+  finally
+    LSigner.Free;
+  end;
+end;
+
+procedure TIntelligenceMCPServer.SignOut;
+begin
+  Close; // a renewal under way would save it again
+  TApiKeyStore.GetInstance.SaveApiKey(SignInKey, '');
+end;
+
 function TIntelligenceMCPServer.NewTransport: TMCPTransport;
 var
   LSecrets, LEnvironment: TStringList;
+  LSigner: TMCPSignIn;
   I: Integer;
 begin
   if Trim(FURL) <> '' then
@@ -458,9 +611,14 @@ begin
         LSecrets.Add(FStoredKeys.Names[I] + '=' + StoredKey(FStoredKeys.ValueFromIndex[I]));
     if Trim(FURL) <> '' then
     begin
+      if FSignIn and (Trim(FTokenKey) <> '') then
+        raise EIntelligenceError.CreateFmt('%s has both SignIn and a TokenKey. Use one of them.', [Name]);
       if Trim(FTokenKey) <> '' then
         LSecrets.Add('Authorization=Bearer ' + StoredKey(Trim(FTokenKey)));
-      Exit(TMCPHttpTransport.Create(FURL, FHeaders.ToStringArray, LSecrets.ToStringArray));
+      LSigner := nil;
+      if FSignIn then
+        LSigner := NewSigner;
+      Exit(TMCPHttpTransport.Create(FURL, FHeaders.ToStringArray, LSecrets.ToStringArray, LSigner));
     end;
     LEnvironment := TStringList.Create;
     LEnvironment.Assign(FEnvironment);
@@ -477,6 +635,8 @@ function TIntelligenceMCPServer.NewConnection: IMCPConnection;
 var
   LTransport: TMCPTransport;
   LClient: TMCPClient;
+  LConnection: TMCPConnection;
+  LSigner: TMCPSignIn;
 begin
   if csDesigning in ComponentState then
     raise EIntelligenceError.Create('An MCP server cannot be opened in the form designer');
@@ -486,7 +646,15 @@ begin
     LTransport := NewTransport;
   LClient := TMCPClient.Create(LTransport);
   LClient.TimeLimit := FTimeLimit;
-  Result := TMCPConnection.Create(Self, LClient);
+  LConnection := TMCPConnection.Create(Self, LClient);
+  Result := LConnection;
+  if (LTransport is TMCPHttpTransport) and Assigned(TMCPHttpTransport(LTransport).Signer) then
+  begin
+    LSigner := TMCPHttpTransport(LTransport).Signer;
+    LSigner.OnLog := LConnection.Log;
+    if not Assigned(LSigner.OnOpenBrowser) then
+      LSigner.OnOpenBrowser := LConnection.OpenBrowser;
+  end;
 end;
 
 function TIntelligenceMCPServer.RequireClient: TMCPClient;

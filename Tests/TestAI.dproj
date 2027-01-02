@@ -198,9 +198,11 @@
         <DCCReference Include="..\Libs\MCP\MCP.Client.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Client.Process.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Client.Http.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Client.OAuth.pas"/>
         <DCCReference Include="..\Libs\Intelligence\Intelligence.MCP.pas"/>
         <DCCReference Include="Test.MCP.Client.pas"/>
         <DCCReference Include="Test.MCP.Http.pas"/>
+        <DCCReference Include="Test.MCP.OAuth.pas"/>
         <DCCReference Include="Test.ImageRequests.pas"/>
         <DCCReference Include="Test.SpeechRequests.pas"/>
         <DCCReference Include="Test.EmbeddingRequests.pas"/>

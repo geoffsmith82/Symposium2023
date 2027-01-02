@@ -247,7 +247,19 @@ For a server on the web, set `URL` instead of `Command`. This one searches the d
 MCPServer.URL := 'https://learn.microsoft.com/api/mcp';
 ```
 
-If a server needs a key, put it in the ApiKeyStore and its name in `TokenKey`. Keys are not sent to an address without encryption, unless it is on this computer. Signing in to a server through the browser (OAuth) is not supported yet.
+If a server needs a key, put it in the ApiKeyStore and its name in `TokenKey`. Keys are not sent to an address without encryption, unless it is on this computer.
+
+Many services have you sign in through the browser instead. Set `SignIn` for those:
+
+```delphi
+MCPServer.URL := 'https://mcp.linear.app/mcp';
+MCPServer.SignIn := True;
+MCPServer.OpenInBackground;
+```
+
+The browser opens when the server asks for it. The sign-in is kept encrypted in the ApiKeyStore and renewed by itself, so the next start needs no browser. `SignOut` removes it from this computer, but does not end it at the service. `OnOpenBrowser` lets a program open the browser in its own way, which it has to do on iOS and Android.
+
+Some services, such as GitHub, only accept programs that were registered with them beforehand. Register yours there and set `ClientId`. If you also get a secret, put it in the ApiKeyStore and its name in `ClientSecretKey`. If the service wants a fixed address to return to, set `RedirectPort` and register `http://127.0.0.1:<port>/callback`.
 
 A server on the web can be used from Windows, macOS and Linux. The code also compiles for iOS and Android, but has not been tried there. Starting a server on this computer works on Windows only so far.
 
@@ -415,7 +427,7 @@ For a file that has to work on more than one computer, set `TLinuxApiKeyStore.Sh
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
   - Agents and tools
-    - Sign in to MCP servers through the browser, and start them on macOS and Linux
+    - Start MCP servers on macOS and Linux
     - Run MCP servers over HTTP, so they can be used from another computer
     - Have agents work together, by letting the [Agent](./Agent) example hand tasks to other agents
   - Language models

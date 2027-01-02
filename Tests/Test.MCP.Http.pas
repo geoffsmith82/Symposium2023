@@ -29,7 +29,7 @@ type
     FStreaming: Boolean;
   public
     CutOff: Boolean; // the stream ends without saying so
-    Verb, Path, Text: string;
+    Verb, Path, Query, Text: string;
     Headers: TStringList; // Name=value
     Message: TJSONObject;
     Method, Id: string;
@@ -142,6 +142,7 @@ begin
   FReply := AReply;
   Verb := ARequest.Command;
   Path := ARequest.Document;
+  Query := ARequest.QueryParams;
   Headers := TStringList.Create;
   for I := 0 to ARequest.RawHeaders.Count - 1 do
     Headers.Values[ARequest.RawHeaders.Names[I]] := ARequest.RawHeaders.Values[ARequest.RawHeaders.Names[I]];
@@ -149,7 +150,9 @@ begin
   begin
     ARequest.PostStream.Position := 0;
     Text := ReadStringFromStream(ARequest.PostStream, -1, IndyTextEncoding_UTF8);
-  end;
+  end
+  else
+    Text := ARequest.FormParams; // Indy has read it
   Message := TJSONObject.ParseJSONValue(Text) as TJSONObject;
   if Assigned(Message) then
   begin

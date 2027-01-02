@@ -165,9 +165,11 @@ uses
   MCP.Client in '..\Libs\MCP\MCP.Client.pas',
   MCP.Client.Process in '..\Libs\MCP\MCP.Client.Process.pas',
   MCP.Client.Http in '..\Libs\MCP\MCP.Client.Http.pas',
+  MCP.Client.OAuth in '..\Libs\MCP\MCP.Client.OAuth.pas',
   Intelligence.MCP in '..\Libs\Intelligence\Intelligence.MCP.pas',
   Test.MCP.Client in 'Test.MCP.Client.pas',
   Test.MCP.Http in 'Test.MCP.Http.pas',
+  Test.MCP.OAuth in 'Test.MCP.OAuth.pas',
   Test.StructuredOutput in 'Test.StructuredOutput.pas',
   uSchemaModels in '..\StructuredOutputDemo\uSchemaModels.pas';
 

@@ -16,6 +16,7 @@ uses
   MCP.Client in '..\Libs\MCP\MCP.Client.pas',
   MCP.Client.Process in '..\Libs\MCP\MCP.Client.Process.pas',
   MCP.Client.Http in '..\Libs\MCP\MCP.Client.Http.pas',
+  MCP.Client.OAuth in '..\Libs\MCP\MCP.Client.OAuth.pas',
   Intelligence.Embeddings in '..\Libs\Intelligence\Intelligence.Embeddings.pas',
   uLLM in '..\Libs\LLM\uLLM.pas',
   uAIRequest in '..\Libs\LLM\uAIRequest.pas',

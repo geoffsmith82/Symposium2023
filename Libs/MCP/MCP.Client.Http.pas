@@ -17,7 +17,8 @@ uses
   System.Generics.Collections,
   System.Net.URLClient,
   System.Net.HttpClient,
-  MCP.Client;
+  MCP.Client,
+  MCP.Client.OAuth;
 
 type
   TMCPHttpTransport = class(TMCPTransport)
@@ -56,6 +57,10 @@ type
       FAnsweredAt: UInt64;
       FFinished: Boolean;
       FHeld: TStringList; // messages that wait for the headers of the reply
+      FToken: string;     // from the sign-in, that it was sent with
+      function IsCancelled: Boolean;
+      // True when it is worth sending again. Otherwise it has failed.
+      function CanRenewToken: Boolean;
       procedure Work(AClient: THTTPClient);
       procedure Deliver(const AText: string);
       procedure Fail(ACode: Integer; const AReason: string);
@@ -78,6 +83,7 @@ type
     FURL: string;
     FHeaders, FSecretHeaders: TArray<string>;
     FAllowUnencrypted: Boolean;
+    FSigner: TMCPSignIn;
     FLock: TCriticalSection;
     FExchanges: TObjectList<TExchange>;
     FIdleClients: TObjectStack<THTTPClient>;
@@ -97,9 +103,10 @@ type
   public
     // AHeaders and ASecretHeaders are sent with each request, as Name=value.
     // The secret ones are refused for an address that is not encrypted, unless
-    // it is on this computer.
+    // it is on this computer. With ASigner, which it then owns, the user can
+    // sign in through the browser when the server wants that.
     constructor Create(const AURL: string; const AHeaders: TArray<string> = nil;
-      const ASecretHeaders: TArray<string> = nil);
+      const ASecretHeaders: TArray<string> = nil; ASigner: TMCPSignIn = nil);
     destructor Destroy; override;
     procedure Open; override;
     procedure Close; override;
@@ -108,6 +115,8 @@ type
     procedure ForgetSession; override;
     function AcceptTool(const ATool: TMCPTool; out AReason: string): Boolean; override;
     function AlwaysAnswers: Boolean; override;
+    procedure SignIn(const AStop: TFunc<Boolean>); override;
+    property Signer: TMCPSignIn read FSigner;
     // Sends secrets even when everyone on the way can read them
     property AllowUnencrypted: Boolean read FAllowUnencrypted write FAllowUnencrypted;
     // May change when the server points to another path
@@ -203,11 +212,6 @@ begin
       '^', '_', '`', '|', '~']) then
       Exit(False);
   Result := AName <> '';
-end;
-
-function IsLocal(const AHost: string): Boolean;
-begin
-  Result := SameText(AHost, 'localhost') or AHost.StartsWith('127.') or (AHost = '[::1]') or (AHost = '::1');
 end;
 
 procedure AddHeader(var AHeaders: TArray<TNetHeader>; const AName, AValue: string);
@@ -462,6 +466,11 @@ begin
   FHeld.Free;
 end;
 
+function TMCPHttpTransport.TExchange.IsCancelled: Boolean;
+begin
+  Result := FCancelled;
+end;
+
 procedure TMCPHttpTransport.TExchange.Cancel;
 var
   LRequest: IHTTPRequest;
@@ -536,9 +545,10 @@ var
   LResponse: IHTTPResponse;
   LHeader: TNetHeader;
   LMoves, LResumes, LEvents, LStatus, I: Integer;
-  LResuming: Boolean;
+  LResuming, LRenewed: Boolean;
   LSession: string;
 begin
+  LRenewed := False;
   LMoves := 0;
   LResumes := 0;
   LResuming := False;
@@ -554,12 +564,16 @@ begin
     begin
       LReply.Reset;
       LEvents := LReply.EventCount;
+      if Assigned(FOwner.FSigner) then
+        FToken := FOwner.FSigner.Token(IsCancelled);
       if LResuming then
         LRequest := AClient.GetRequest('GET', FOwner.URL)
       else
         LRequest := AClient.GetRequest(FVerb, FOwner.URL);
       for LHeader in FHeaders do
         LRequest.SetHeaderValue(LHeader.Name, LHeader.Value);
+      if FToken <> '' then
+        LRequest.SetHeaderValue('Authorization', 'Bearer ' + FToken);
       if LResuming then
       begin
         LRequest.SetHeaderValue('Accept', 'text/event-stream');
@@ -609,6 +623,11 @@ begin
             [LResponse.HeaderValue['Location'].Split(['?'])[0]]));
           Exit;
         end;
+        if (LStatus = 401) and not LRenewed and CanRenewToken then
+        begin
+          LRenewed := True;
+          Continue;
+        end;
         if (LStatus < 200) or (LStatus > 299) then
         begin
           FailWithStatus(LResponse, LReply.Text);
@@ -657,6 +676,11 @@ begin
     LBody.Free;
     LReply.Free;
   end;
+end;
+
+function TMCPHttpTransport.TExchange.CanRenewToken: Boolean;
+begin
+  Result := (FToken <> '') and Assigned(FOwner.FSigner) and FOwner.FSigner.Renew(FToken, IsCancelled);
 end;
 
 function TMCPHttpTransport.TExchange.IsAnswer(AValue: TJSONValue): Boolean;
@@ -730,7 +754,7 @@ procedure TMCPHttpTransport.TExchange.FailWithStatus(const AResponse: IHTTPRespo
 var
   LValue: TJSONValue;
   LObject: TJSONObject;
-  LReason, LMore: string;
+  LReason, LMore, LHeader: string;
   LStatus: Integer;
 begin
   LStatus := AResponse.StatusCode;
@@ -750,9 +774,17 @@ begin
     Fail(ERROR_SESSION_ENDED, 'The MCP server has ended the session');
     Exit;
   end;
+  LHeader := AResponse.HeaderValue['WWW-Authenticate'];
+  if Assigned(FOwner.FSigner) and ((LStatus = 401) or
+    (LStatus = 403) and (TMCPChallenge.Parse(LHeader).ErrorCode = 'insufficient_scope')) then
+  begin
+    FOwner.FSigner.Refused(FToken, LHeader);
+    Fail(ERROR_SIGN_IN, 'The MCP server does not accept the sign-in' + LMore);
+    Exit;
+  end;
   case LStatus of
     401: LReason := 'The MCP server wants a valid key (HTTP 401)' + LMore +
-      '. Signing in through a browser is not supported.';
+      '. It may also let you sign in through the browser: see SignIn.';
     403: LReason := 'The MCP server refused access (HTTP 403)' + LMore;
     407: LReason := 'The proxy server wants a password (HTTP 407)';
     429: LReason := 'The MCP server is getting too many requests (HTTP 429)' + LMore;
@@ -792,12 +824,14 @@ end;
 
 { TMCPHttpTransport }
 
-constructor TMCPHttpTransport.Create(const AURL: string; const AHeaders, ASecretHeaders: TArray<string>);
+constructor TMCPHttpTransport.Create(const AURL: string; const AHeaders, ASecretHeaders: TArray<string>;
+  ASigner: TMCPSignIn);
 begin
   inherited Create;
   FURL := AURL.Trim;
   FHeaders := AHeaders;
   FSecretHeaders := ASecretHeaders;
+  FSigner := ASigner;
   FLock := TCriticalSection.Create;
   FExchanges := TObjectList<TExchange>.Create;
   FIdleClients := TObjectStack<THTTPClient>.Create;
@@ -814,7 +848,15 @@ begin
   FCookies.Free;
   FExchanges.Free;
   FLock.Free;
+  FSigner.Free;
   inherited;
+end;
+
+procedure TMCPHttpTransport.SignIn(const AStop: TFunc<Boolean>);
+begin
+  if not Assigned(FSigner) then
+    inherited;
+  FSigner.Ask(AStop);
 end;
 
 function TMCPHttpTransport.AlwaysAnswers: Boolean;
@@ -902,10 +944,12 @@ begin
   end;
   if not SameText(LURI.Scheme, 'https') and not SameText(LURI.Scheme, 'http') then
     raise EMCPError.Create('The address of an MCP server has to start with https:// or http://');
-  if (Length(FSecretHeaders) > 0) and not SameText(LURI.Scheme, 'https') and not IsLocal(LURI.Host) and
-    not FAllowUnencrypted then
+  if ((Length(FSecretHeaders) > 0) or Assigned(FSigner)) and not SameText(LURI.Scheme, 'https') and
+    not IsLocalHost(LURI.Host) and not FAllowUnencrypted then
     raise EMCPError.Create('The key would be sent unencrypted. Use an address that starts with https://');
   OwnHeaders; // raises when something is wrong with them
+  if Assigned(FSigner) then
+    FSigner.AllowAsking;
   FLock.Enter;
   try
     FIsOpen := True;

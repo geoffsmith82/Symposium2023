@@ -143,6 +143,10 @@ object frmIntelligenceDemo: TfrmIntelligenceDemo
       Caption = 'A server on the web...'
       OnClick = miMCPWebClick
     end
+    object miMCPSignOut: TMenuItem
+      Caption = 'Sign out of the server on the web'
+      OnClick = miMCPSignOutClick
+    end
   end
   object dlgMCPServer: TOpenDialog
     Filter = 'Programs|*.exe;*.cmd;*.bat'
