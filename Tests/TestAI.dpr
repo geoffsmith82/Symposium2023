@@ -163,6 +163,7 @@ uses
   MCP.MethodProcessor in '..\Libs\MCP\MCP.MethodProcessor.pas',
   MCP.BaseService in '..\Libs\MCP\MCP.BaseService.pas',
   MCP.Resources in '..\Libs\MCP\MCP.Resources.pas',
+  MCP.Server.Http in '..\Libs\MCP\MCP.Server.Http.pas',
   MCP.Prompts in '..\Libs\MCP\MCP.Prompts.pas',
   Test.MCP in 'Test.MCP.pas',
   MCP.Client in '..\Libs\MCP\MCP.Client.pas',
@@ -173,6 +174,7 @@ uses
   Test.MCP.Client in 'Test.MCP.Client.pas',
   Test.MCP.Content in 'Test.MCP.Content.pas',
   Test.MCP.Http in 'Test.MCP.Http.pas',
+  Test.MCP.Server.Http in 'Test.MCP.Server.Http.pas',
   Test.MCP.OAuth in 'Test.MCP.OAuth.pas',
   Test.StructuredOutput in 'Test.StructuredOutput.pas',
   uSchemaModels in '..\StructuredOutputDemo\uSchemaModels.pas';

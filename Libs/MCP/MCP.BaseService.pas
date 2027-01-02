@@ -97,6 +97,10 @@ type
     constructor Create(const ServiceName, ServiceVersion, ServiceInstructions: string);
     destructor Destroy; override;
     procedure Run; virtual;
+    // Answers one message of a client that may be another one than last time,
+    // and of which only the revision is known. '' when it gets no answer. One
+    // call at a time; see MCP.Server.Http for many.
+    function AnswerMessage(const AMessage, AProtocolVersion: string): string;
     // Answers the messages in AInput, one per line, until it ends
     procedure Serve(var AInput, AOutput: TextFile);
   end;
@@ -1065,6 +1069,15 @@ begin
     LBatch.Free;
     LRequest.Free;
   end;
+end;
+
+function TMCPBaseService.AnswerMessage(const AMessage, AProtocolVersion: string): string;
+begin
+  FreeAndNil(FClientInfo);
+  FreeAndNil(FClientCapabilities);
+  FProtocolVersion := AProtocolVersion;
+  FIsInitialized := True;
+  ProcessRequest(AMessage, Result);
 end;
 
 procedure TMCPBaseService.Run;

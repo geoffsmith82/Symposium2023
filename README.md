@@ -87,7 +87,7 @@ The example programs below is an attempt to demonstrate the capabilities availab
   - [Agent](./Agent)
     - Console coding agent that can read, search and edit files. It edits files without asking, but needs your approval to run a command.
   - [MCP](./MCP)
-    - A Model Context Protocol (MCP) server that gives an AI application the current weather conditions. It works with every revision of the protocol from 2024-11-05 to 2026-07-28, and runs on Windows, macOS and Linux.
+    - A Model Context Protocol (MCP) server that gives an AI application the current weather conditions. It works with every revision of the protocol from 2024-11-05 to 2026-07-28, and runs on Windows, macOS and Linux. It runs as a local program or [on the web](#your-own-mcp-server).
   - [ChatGPTAction](./ChatGPTAction)
     - Simple server app that can be added to a ChatGPT GPT action to allow your computer to write Delphi code. See [AI Generated Delphi](https://github.com/geoffsmith82/AIGeneratedDelphi) for some example programs created with ChatGPTAction.
   - [DelphiIdeProxy](./DelphiIdeProxy)
@@ -283,6 +283,37 @@ Chat.Send(MCPServer.PreparePrompt(Chat, 'code_review', ['language=Delphi']));
 
 Subscribing to changes of a resource is not supported, and neither is sound in a prompt. To use a server without a chat, see [TMCPClient](./Libs/MCP/MCP.Client.pas).
 
+#### Your own MCP server
+
+A service is a class that descends from `TMCPBaseService`, with an `[MCPTool]` attribute on each method that is a tool. [WeatherService](./MCP/WeatherService.pas) is an example. It can run as a program that an AI application starts, or at a web address, without changes to the class. `RunMCPService` in the main program does both:
+
+```
+WeatherMCPService
+WeatherMCPService --http 8080
+WeatherMCPService --http 8080 --address 0.0.0.0
+```
+
+The second one is at `http://127.0.0.1:8080/mcp`, and only programs on the same computer can reach it. The third one can be used from other computers, and does not start without a key of at least 16 characters. The key comes from the environment variable `MCP_SERVER_KEY`, or from the ApiKeyStore under that name. Clients send it as their access token.
+
+[TMCPHttpServer](./Libs/MCP/MCP.Server.Http.pas) puts a service on the web inside a program of your own:
+
+```delphi
+Server := TMCPHttpServer.Create(
+  function: TMCPBaseService
+  begin
+    Result := TWeatherMCPService.Create(WeatherKey);
+  end);
+Server.Port := 8080;
+Server.Start;
+```
+
+- Requests that arrive together each get a service object of their own, so what the service keeps in its fields is not the same for every request.
+- `OnCheckKey` replaces `Key` when each client has its own.
+- Web pages are refused, as a page that a user happens to visit could otherwise use the tools. Put the sites that may use the server in `AllowedOrigins`.
+- The connection is not encrypted. Outside a network that you trust, put a web server such as Caddy or nginx in front of it for https. TIntelligenceMCPServer does not send a key to another computer without encryption.
+
+It works with clients of every revision from 2025-03-26 on. The older way of MCP over HTTP, with a separate address for events, is not supported. Signing in through the browser is not either, and a tool goes on when its client has closed the connection.
+
 #### When a provider is busy
 A request of any component except TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText that fails because the provider is busy or has a brief fault is sent again, up to 3 times. This works the same way with every provider of the components, and for chat streamed or not. The wait is what the provider asks for, or else about 1, 2 and then 4 seconds. The connection's `OnLog` event reports each new try. Set `TIntelligenceConnection.MaxRetries` (or `MaxRetries` of `TBaseLLM`, `TBaseImageGeneration`, `TBaseTextToSpeech`, `TBaseSpeechToText` or `TEmbeddingService`) to change the number, or to 0 to turn it off.
 
@@ -437,7 +468,7 @@ For a file that has to work on more than one computer, set `TLinuxApiKeyStore.Sh
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
   - Agents and tools
-    - Run MCP servers over HTTP, so they can be used from another computer
+    - Let users sign in through the browser to MCP servers of your own
     - Have agents work together, by letting the [Agent](./Agent) example hand tasks to other agents
   - Language models
     - Keep track of tokens used and what they cost

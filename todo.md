@@ -30,7 +30,8 @@ These are built and pass the offline tests.
 - [ ] **Try the client with a program that somebody else wrote** (needs Node.js or uv)
 - [ ] **Try our server with an AI application** that uses revision 2026-07-28: so far only our own client and requests written for the tests
 - [ ] **Resources and prompts with a real AI provider**: only tried with servers and providers in the tests. IntelligenceDemo has them under the MCP server button
-- [ ] **Our own servers on the web**: they only run as local programs. Needs access control
+- [ ] **Sign-in through the browser for our own servers**: they only take a key
+- [ ] **Stop a tool on our server** when its client gives up: it works on until it is done
 - [ ] **Sign-in on the other platforms**: opening the browser on macOS and Linux, and iOS and Android as a whole
 - [ ] Not built in the server: change notifications, tasks, sampling, and questions to the user during a tool
 
@@ -172,6 +173,7 @@ Each note describes the state on its date. Later work may have changed it.
 - [x] **MCP tools in a voice chat** (2027-01-02) — they run in the background now; before, the window froze until a tool was done. Functions of the program itself still run in the main thread, as they may use the screen. An answer about the result waits for one that is being made, and for the user to finish talking. Gemini can take a call back, and that stops the tool. VoiceChatDemo has a button for an MCP server
 - [x] **MCP tools in a real voice chat** (2027-01-02) — the user tried it in VoiceChatDemo, and it worked
 - [x] **MCP servers as programs on macOS and Linux** (2027-01-02) — `MCP.Client.Process` uses the DPM package VSoft.Process on every system. The same tests pass on Windows, a Mac and Ubuntu. Its line output cuts lines at 1 MB, so ours splits the bytes itself
+- [x] **Our own MCP servers on the web** (2027-01-02) — `TMCPHttpServer` in `MCP.Server.Http.pas`, and `--http` for WeatherMCPService. Only for this computer until told otherwise, and then it needs a key. Old and new revisions at one address, without sessions. The tests use our own client and requests written by hand, on Windows, a Mac and Ubuntu, and the weather server on Ubuntu was called from Windows
 - [x] **Our own MCP servers on macOS and Linux** (2027-01-02) — `MCP.BaseService` and `MCP.MethodProcessor` no longer use FMX, and WeatherMCPService has the Mac and Linux platforms. Run on a Mac and Ubuntu, started by our own client. The weather itself was only asked for with a made-up key there
 - [x] **DosCommand replaced by VSoft.Process in ChatGPTAction** (2027-01-02) — the output of FixInsight was lost before, as its event was not connected
 - [x] **Live speech to text component** (2027-01-01) — `TIntelligenceLiveSpeechToText` with Deepgram, AssemblyAI and Rev AI, in the voice chat package, and `LiveSpeechDemo`. The recognition classes share one socket class (`uWebSocketSpeechRecognition.pas`) and report partial text. Their queue has no limit any more: a slow connection could block the microphone and hang the program when it closed

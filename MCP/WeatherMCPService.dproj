@@ -95,6 +95,7 @@
         <DCCReference Include="..\Libs\ApiKeyStore\ApiKeyStore.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Prompts.pas"/>
         <DCCReference Include="..\Libs\MCP\MCP.Resources.pas"/>
+        <DCCReference Include="..\Libs\MCP\MCP.Server.Http.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

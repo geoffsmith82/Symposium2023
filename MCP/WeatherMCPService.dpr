@@ -19,17 +19,18 @@ uses
   WeatherService in 'WeatherService.pas',
   ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
   MCP.Prompts in '..\Libs\MCP\MCP.Prompts.pas',
-  MCP.Resources in '..\Libs\MCP\MCP.Resources.pas';
+  MCP.Resources in '..\Libs\MCP\MCP.Resources.pas',
+  MCP.Server.Http in '..\Libs\MCP\MCP.Server.Http.pas';
 
-// Main program entry point
+// Main program entry point. Runs as a local program, or with --http at a web
+// address: see RunMCPService.
 var
-  MCPService: TWeatherMCPService;
   APIKeyStore: TApiKeyStore;
   APIKey: string;
 begin
   try
     // Check for API key in command line arguments
-    if ParamCount >= 1 then
+    if (ParamCount >= 1) and not ParamStr(1).StartsWith('--') then
       APIKey := ParamStr(1)
     else
     begin
@@ -43,12 +44,15 @@ begin
     end;
 
     // Create and run the service
-    MCPService := TWeatherMCPService.Create(APIKey);
-    try
-      MCPService.Run;
-    finally
-      MCPService.Free;
-    end;
+    RunMCPService(
+      function: TMCPBaseService
+      begin
+        Result := TWeatherMCPService.Create(APIKey);
+      end,
+      function: string
+      begin
+        Result := TApiKeyStore.GetInstance.LoadApiKey('MCP_SERVER_KEY');
+      end);
   except
     on E: Exception do
     begin
