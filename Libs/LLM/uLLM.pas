@@ -1021,7 +1021,7 @@ begin
     RunStoppable(
       procedure
       begin
-        LRequest.Cancel;
+        BreakOff(LRequest);
       end,
       procedure
       begin

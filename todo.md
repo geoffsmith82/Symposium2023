@@ -84,6 +84,8 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [x] **MCP servers on the web** (2027-01-02) — set `URL` of `TIntelligenceMCPServer`. Tested live with Microsoft Learn, DeepWiki, Cloudflare and Hugging Face in both revisions, from Windows; the first two also from a Mac, DeepWiki also from Ubuntu. Android and iOS only compile
 - [ ] **Try the MCP client with a program that somebody else wrote** (needs Node.js or uv)
 - [ ] **Sign in to MCP servers through the browser (OAuth)** — many hosted services accept nothing else
+- [x] **Cancelling on Linux** (2027-01-02) — Delphi's `IHTTPRequest.Cancel` frees the curl handle while it is in use, and chats, images, speech and embeddings hung. Curl now asks whether to stop (`uAIRequest`, and its own version in `MCP.Client.Http`), which takes up to a second. The cancel, image, speech, embedding and retry tests pass on Ubuntu
+- [ ] **Google speech recognition on other platforms** — `uSTT.Google` opens the browser with `ShellExecute`, so it only compiles for Windows
 - [ ] **MCP client: what is left** — resources and prompts, starting a program on macOS and Linux
 - [ ] **Try the MCP server with an AI application** that uses revision 2026-07-28 — so far only requests written for the tests
 - [x] **Live speech to text component** (2027-01-01) — `TIntelligenceLiveSpeechToText` with Deepgram, AssemblyAI and Rev AI, in the voice chat package, and `LiveSpeechDemo`. The recognition classes share one socket class (`uWebSocketSpeechRecognition.pas`) and report partial text. Their queue has no limit any more: a slow connection could block the microphone and hang the program when it closed

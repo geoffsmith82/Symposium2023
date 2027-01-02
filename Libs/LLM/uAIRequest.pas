@@ -131,9 +131,16 @@ function SetRequestCancelled(const ACheck: TFunc<Boolean>): TFunc<Boolean>;
 // True when the request that the current thread works on has been cancelled
 function IsRequestCancelled: Boolean;
 
+// For the AStop of RunStoppable: breaks off a request of Delphi's HTTP client
+procedure BreakOff(const ARequest: IHTTPRequest); overload;
+procedure BreakOff(ARequest: TRESTRequest); overload;
+
 implementation
 
 uses
+  {$IFDEF LINUX}
+  System.Curl,
+  {$ENDIF}
   System.DateUtils,
   System.Math,
   System.SyncObjs;
@@ -161,11 +168,55 @@ type
     destructor Destroy; override;
     // Ends the watch. FStop is not called any more after this.
     function Finish: TStopReason;
+    property Reason: TStopReason read FReason;
   end;
 
 threadvar
   RequestCancelled: TFunc<Boolean>;
   CurrentLimit: TLimit;
+  {$IFDEF LINUX}
+  CurrentWatcher: TRequestWatcher;
+  {$ENDIF}
+
+{$IFDEF LINUX}
+// On Linux, the Cancel of Delphi's HTTP client frees the curl handle that the
+// other thread is still using, and that thread may never return. Instead, curl
+// asks at least once a second whether to go on. It asks in the thread that
+// sends the request. Delphi calls curl through variables, and TRESTRequest
+// does not give access to its handle, so this takes the place of one of them.
+var
+  CurlPerform: function(ACurl: PCURL): CURLcode; cdecl;
+
+function CurlProgress(AData: Pointer; ADownTotal, ADown, AUpTotal, AUp: curl_off_t): Integer; cdecl;
+begin
+  Result := Ord(Assigned(CurrentWatcher) and (CurrentWatcher.Reason <> srNone));
+end;
+
+function StoppableCurlPerform(ACurl: PCURL): CURLcode; cdecl;
+begin
+  // Other requests, such as those of an MCP client, may have their own
+  if Assigned(CurrentWatcher) then
+  begin
+    curl_easy_setopt(ACurl, CURLOPT_XFERINFOFUNCTION, @CurlProgress);
+    curl_easy_setopt(ACurl, CURLOPT_NOPROGRESS, 0);
+  end;
+  Result := CurlPerform(ACurl);
+end;
+{$ENDIF}
+
+procedure BreakOff(const ARequest: IHTTPRequest);
+begin
+  {$IFNDEF LINUX}
+  ARequest.Cancel;
+  {$ENDIF}
+end;
+
+procedure BreakOff(ARequest: TRESTRequest);
+begin
+  {$IFNDEF LINUX}
+  ARequest.Cancel;
+  {$ENDIF}
+end;
 
 { ELLMException }
 
@@ -396,6 +447,9 @@ end;
 procedure TRequestRunner.RunStoppable(const AStop, AWork: TProc);
 var
   LWatcher: TRequestWatcher;
+  {$IFDEF LINUX}
+  LOuter: TRequestWatcher;
+  {$ENDIF}
   LDeadline: UInt64;
   LTimeLimit: Integer;
   LReason: TStopReason;
@@ -415,6 +469,10 @@ begin
   end;
 
   LWatcher := TRequestWatcher.Create(RequestCancelled, LDeadline, AStop);
+  {$IFDEF LINUX}
+  LOuter := CurrentWatcher;
+  CurrentWatcher := LWatcher;
+  {$ENDIF}
   try
     try
       AWork();
@@ -425,6 +483,9 @@ begin
     end;
     LReason := LWatcher.Finish;
   finally
+    {$IFDEF LINUX}
+    CurrentWatcher := LOuter;
+    {$ENDIF}
     LWatcher.Free;
   end;
   if LReason <> srNone then
@@ -522,7 +583,7 @@ begin
         RunStoppable(
           procedure
           begin
-            ARequest.Cancel;
+            BreakOff(ARequest);
           end,
           procedure
           begin
@@ -555,7 +616,7 @@ begin
         RunStoppable(
           procedure
           begin
-            LRequest.Cancel;
+            BreakOff(LRequest);
           end,
           procedure
           begin
@@ -619,5 +680,14 @@ procedure TAIService.SetOnLog(const AValue: TOnLog);
 begin
   FRequests.OnLog := AValue;
 end;
+
+{$IFDEF LINUX}
+initialization
+  if Assigned(curl_easy_perform) then
+  begin
+    CurlPerform := curl_easy_perform;
+    curl_easy_perform := StoppableCurlPerform;
+  end;
+{$ENDIF}
 
 end.
