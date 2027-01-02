@@ -104,7 +104,6 @@ type
 implementation
 
 uses
-  FMX.Types,
   MCP.MethodProcessor,
   MCP.ServiceInterface;
 
@@ -963,7 +962,7 @@ begin
 
       // Return the response
       Response := CreateJSONRPCResponse(RequestID, ResponseContent);
-      Log.d(Response.ToJSON);
+      DebugLog(Response.ToJSON);
     end
     else
     begin
@@ -1091,7 +1090,7 @@ begin
       if InputLine.Trim.IsEmpty then
         Continue;
 
-      Log.d('Input: ' + InputLine);
+      DebugLog('Input: ' + InputLine);
 
       // Process request and generate response
       ProcessRequest(InputLine, OutputLine);
@@ -1099,7 +1098,7 @@ begin
       // If there's a response, write it to stdout
       if not OutputLine.IsEmpty then
       begin
-        Log.d('Output: ' + OutputLine);
+        DebugLog('Output: ' + OutputLine);
         WriteLn(AOutput, OutputLine);
         Flush(AOutput);
       end;

@@ -19,8 +19,7 @@ uses
   WeatherService in 'WeatherService.pas',
   ApiKeyStore in '..\Libs\ApiKeyStore\ApiKeyStore.pas',
   MCP.Prompts in '..\Libs\MCP\MCP.Prompts.pas',
-  MCP.Resources in '..\Libs\MCP\MCP.Resources.pas',
-  ApiKeyStore.Windows in '..\Libs\ApiKeyStore\ApiKeyStore.Windows.pas';
+  MCP.Resources in '..\Libs\MCP\MCP.Resources.pas';
 
 // Main program entry point
 var

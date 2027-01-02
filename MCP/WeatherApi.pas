@@ -66,7 +66,7 @@ begin
   // Format human-readable text for display
   var ReadableText := Format(
     'Current weather for %s:%s' +
-    'Temperature: %.1f°C%s' +
+    'Temperature: %.1f'#$00B0'C%s' +
     'Condition: %s%s' +
     'Humidity: %d%%%s' +
     'Wind Speed: %.1f km/h%s' +

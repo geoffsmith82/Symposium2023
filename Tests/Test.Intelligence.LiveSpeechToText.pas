@@ -1101,14 +1101,17 @@ begin
 end;
 
 procedure TLiveSpeechToTextTests.Free_While_Listening_Is_Safe;
+var
+  LBefore: string;
 begin
   Start;
   SendSound(SECOND);
   FServer.Say(Format(DEEPGRAM_PART, ['true', 'true', 'hello']));
   FServer.Pump;
+  LBefore := Log; // on a busy PC, the text can be here already
   FreeAndNil(FSpeech);
   Settle;
-  Assert.AreEqual('started', Log);
+  Assert.AreEqual(LBefore, Log, 'an event while being freed');
 end;
 
 procedure TLiveSpeechToTextTests.Free_Does_Not_Wait_For_A_Slow_Server;

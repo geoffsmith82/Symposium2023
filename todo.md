@@ -93,6 +93,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 - [ ] **Talk while an MCP tool is at work, with each provider** — not confirmed for OpenAI, Grok and Gemini separately
 - [ ] **MCP client: what is left** — resources and prompts
 - [x] **MCP servers as programs on macOS and Linux** (2027-01-02) — `MCP.Client.Process` uses the DPM package VSoft.Process on every system. The same tests pass on Windows, a Mac and Ubuntu. Its line output cuts lines at 1 MB, so ours splits the bytes itself
+- [x] **Our own MCP servers on macOS and Linux** (2027-01-02) — `MCP.BaseService` and `MCP.MethodProcessor` no longer use FMX, and WeatherMCPService has the Mac and Linux platforms. Run on a Mac and Ubuntu, started by our own client. The weather itself was only asked for with a made-up key there
 - [x] **DosCommand replaced by VSoft.Process in ChatGPTAction** (2027-01-02) — the output of FixInsight was lost before, as its event was not connected
 - [ ] **Try the MCP server with an AI application** that uses revision 2026-07-28 — so far only requests written for the tests
 - [x] **Live speech to text component** (2027-01-01) — `TIntelligenceLiveSpeechToText` with Deepgram, AssemblyAI and Rev AI, in the voice chat package, and `LiveSpeechDemo`. The recognition classes share one socket class (`uWebSocketSpeechRecognition.pas`) and report partial text. Their queue has no limit any more: a slow connection could block the microphone and hang the program when it closed
@@ -204,7 +205,7 @@ Every client was compared with its vendor's documentation. The mismatches are fi
 ### FMX Log dependency (partially fixed)
 
 - [x] `uLLM.Functions.pas` — fixed, now uses `OnLog` callback
-- [ ] Same fix needed in: `PasDantic.Validator.pas:10,58` (drags FMX into the console test runner!), `MCP.BaseService.pas` + `MCP.MethodProcessor.pas` (FMX inside stdio MCP servers), `uEmbeddings.Ollama.pas:12`, `uRevAI`/`uDeepGram`/`uAssemblyAI` STT units. Kastri's `DW.OSLog` is already vendored as a drop-in
+- [ ] Same fix needed in: `PasDantic.Validator.pas:10,58` (drags FMX into the console test runner!), `uEmbeddings.Ollama.pas:12`, `uRevAI`/`uDeepGram`/`uAssemblyAI` STT units. Kastri's `DW.OSLog` is already vendored as a drop-in
 
 ---
 

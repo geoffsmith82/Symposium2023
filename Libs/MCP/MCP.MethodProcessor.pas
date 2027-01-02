@@ -36,11 +36,23 @@ type
     function GetToolMethods: TArray<TRttiMethod>;
   end;
 
+// For the event log of the Delphi debugger. Does nothing on other systems than
+// Windows: a server must not write anything but messages to its output.
+procedure DebugLog(const AText: string);
+
 implementation
 
+{$IFDEF MSWINDOWS}
 uses
-  FMX.Types
-  ;
+  Winapi.Windows;
+{$ENDIF}
+
+procedure DebugLog(const AText: string);
+begin
+  {$IFDEF MSWINDOWS}
+  OutputDebugString(PChar(AText));
+  {$ENDIF}
+end;
 
 { TMCPMethodProcessor }
 
@@ -241,31 +253,26 @@ begin
                          (RttiMethod.ReturnType.IsInstance and
                           RttiMethod.ReturnType.AsInstance.MetaclassType.InheritsFrom(TJSONObject)));
 
-            Log.d('HasToJSON = ' + BoolToStr(HasToJSON, True));
-
             if HasToJSON then
             begin
               try
                 // Make sure the method has no parameters or all have defaults
                 if (Length(RttiMethod.GetParameters) = 0) then
                 begin
-                  Log.d('Invoking ToJSON method');
                   var ResultValue := RttiMethod.Invoke(Value.AsObject, []);
                   if not ResultValue.IsEmpty and (ResultValue.AsObject is TJSONObject) then
                   begin
-                    Log.d('ToJSON returned a valid TJSONObject');
                     Result := ResultValue.AsObject as TJSONObject;
                     Exit;
                   end;
                 end;
               except
                 on E: Exception do
-                  Log.d('ToJSON exception: ' + E.Message);
+                  DebugLog('ToJSON exception: ' + E.Message);
               end;
             end;
 
             // Fall back to RTTI-based conversion
-            Log.d('Using CreateClassToJSON fallback');
             Result := CreateClassToJSON(Value.AsObject);
           finally
             RttiContext.Free;
