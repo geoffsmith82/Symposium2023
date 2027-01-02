@@ -11,10 +11,11 @@
         <MainSource>dclIntelligenceComponents.dpk</MainSource>
     </PropertyGroup>
     <PropertyGroup>
-        <DPMCompiler>13.0</DPMCompiler>
-        <DPMCache Condition="'$(DPMCache)' == ''">$(APPDATA)\.dpm\packages</DPMCache>
-        <DPM>$(DPMCache)\$(DPMCompiler)\$(Platform)</DPM>
-        <DPMSearch Condition="'$(Platform)'=='Win64'">$(DPM)\geoffsmith82.PasDantic\1.0.3\.;</DPMSearch>
+        <DPMCompiler>delphi13.0</DPMCompiler>
+        <DPMCache Condition="'$(DPMCache)' == ''">$(APPDATA)\.dpm\package_cache</DPMCache>
+        <DPM>$(DPMCache)\$(DPMCompiler)</DPM>
+        <DPMSearch Condition="'$(Platform)'=='Win32'">$(DPM)\VSoft.CancellationToken\0.1.8\lib\Win32;$(DPM)\VSoft.Process\1.0.4\lib\Win32;</DPMSearch>
+        <DPMSearch Condition="'$(Platform)'=='Win64'">$(DPM)\VSoft.CancellationToken\0.1.8\lib\Win64;$(DPM)\VSoft.Process\1.0.4\lib\Win64;</DPMSearch>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Config)'=='Base' or '$(Base)'!=''">
         <Base>true</Base>
@@ -109,6 +110,13 @@
                 <Platform value="Win64">True</Platform>
             </Platforms>
         </BorlandProject>
+        <DPM>
+            <Packages>
+                <PackageReference id="VSoft.Process" version="1.0.4" manifestHash="sha256:d94baa626857b3b5a4da1397d94e9c545e2ff3133801dc0ba000ba1176434f5c">
+                    <PackageReference id="VSoft.CancellationToken" version="0.1.8" range="[0.1.8,]"/>
+                </PackageReference>
+            </Packages>
+        </DPM>
     </ProjectExtensions>
     <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Delphi.Targets')"/>
     <Import Project="$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj" Condition="Exists('$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj')"/>

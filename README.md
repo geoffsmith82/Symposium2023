@@ -173,7 +173,7 @@ DeepSeek charges for each page it reads, and so does OpenRouter when the model c
 
 API keys are read from the encrypted key store, and are never saved in the form. Enter them with the TestAPIs project, as described in [Getting the projects working](#getting-the-projects-working).
 
-To use the components in the form designer, open the packages in [Libs/Intelligence/Packages](./Libs/Intelligence/Packages), build `IntelligenceComponents`, then install `dclIntelligenceComponents`. They appear on the **Intelligence** page of the palette. The packages support Delphi 11, 12 and 13. They need the [PasDantic](https://github.com/geoffsmith82/PasDantic) library on the search path.
+To use the components in the form designer, open the packages in [Libs/Intelligence/Packages](./Libs/Intelligence/Packages), build `IntelligenceComponents`, then install `dclIntelligenceComponents`. They appear on the **Intelligence** page of the palette. The packages support Delphi 11, 12 and 13. They need the [PasDantic](https://github.com/geoffsmith82/PasDantic) library on the search path, and the `VSoft.Process` package from DPM. The projects refer to the DPM package for Delphi 13. For another version, run `dpm install VSoft.Process -compiler=delphi12.0 IntelligenceComponents.dproj`, and the same for the other packages.
 
 TIntelligenceVoiceChat and TIntelligenceLiveSpeechToText share packages of their own. After the two above, build `IntelligenceVoiceChat`, then install `dclIntelligenceVoiceChat`.
 
@@ -261,7 +261,7 @@ The browser opens when the server asks for it. The sign-in is kept encrypted in 
 
 Some services, such as GitHub, only accept programs that were registered with them beforehand. Register yours there and set `ClientId`. If you also get a secret, put it in the ApiKeyStore and its name in `ClientSecretKey`. If the service wants a fixed address to return to, set `RedirectPort` and register `http://127.0.0.1:<port>/callback`.
 
-A server on the web can be used from Windows, macOS and Linux. The code also compiles for iOS and Android, but has not been tried there. Starting a server on this computer works on Windows only so far.
+Both kinds of server work on Windows, macOS and Linux. On iOS and Android the code for a server on the web compiles, but has not been tried. Starting a program is not possible there.
 
 For a server that npm or uv installs, set `Command` to `npx` or `uvx` and put the rest in `Arguments`, one on each line. `OpenInBackground` does not hold up the program while such a server is downloaded.
 
@@ -427,7 +427,6 @@ For a file that has to work on more than one computer, set `TLinuxApiKeyStore.Sh
   - Embeddings
     - Search large collections of documents, building on [EmbeddingsDemo](./Embeddings)
   - Agents and tools
-    - Start MCP servers on macOS and Linux
     - Run MCP servers over HTTP, so they can be used from another computer
     - Have agents work together, by letting the [Agent](./Agent) example hand tasks to other agents
   - Language models
@@ -482,7 +481,7 @@ You only need the libraries for the projects you want to build.
 | [ICS](https://wiki.overbyte.eu/wiki/index.php/ICS_Download) 9.6 or later | The tests, for their local WebSocket servers | GetIt, or the ICS website |
 | [aws-sdk-delphi](https://github.com/landgraf-dev/aws-sdk-delphi) | DelphiChatGPT, Talk, TestAPIs, Translate, VoiceRecognition, Weather and the tests, for Amazon services | Git submodule |
 | [DelphiMVCFramework](https://github.com/danieleteti/delphimvcframework) | ChatGPTAction and DelphiIdeProxy | Git submodule |
-| [DOSCommand](https://github.com/TurboPack/DOSCommand) | ChatGPTAction | GetIt, or GitHub |
+| [VSoft.Process](https://github.com/VSoftTechnologies/VSoft.Process) 1.0.4 or later, with [VSoft.CancellationToken](https://github.com/VSoftTechnologies/VSoft.CancellationToken) | The [Delphi components](#delphi-components), IntelligenceDemo, ChatGPTAction and the tests, to run other programs | The `VSoft.Process` package in [DPM](https://github.com/DelphiPackageManager/DPM), or GitHub |
 | [JVCL](https://github.com/project-jedi/jvcl) and [JCL](https://github.com/project-jedi/jcl) | FaceDetection | GetIt, or GitHub |
 
 GetIt is the package manager built into Delphi. To download the Git submodules into the `Libs` folder, run this in the project's folder:

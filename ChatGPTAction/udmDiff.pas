@@ -5,17 +5,12 @@ interface
 uses
   System.SysUtils,
   System.Classes,
-  Vcl.Forms,
-  DosCommand
-  ;
+  Vcl.Forms;
 
 type
   TdmDiff = class(TDataModule)
-    DosCommand: TDosCommand;
     procedure DataModuleDestroy(Sender: TObject);
     procedure DataModuleCreate(Sender: TObject);
-    procedure DosCommandNewLine(ASender: TObject; const ANewLine: string;
-        AOutputType: TOutputType);
   private
     { Private declarations }
   public
@@ -30,6 +25,9 @@ implementation
 
 {$R *.dfm}
 
+uses
+  RunProgram;
+
 procedure TdmDiff.DataModuleDestroy(Sender: TObject);
 begin
   FreeAndNil(OutputLines);
@@ -40,26 +38,12 @@ begin
   OutputLines := TStringList.Create;
 end;
 
-procedure TdmDiff.DosCommandNewLine(ASender: TObject; const ANewLine: string;
-    AOutputType: TOutputType);
-begin
-  if AOutputType = otEntireLine then
-    OutputLines.Add(ANewLine);
-end;
-
 { TdmDiff }
 
 procedure TdmDiff.MergeDiff(projectDir: string; originalFilename, diffFilename: string);
 begin
-  DosCommand.CurrentDir := projectDir;
-  DosCommand.CommandLine := Format('"C:\Program Files\TortoiseSVN\bin\TortoiseMerge.exe" /base:"%s" /theirs:"%s"',
-                                   [originalFilename, diffFilename]);
-  DosCommand.Execute;
-  Sleep(200);
-  repeat
-    Application.ProcessMessages;
-  until not DosCommand.IsRunning;
-  Sleep(2000);
+  RunAndWait('C:\Program Files\TortoiseSVN\bin\TortoiseMerge.exe',
+    ['/base:' + originalFilename, '/theirs:' + diffFilename], projectDir, OutputLines, False);
 end;
 
 

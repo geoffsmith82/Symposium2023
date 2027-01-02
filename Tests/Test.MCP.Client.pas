@@ -102,6 +102,8 @@ type
   TMCPProcessTests = class
   private
     FClient: TMCPClient;
+    FFolder: string;
+    function NewScript(const AFirst: string): string;
     procedure Start(const AEnvironment: TArray<string> = nil; const AMode: string = '');
   public
     [TearDown] procedure TearDown;
@@ -113,7 +115,10 @@ type
     [Test] procedure Last_Words_Are_In_The_Error;
     [Test] procedure Two_Servers_End_Independently;
     [Test] procedure Missing_Program_Is_Reported;
-    [Test] procedure Arguments_Are_Quoted;
+    [Test] procedure Arguments_Arrive_As_They_Are;
+    [Test] procedure Script_Can_Be_Started;
+    [Test] procedure Program_That_Does_Not_Run_Is_Reported;
+    [Test] procedure What_The_Server_Started_Does_Not_Hold_Up_Close;
   end;
 
   // A chat with the tools of a server
@@ -168,7 +173,15 @@ implementation
 
 uses
   System.Diagnostics,
+  System.IOUtils,
+  {$IFDEF MSWINDOWS}
   Winapi.Windows,
+  Winapi.ShellAPI,
+  {$ELSE}
+  Posix.Stdlib,
+  Posix.SysStat,
+  Posix.Unistd,
+  {$ENDIF}
   uLLM,
   uAIRequest,
   uLLM.Anthropic,
@@ -179,6 +192,16 @@ uses
 
 const
   SERVER_SWITCH = '--play-mcp-server';
+
+{$IFNDEF MSWINDOWS}
+procedure SetEnvironmentVariable(const AName: string; AValue: PChar);
+begin
+  if AValue = nil then
+    unsetenv(MarshaledAString(UTF8String(AName)))
+  else
+    setenv(MarshaledAString(UTF8String(AName)), MarshaledAString(UTF8String(string(AValue))), 1);
+end;
+{$ENDIF}
 
 { TToolService }
 
@@ -214,12 +237,16 @@ end;
 
 function TToolService.Stop: string;
 begin
+  {$IFDEF MSWINDOWS}
   TerminateProcess(GetCurrentProcess, 7);
+  {$ELSE}
+  _exit(7);
+  {$ENDIF}
 end;
 
 function TToolService.Sleep: string;
 begin
-  Winapi.Windows.Sleep(10000);
+  TThread.Sleep(10000);
 end;
 
 { TScriptTransport }
@@ -816,8 +843,11 @@ begin
   // The last answer held has no later question to bring it out
   for I := 0 to High(LThreads) do
   begin
-    while WaitForSingleObject(LThreads[I].Handle, 20) = WAIT_TIMEOUT do
+    while not LThreads[I].Finished do
+    begin
       FTransport.Send('{"id":0,"method":"tools/call","params":{"name":"x"}}');
+      TThread.Sleep(20);
+    end;
     LThreads[I].Free;
   end;
   Assert.AreEqual(0, LWrong);
@@ -834,6 +864,9 @@ end;
 procedure TMCPProcessTests.TearDown;
 begin
   FreeAndNil(FClient);
+  if FFolder <> '' then
+    TDirectory.Delete(FFolder, True);
+  FFolder := '';
 end;
 
 procedure TMCPProcessTests.Tools_Of_A_Program_Can_Be_Used;
@@ -855,7 +888,7 @@ begin
     Start(['MCP_TEST_GIVEN=a=b']);
     Assert.AreEqual('[a=b]', FClient.CallTool('env', '{"name":"MCP_TEST_GIVEN"}').Text);
     Assert.AreEqual('[]', FClient.CallTool('env', '{"name":"MCP_TEST_SECRET"}').Text);
-    Assert.AreNotEqual('[]', FClient.CallTool('env', '{"name":"SystemRoot"}').Text);
+    Assert.AreNotEqual('[]', FClient.CallTool('env', '{"name":"PATH"}').Text);
   finally
     SetEnvironmentVariable('MCP_TEST_SECRET', nil);
   end;
@@ -932,16 +965,87 @@ procedure TMCPProcessTests.Missing_Program_Is_Reported;
 begin
   FClient := TMCPClient.Create(TMCPProcessTransport.Create('no-such-program-at-all'));
   Assert.WillRaiseWithMessageRegex(procedure begin FClient.Open end, EMCPError, 'not found: no-such-program-at-all');
+  {$IFDEF MSWINDOWS}
   Assert.IsTrue(FindProgram('cmd').EndsWith('cmd.exe', True));
+  {$ELSE}
+  Assert.IsTrue(FindProgram('sh').EndsWith('/sh'));
+  {$ENDIF}
 end;
 
-procedure TMCPProcessTests.Arguments_Are_Quoted;
+// The server names them in its last words
+procedure TMCPProcessTests.Arguments_Arrive_As_They_Are;
 begin
-  Assert.AreEqual('"a b.exe" one "two three" "" "say \"hi\"" c:\x\ "c:\my x\\"',
-    BuildCommandLine('a b.exe', ['one', 'two three', '', 'say "hi"', 'c:\x\', 'c:\my x\']));
-  Assert.AreEqual('"a.cmd" "b&c"', BuildCommandLine('a.cmd', ['b&c']));
-  Assert.WillRaise(procedure begin BuildCommandLine('a.cmd', ['"&calc']) end, EMCPError);
-  Assert.WillRaise(procedure begin BuildCommandLine('a.cmd', ['%PATH%']) end, EMCPError);
+  FClient := TMCPClient.Create(TMCPProcessTransport.Create(ParamStr(0), [SERVER_SWITCH, 'arguments', 'one',
+    'two three', '', 'say "hi"', '"quoted"', 'c:\x\', 'c:\my x\', '%PATH% $HOME `a` ''b''', '--a=b&c', #$00FC#$6771]));
+  try
+    FClient.Open;
+    Assert.Fail('no error');
+  except
+    on E: EMCPError do
+      Assert.Contains(E.Message, '<one><two three><><say "hi"><"quoted"><c:\x\><c:\my x\><%PATH% $HOME `a` ''b''>' +
+        '<--a=b&c><' + #$00FC#$6771 + '>');
+  end;
+end;
+
+// In a folder with a space in its name. Starts this program, like npx does with others.
+function TMCPProcessTests.NewScript(const AFirst: string): string;
+begin
+  FFolder := TPath.Combine(TPath.GetTempPath, 'mcp test ' + TGUID.NewGuid.ToString.Substring(1, 8));
+  TDirectory.CreateDirectory(FFolder);
+  Result := TPath.Combine(FFolder, 'server');
+  {$IFDEF MSWINDOWS}
+  TFile.WriteAllText(Result + '.cmd', '@echo off'#13#10 + AFirst + #13#10'"%SERVER%" %*'#13#10, TEncoding.ASCII);
+  {$ELSE}
+  TFile.WriteAllText(Result, '#!/bin/sh'#10 + AFirst + #10'"$SERVER" "$@"'#10, TEncoding.ASCII);
+  chmod(MarshaledAString(UTF8String(Result)), 493); // 755
+  {$ENDIF}
+end;
+
+procedure TMCPProcessTests.Script_Can_Be_Started;
+var
+  LScript: string;
+begin
+  LScript := NewScript('');
+  FClient := TMCPClient.Create(TMCPProcessTransport.Create(LScript, [SERVER_SWITCH, '', 'a&b c'],
+    ['SERVER=' + ParamStr(0)]));
+  FClient.Open;
+  Assert.AreEqual('answer-P', FClient.CallTool('ping').Text);
+  FreeAndNil(FClient);
+
+  {$IFDEF MSWINDOWS}
+  // cmd.exe would act on these
+  FClient := TMCPClient.Create(TMCPProcessTransport.Create(LScript, ['%PATH%'], ['SERVER=' + ParamStr(0)]));
+  Assert.WillRaiseWithMessageRegex(procedure begin FClient.Open end, EMCPError, 'could not be started');
+  FreeAndNil(FClient);
+  FClient := TMCPClient.Create(TMCPProcessTransport.Create(LScript, ['"&calc'], ['SERVER=' + ParamStr(0)]));
+  Assert.WillRaiseWithMessageRegex(procedure begin FClient.Open end, EMCPError, 'could not be started');
+  {$ENDIF}
+end;
+
+procedure TMCPProcessTests.Program_That_Does_Not_Run_Is_Reported;
+var
+  LProgram: string;
+begin
+  NewScript('');
+  LProgram := TPath.Combine(FFolder, 'broken.exe');
+  TFile.WriteAllText(LProgram, 'this is not a program');
+  FClient := TMCPClient.Create(TMCPProcessTransport.Create(LProgram));
+  Assert.WillRaiseWithMessageRegex(procedure begin FClient.Open end, EMCPError, 'could not be started: .+broken');
+end;
+
+// It has the pipes as well, and goes on
+procedure TMCPProcessTests.What_The_Server_Started_Does_Not_Hold_Up_Close;
+var
+  LWatch: TStopwatch;
+begin
+  FClient := TMCPClient.Create(TMCPProcessTransport.Create(
+    NewScript({$IFDEF MSWINDOWS} 'start /b ping -n 20 127.0.0.1' {$ELSE} 'sleep 20 &' {$ENDIF}),
+    [SERVER_SWITCH, ''], ['SERVER=' + ParamStr(0)]));
+  FClient.Open;
+  Assert.AreEqual('answer-P', FClient.CallTool('ping').Text);
+  LWatch := TStopwatch.StartNew;
+  FClient.Close;
+  Assert.IsTrue(LWatch.ElapsedMilliseconds < 5000, LWatch.ElapsedMilliseconds.ToString);
 end;
 
 { TMCPChatTests }
@@ -1463,6 +1567,33 @@ begin
 end;
 
 // This program as the server of TMCPProcessTests
+procedure ShowArguments;
+var
+  LText: string;
+  LBytes: TBytes;
+  I: Integer;
+  {$IFDEF MSWINDOWS}
+  LList: PPWideChar;
+  {$ENDIF}
+begin
+  LText := '';
+  {$IFDEF MSWINDOWS}
+  LList := CommandLineToArgvW(GetCommandLine, I); // as most programs do it, unlike ParamStr
+  Inc(LList, 3);
+  for I := 3 to I - 1 do
+  begin
+    LText := LText + '<' + LList^ + '>';
+    Inc(LList);
+  end;
+  {$ELSE}
+  for I := 3 to ParamCount do
+    LText := LText + '<' + ParamStr(I) + '>';
+  {$ENDIF}
+  LBytes := TEncoding.UTF8.GetBytes(LText);
+  FileWrite({$IFDEF MSWINDOWS} GetStdHandle(STD_ERROR_HANDLE) {$ELSE} 2 {$ENDIF}, LBytes[0], Length(LBytes));
+  Halt(4);
+end;
+
 procedure PlayServer;
 var
   LService: TToolService;
@@ -1472,6 +1603,8 @@ begin
     Writeln(ErrOutput, 'I will not start');
     Halt(3);
   end;
+  if ParamStr(2) = 'arguments' then
+    ShowArguments;
   Writeln(ErrOutput, 'Started');
   LService := TToolService.Create;
   try

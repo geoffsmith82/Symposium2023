@@ -17,8 +17,8 @@ unit Intelligence.MCP;
 // tool can change files or send data, so each call needs the approval of your
 // program unless you turn that off.
 //
-// No VCL or FMX. A server at a URL can be used on every platform; starting one
-// works on Windows only so far.
+// No VCL or FMX. A server at a URL can be used on every platform; one can be
+// started on Windows, macOS and Linux.
 
 interface
 
